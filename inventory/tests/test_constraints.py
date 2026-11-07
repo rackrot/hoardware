@@ -83,10 +83,18 @@ def test_on_hand_overflow_is_rejected_not_turned_into_float(part):
     assert isinstance(part.on_hand, int)
 
 
-def test_min_stock_must_not_be_negative(part):
+def test_min_stock_must_be_null_or_within_bounds(part):
     reject(lambda: set_counters(part, min_stock=-1))
-    set_counters(part, min_stock=0)
-    set_counters(part, min_stock=None)
+    reject(lambda: set_counters(part, min_stock=MAX_QUANTITY + 1))
+    for value in (0, MAX_QUANTITY, None):
+        set_counters(part, min_stock=value)
+
+
+def test_price_micros_must_be_null_or_within_bounds(part):
+    reject(lambda: set_counters(part, price_micros=-1))
+    reject(lambda: set_counters(part, price_micros=MAX_QUANTITY + 1))
+    for value in (0, MAX_QUANTITY, None):
+        set_counters(part, price_micros=value)
 
 
 # StockItem
@@ -119,6 +127,14 @@ def test_stock_overflow_is_rejected_not_turned_into_float(part):
         pytest.fail("quantity grew past 2**63 without being rejected")
     item.refresh_from_db()
     assert item.quantity == 1
+
+
+def test_initial_quantity_must_be_null_or_within_bounds(part):
+    reject(lambda: make_stock(part, initial_quantity=-1))
+    reject(lambda: make_stock(part, initial_quantity=MAX_QUANTITY + 1))
+    make_stock(part, initial_quantity=0, is_instance=True)
+    make_stock(part, initial_quantity=MAX_QUANTITY, is_instance=True)
+    make_stock(part, initial_quantity=None, is_instance=True)
 
 
 def test_bulk_stock_is_one_lot_per_part_per_location(part):

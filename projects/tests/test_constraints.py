@@ -2,6 +2,7 @@ import pytest
 from django.db import IntegrityError, transaction
 
 from inventory.tests.factories import make_part, make_stock
+from inventory.units import MAX_QUANTITY
 from projects.models import Consumption, Project, ProjectLine
 
 
@@ -79,3 +80,24 @@ def test_consumption_quantity_must_be_positive(line):
     Consumption.objects.create(line=line, stock_item=item, quantity=1)
     reject(lambda: Consumption.objects.create(line=line, stock_item=item, quantity=0))
     reject(lambda: Consumption.objects.create(line=line, stock_item=item, quantity=-1))
+
+
+def test_line_quantity_above_max_rejected(project):
+    ProjectLine.objects.create(
+        project=project, part_type=make_part(), quantity=MAX_QUANTITY
+    )
+    reject(
+        lambda: ProjectLine.objects.create(
+            project=project, part_type=make_part(), quantity=MAX_QUANTITY + 1
+        )
+    )
+
+
+def test_consumption_quantity_above_max_rejected(line):
+    item = make_stock(line.part_type, quantity=5)
+    Consumption.objects.create(line=line, stock_item=item, quantity=MAX_QUANTITY)
+    reject(
+        lambda: Consumption.objects.create(
+            line=line, stock_item=item, quantity=MAX_QUANTITY + 1
+        )
+    )

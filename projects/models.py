@@ -4,6 +4,7 @@ from django.db import models
 from django.db.models import F, Q
 
 from inventory.models import PartType, StockItem, TimeStampedModel
+from inventory.units import MAX_QUANTITY
 
 STATUSES = ["planned", "active", "done", "cancelled"]
 
@@ -47,7 +48,8 @@ class ProjectLine(TimeStampedModel):
                 fields=["project", "part_type"], name="projectline_project_part_unique"
             ),
             models.CheckConstraint(
-                condition=Q(quantity__gt=0), name="projectline_quantity_gt_0"
+                condition=Q(quantity__gt=0, quantity__lte=MAX_QUANTITY),
+                name="projectline_quantity_between_1_and_max",
             ),
             models.CheckConstraint(
                 condition=Q(reserved__gte=0), name="projectline_reserved_gte_0"
@@ -84,7 +86,8 @@ class Consumption(TimeStampedModel):
         ordering = ["line", "id"]
         constraints = [
             models.CheckConstraint(
-                condition=Q(quantity__gt=0), name="consumption_quantity_gt_0"
+                condition=Q(quantity__gt=0, quantity__lte=MAX_QUANTITY),
+                name="consumption_quantity_between_1_and_max",
             ),
         ]
 

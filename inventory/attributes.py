@@ -12,6 +12,8 @@ from .models import AttributeDefinition, Category
 
 _TRUE = {"true", "1", "yes", "y"}
 _FALSE = {"false", "0", "no", "n"}
+_MAX_DECIMAL_MAGNITUDE = 30  # decimal exponent bound (about 1e30)
+_MAX_DECIMAL_DIGITS = 30
 
 
 def _is_blank(value: object) -> bool:
@@ -43,6 +45,12 @@ def _coerce(definition: AttributeDefinition, value: object) -> object:
             raise ValueError("must be a decimal number") from None
         if not number.is_finite():
             raise ValueError("must be a decimal number")
+        # Bound size before format(): "1e999999999" would expand to a gigabyte string.
+        if (
+            abs(number.adjusted()) > _MAX_DECIMAL_MAGNITUDE
+            or len(number.as_tuple().digits) > _MAX_DECIMAL_DIGITS
+        ):
+            raise ValueError("number is too large or too precise")
         return format(number, "f")
     if kind == AttributeDefinition.Type.CHOICE:
         if not isinstance(value, str) or value.strip() not in definition.choices:

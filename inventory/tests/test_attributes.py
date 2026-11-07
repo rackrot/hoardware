@@ -55,6 +55,38 @@ def test_valid_values_are_coerced_to_stored_form(category):
     assert isinstance(cleaned["ohms"], str)
 
 
+@pytest.mark.parametrize(
+    "value",
+    [
+        "1e100000000",
+        "1e999999999",
+        "1e-999999999",
+        "1e31",
+        "NaN",
+        "Infinity",
+        "-Infinity",
+        "1" * 31,
+    ],
+)
+def test_decimal_with_huge_exponent_or_digits_is_rejected(category, value):
+    assert set(errors(category, {"ohms": value})) == {"ohms"}
+    assert set(errors(category, {"ohms": Decimal(value)})) == {"ohms"}
+
+
+@pytest.mark.parametrize(
+    ("value", "stored"),
+    [
+        ("4.70", "4.70"),
+        ("-0.001", "-0.001"),
+        ("1e3", "1000"),
+        ("1e-3", "0.001"),
+        ("1" * 30, "1" * 30),
+    ],
+)
+def test_normal_decimal_still_works(category, value, stored):
+    assert validate(category, {"ohms": value}) == {"ohms": stored}
+
+
 def test_native_json_types_pass(category):
     cleaned = validate(category, {"pins": 8, "ohms": 10, "shielded": False})
     assert cleaned == {"pins": 8, "ohms": "10", "shielded": False}

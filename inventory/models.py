@@ -8,7 +8,7 @@ import base64
 import secrets
 
 from django.core.validators import URLValidator
-from django.db import models
+from django.db import models, transaction
 from django.db.models import Q
 from django.db.models.functions import Lower
 
@@ -141,8 +141,14 @@ class PartType(TimeStampedModel):
                 name="parttype_on_hand_lte_max_total",
             ),
             models.CheckConstraint(
-                condition=Q(min_stock__isnull=True) | Q(min_stock__gte=0),
-                name="parttype_min_stock_null_or_gte_0",
+                condition=Q(min_stock__isnull=True)
+                | Q(min_stock__gte=0, min_stock__lte=MAX_QUANTITY),
+                name="parttype_min_stock_null_or_between_0_and_max",
+            ),
+            models.CheckConstraint(
+                condition=Q(price_micros__isnull=True)
+                | Q(price_micros__gte=0, price_micros__lte=MAX_QUANTITY),
+                name="parttype_price_micros_null_or_between_0_and_max",
             ),
         ]
 
@@ -215,10 +221,11 @@ class Location(TimeStampedModel):
         return self.name
 
     def save(self, *args, **kwargs) -> None:
-        super().save(*args, **kwargs)
-        if not self.path:
-            self.path = f"{self.parent.path if self.parent_id else '/'}{self.pk}/"
-            type(self).objects.filter(pk=self.pk).update(path=self.path)
+        with transaction.atomic():
+            super().save(*args, **kwargs)
+            if not self.path:
+                self.path = f"{self.parent.path if self.parent_id else '/'}{self.pk}/"
+                type(self).objects.filter(pk=self.pk).update(path=self.path)
 
 
 class StockItem(TimeStampedModel):
@@ -249,6 +256,11 @@ class StockItem(TimeStampedModel):
             models.CheckConstraint(
                 condition=Q(quantity__lte=MAX_QUANTITY),
                 name="stockitem_quantity_lte_max",
+            ),
+            models.CheckConstraint(
+                condition=Q(initial_quantity__isnull=True)
+                | Q(initial_quantity__gte=0, initial_quantity__lte=MAX_QUANTITY),
+                name="stockitem_initial_quantity_null_or_between_0_and_max",
             ),
             models.UniqueConstraint(
                 fields=["part_type", "location"],
