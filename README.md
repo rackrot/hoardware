@@ -51,6 +51,7 @@ Settings read these environment variables; `.env.example` lists them. Django doe
 ## Deploy notes
 
 - Run `uv run python manage.py collectstatic --noinput` on every deploy; WhiteNoise serves only `STATIC_ROOT`.
+- Set a request body limit on the reverse proxy (for example `client_max_body_size 12m` in nginx). Under ASGI, Django buffers the whole upload before the photo size check runs.
 - Serve with `uv run uvicorn config.asgi:application` (required for `/mcp`; `runserver` is WSGI only).
 - Back up `DJANGO_MEDIA_ROOT` together with the SQLite database and restore both from the same moment.
 - Set `DJANGO_MEDIA_ROOT` and `DJANGO_DB_NAME` to persistent paths.
