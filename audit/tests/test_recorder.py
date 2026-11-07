@@ -280,3 +280,37 @@ def test_snapshot_is_json_safe_and_keyed_by_attname() -> None:
     assert user_snapshot["last_login"] is None
     assert user_snapshot["date_joined"] == user.date_joined.isoformat()
     assert permission_snapshot["content_type_id"] == permission.content_type_id
+
+
+def test_rolled_back_create_that_the_caller_swallows_is_not_recorded() -> None:
+    with audit_action("group.try") as a:
+        try:
+            with transaction.atomic():
+                group = Group.objects.create(name="ghost")
+                a.created(group)
+                raise RuntimeError
+        except RuntimeError:
+            pass
+
+    assert not Group.objects.filter(name="ghost").exists()
+    assert not AuditEvent.objects.exists()
+
+
+def test_rolled_back_delete_that_the_caller_swallows_is_not_recorded() -> None:
+    group = Group.objects.create(name="stays")
+    other = Group.objects.create(name="a")
+
+    with audit_action("group.try") as a:
+        a.track(other)
+        Group.objects.filter(pk=other.pk).update(name="b")
+        try:
+            with transaction.atomic():
+                a.deleted(group)
+                group.delete()
+                raise RuntimeError
+        except RuntimeError:
+            pass
+
+    assert Group.objects.filter(name="stays").exists()
+    (change,) = AuditChange.objects.all()
+    assert (change.op, change.object_id) == ("update", str(other.pk))

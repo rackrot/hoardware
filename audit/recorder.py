@@ -82,19 +82,19 @@ class AuditAction:
             raise PermissionDenied("This session is read-only.")
 
     def track(self, obj: models.Model) -> None:
-        """Snapshot `obj` before mutating it. The first snapshot per row wins."""
+        """Snapshot `obj` before mutating it. The first snapshot per row wins.
+
+        The snapshot comes from the in-memory instance, so services must track a row they
+        just fetched inside the transaction, not a stale copy.
+        """
         key = _key(obj)
         if key not in self._entries:
             self._entries[key] = _Entry(obj, snapshot(obj))
 
     def created(self, obj: models.Model) -> None:
         key = _key(obj)
-        entry = self._entries.get(key)
-        if entry is None:
+        if key not in self._entries:
             self._entries[key] = _Entry(obj, None)
-        else:  # deleted and re-created with the same pk in one action
-            entry.obj = obj
-            entry.deleted = False
 
     def deleted(self, obj: models.Model) -> None:
         """Call before `obj.delete()`, while the row and its pk still exist."""
@@ -108,19 +108,25 @@ class AuditAction:
     def _changes(
         self,
     ) -> Iterator[tuple[Key, AuditChange.Op, Snapshot | None, Snapshot | None]]:
+        """Derive changes from the database, not from the flags.
+
+        The flags only say what the caller intended. An inner savepoint may have rolled
+        back a create or a delete that the caller then swallowed, so the row's actual
+        presence decides. Re-reading also sees writes made with update()/F().
+        """
         for key, entry in self._entries.items():
-            if entry.deleted:
-                if entry.before is not None:  # create then delete cancels out
-                    yield key, AuditChange.Op.DELETE, entry.before, None
-                continue
-            # Re-read instead of trusting the instance: services may write with update()/F().
             model = type(entry.obj)
-            try:
-                after = snapshot(model._base_manager.get(pk=entry.obj.pk))
-            except model.DoesNotExist:
+            row = model._base_manager.filter(pk=key[1]).first()
+            if row is None:
+                if entry.before is None:  # created, then gone again
+                    continue
+                if entry.deleted:
+                    yield key, AuditChange.Op.DELETE, entry.before, None
+                    continue
                 raise RuntimeError(
                     f"{key[0]} {key[1]} no longer exists; call a.deleted() before deleting"
-                ) from None
+                )
+            after = snapshot(row)
             if entry.before is None:
                 yield key, AuditChange.Op.CREATE, None, after
                 continue
