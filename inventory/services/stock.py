@@ -121,12 +121,13 @@ def receive(
     """Add stock. Bulk parts merge into the one lot per location; tracked parts get a new
     instance row. `label` applies only to a newly created row; `initial_quantity` only to
     tracked parts."""
-    _require_int(quantity, "quantity", minimum=1)
-    if initial_quantity is not None:
-        _require_int(initial_quantity, "initial_quantity", minimum=0)
     with transaction.atomic(), audit_action("stock.receive") as a:
         a.require_write()
+        _require_int(quantity, "quantity", minimum=1)
+        if initial_quantity is not None:
+            _require_int(initial_quantity, "initial_quantity", minimum=0)
         part = _fresh_part(a, part.pk)
+        location = Location.objects.get(pk=location.pk)
         a.summary = f"Received {format_quantity(quantity, part.unit)} {part.unit} of {part.name}"
         if part.tracked_individually:
             item = StockItem.objects.create(
@@ -162,10 +163,12 @@ def adjust(item: StockItem, delta: int, *, reason: str = "") -> StockItem:
     """Change a row's quantity by `delta` (nonzero). Refused if the row would go negative
     (`InsufficientStock`) or the part's stock would drop below what projects hold
     (`ReservedStock`)."""
-    if isinstance(delta, bool) or not isinstance(delta, int) or delta == 0:
-        raise StockError("delta must be a nonzero integer in base units")
     with transaction.atomic(), audit_action("stock.adjust") as a:
         a.require_write()
+        if isinstance(delta, bool) or not isinstance(delta, int) or delta == 0:
+            raise StockError("delta must be a nonzero integer in base units")
+        if abs(delta) > MAX_QUANTITY:
+            raise StockError(f"delta must not exceed {MAX_QUANTITY} in size")
         item = StockItem.objects.get(pk=item.pk)
         part = _fresh_part(a, item.part_type_id)
         a.track(item)
@@ -184,9 +187,9 @@ def adjust(item: StockItem, delta: int, *, reason: str = "") -> StockItem:
 
 def set_quantity(item: StockItem, new: int, *, reason: str = "") -> StockItem:
     """Set a row's quantity (a recount). Same refusals and audit action as `adjust`."""
-    _require_int(new, "quantity", minimum=0)
     with transaction.atomic(), audit_action("stock.adjust") as a:
         a.require_write()
+        _require_int(new, "quantity", minimum=0)
         item = StockItem.objects.get(pk=item.pk)
         if new == item.quantity:
             return item
@@ -206,8 +209,6 @@ def move(
         a.require_write()
         item = StockItem.objects.select_related("part_type", "location").get(pk=item.pk)
         part = item.part_type
-        if item.location_id == to_location.pk:
-            return item
         if item.is_instance:
             if quantity is not None and quantity != item.quantity:
                 raise StockError("a tracked item moves whole")
@@ -218,6 +219,8 @@ def move(
         if quantity > item.quantity:
             raise InsufficientStock("not enough stock in that lot")
         to_location = Location.objects.get(pk=to_location.pk)
+        if item.location_id == to_location.pk:
+            return item
         a.summary = (
             f"Moved {format_quantity(quantity, part.unit)} {part.unit} of {part.name} "
             f"from {item.location.name} to {to_location.name}"

@@ -5,10 +5,12 @@ import pytest
 from django.core.exceptions import PermissionDenied
 from django.core.management import call_command
 from django.core.management.base import CommandError
+from django.db import transaction
 
 from audit.context import ActorContext, use_actor
 from audit.models import AuditEvent
-from inventory.models import PartType, StockItem
+from audit.recorder import audit_action
+from inventory.models import Location, PartType, StockItem
 from inventory.services import stock
 from inventory.services.stock import InsufficientStock, ReservedStock, StockError
 from inventory.tests.factories import make_location, make_part, make_stock
@@ -348,6 +350,90 @@ def test_read_only_actor_cannot_change_stock(call) -> None:
     assert refreshed(item).quantity == 5
     assert (refreshed(item).location_id, refreshed(part).on_hand) == (here.pk, 5)
     assert not AuditEvent.objects.exists()
+
+
+@pytest.mark.parametrize(
+    "delta",
+    [10**30, -(10**30), 2**63, -(2**63) - 1, MAX_QUANTITY + 1, -MAX_QUANTITY - 1],
+)
+def test_adjust_rejects_deltas_beyond_the_quantity_bound(delta) -> None:
+    part = make_part()
+    item = stock.receive(part, make_location(), 5)
+    AuditEvent.objects.all().delete()
+
+    with pytest.raises(StockError):
+        stock.adjust(item, delta)
+
+    assert refreshed(item).quantity == 5
+    assert refreshed(part).on_hand == 5
+    assert not AuditEvent.objects.exists()
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda item, part, loc: stock.receive(part, loc, 0),
+        lambda item, part, loc: stock.adjust(item, 0),
+        lambda item, part, loc: stock.adjust(item, 10**30),
+        lambda item, part, loc: stock.set_quantity(item, -1),
+        lambda item, part, loc: stock.move(item, loc, 10**30),
+        lambda item, part, loc: stock.move(item, item.location, 99),
+    ],
+)
+def test_read_only_actor_gets_permission_denied_before_validation(call) -> None:
+    part, here, elsewhere = make_part(), make_location(), make_location()
+    item = stock.receive(part, here, 5)
+    read_only = ActorContext(None, "viewer", 1, "ro", "mcp", True)
+
+    with use_actor(read_only), pytest.raises(PermissionDenied):
+        call(item, part, elsewhere)
+
+
+def test_move_validates_quantity_even_to_the_same_location() -> None:
+    here = make_location()
+    lot = stock.receive(make_part(), here, 5)
+    AuditEvent.objects.all().delete()
+
+    with pytest.raises(InsufficientStock):
+        stock.move(lot, here, 99)
+    with pytest.raises(StockError):
+        stock.move(lot, here, 0)
+
+    assert refreshed(lot).quantity == 5
+    assert not AuditEvent.objects.exists()
+
+
+def test_receive_into_a_deleted_location_raises_does_not_exist() -> None:
+    part, gone = make_part(), make_location()
+    gone.delete()
+
+    with pytest.raises(Location.DoesNotExist):
+        stock.receive(part, gone, 1)
+
+    assert not StockItem.objects.exists()
+    assert refreshed(part).on_hand == 0
+
+
+def test_refused_call_inside_an_outer_action_leaves_one_clean_event() -> None:
+    part = make_part()
+    item = stock.receive(part, make_location(), 10)
+    hold(part, 8)
+    AuditEvent.objects.all().delete()
+
+    with transaction.atomic(), audit_action("test.batch"):
+        with pytest.raises(ReservedStock):
+            stock.adjust(item, -5)
+        stock.adjust(item, -2)
+
+    event = only_event()
+    changes = changes_by_model(event)
+    assert event.action == "test.batch"
+    assert set(changes) == {"inventory.StockItem", "inventory.PartType"}
+    assert changes["inventory.StockItem"].before == {"quantity": 10}
+    assert changes["inventory.StockItem"].after == {"quantity": 8}
+    assert changes["inventory.PartType"].before == {"on_hand": 10}
+    assert changes["inventory.PartType"].after == {"on_hand": 8}
+    verify()
 
 
 def test_verify_stock_reports_drift_and_exits_nonzero() -> None:
