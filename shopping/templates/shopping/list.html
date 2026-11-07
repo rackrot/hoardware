@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}Shopping list - hoardware{% endblock %}
+{% block content %}
+<div class="flex flex-wrap items-center justify-between gap-4">
+  <h1 class="text-2xl font-semibold">Shopping list</h1>
+  {% if rows %}
+  <a href="{% url 'shopping:export' %}{% if filtered and project %}?project={{ project.pk }}{% endif %}" class="inline-block min-h-6 rounded border px-4 py-2 underline focus:outline focus:outline-2 focus:outline-offset-2" data-testid="shopping-export">Download CSV</a>
+  {% endif %}
+</div>
+{% if filtered %}
+<p class="mt-2" data-testid="shopping-filter">
+  {% if project %}For project <a href="{% url 'projects:detail' project.pk %}" class="underline focus:outline focus:outline-2">{{ project.name }}</a>.{% else %}No such project.{% endif %}
+  <a href="{% url 'shopping:list' %}" class="underline focus:outline focus:outline-2" data-testid="shopping-filter-clear">Show everything</a>
+</p>
+{% endif %}
+{% if rows %}
+<table class="mt-4 w-full text-left max-md:block" data-testid="shopping-table">
+  <caption class="sr-only">Parts to buy, grouped by category</caption>
+  <thead class="max-md:sr-only"><tr><th scope="col" class="py-2">Part</th><th scope="col">To buy</th><th scope="col">Why</th><th scope="col">Supplier</th><th scope="col" class="text-right">Estimated cost</th></tr></thead>
+  {% regroup rows by part.category as groups %}
+  {% for group in groups %}
+  <tbody class="max-md:block" data-testid="shopping-group">
+    <tr class="max-md:block"><th scope="colgroup" colspan="5" class="pt-4 pb-1 text-lg font-semibold max-md:block">{{ group.grouper.name }}</th></tr>
+    {% for row in group.list %}
+    <tr class="border-t max-md:mb-2 max-md:block max-md:rounded max-md:border max-md:p-3" data-testid="shopping-row">
+      <th scope="row" class="py-2 font-normal max-md:block">{{ row.part.name }}</th>
+      <td class="font-mono max-md:block" data-testid="shopping-to-buy"><span class="md:hidden">To buy: </span>{{ row.to_buy_display }} {{ row.part.unit }}</td>
+      <td class="max-md:block" data-testid="shopping-reasons">
+        <ul>
+          {% for reason in row.reasons %}
+          <li data-testid="shopping-reason">
+            {% if reason.project %}
+            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="inline-block align-text-bottom"><path d="M4 4h16v16H4z"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>
+            Project <a href="{% url 'projects:detail' reason.project.pk %}" class="underline focus:outline focus:outline-2">{{ reason.project.name }}</a>:
+            {% else %}
+            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="inline-block align-text-bottom"><path d="M12 3 2 21h20z"/><path d="M12 10v5M12 18h.01"/></svg>
+            Below minimum stock:
+            {% endif %}
+            <span class="font-mono">{{ reason.amount_display }}</span>
+          </li>
+          {% endfor %}
+        </ul>
+      </td>
+      <td class="max-md:block">{% if row.supplier_url %}<a href="{{ row.supplier_url }}" rel="noopener noreferrer" class="underline focus:outline focus:outline-2" data-testid="shopping-supplier">Supplier</a>{% else %}<span class="text-gray-700">No supplier link</span>{% endif %}</td>
+      <td class="font-mono md:text-right max-md:block" data-testid="shopping-cost">{% if row.estimated_cost_micros is not None %}{{ row.estimated_cost_display }}{% else %}<span class="text-gray-700">No price</span>{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+  {% endfor %}
+</table>
+<p class="mt-4 text-right font-mono" data-testid="shopping-total">Total estimated: {{ total }} {{ currency }}</p>
+{% else %}
+<p class="mt-4" data-testid="shopping-empty">Nothing to buy.</p>
+{% endif %}
+{% endblock %}

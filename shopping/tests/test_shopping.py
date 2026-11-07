@@ -1,0 +1,195 @@
+"""Shopping list: computed shortfalls, the read-only views and the CSV export."""
+
+import csv
+import io
+
+import pytest
+from django.urls import reverse
+
+from audit.models import AuditEvent
+from inventory.tests.factories import make_category, make_part
+from projects.models import Project
+from projects.services import projects as project_service
+from projects.services import reservations
+from projects.tests.helpers import planned, stocked
+from shopping import services
+
+
+def to_buy(project=None) -> dict[int, int]:
+    return {row.part.pk: row.to_buy for row in services.build(project)}
+
+
+@pytest.mark.django_db
+def test_demand_from_two_projects_is_summed_against_stock():
+    part = stocked(5)
+    planned((part, 4), name="A")
+    planned((part, 6), name="B")
+    row = services.build()[0]
+    assert row.to_buy == 5  # 10 needed, 5 available
+    assert {(r.project.name, r.amount) for r in row.reasons} == {("A", 4), ("B", 6)}
+
+
+@pytest.mark.django_db
+def test_own_hold_is_not_double_counted():
+    part = stocked(5)
+    project = planned((part, 8))
+    reservations.reserve(project)  # holds 5; 3 still unheld; available now 0
+    assert to_buy() == {part.pk: 3}
+    other = stocked(10)
+    held = planned((other, 10), name="Held")
+    reservations.reserve(held)
+    assert other.pk not in to_buy()
+
+
+@pytest.mark.django_db
+def test_another_projects_hold_reduces_availability():
+    part = stocked(10)
+    planned((part, 10), name="Holder")
+    reservations.reserve(Project.objects.get(name="Holder"))
+    planned((part, 4), name="Other")
+    assert to_buy() == {part.pk: 4}
+
+
+@pytest.mark.django_db
+def test_minimum_stock_adds_the_gap_and_is_omitted_when_met():
+    low = stocked(2, min_stock=10)
+    met = stocked(10, min_stock=10)
+    no_min = make_part()
+    result = to_buy()
+    assert result == {low.pk: 8}
+    assert met.pk not in result and no_min.pk not in result
+    row = services.build()[0]
+    assert [(r.project, r.amount) for r in row.reasons] == [(None, 8)]
+
+
+@pytest.mark.django_db
+def test_demand_and_minimum_combine():
+    part = stocked(5, min_stock=3)
+    planned((part, 4))  # available 5, demand 4, minimum 3 -> 4 + 3 - 5
+    row = services.build()[0]
+    assert row.to_buy == 2
+    assert sum(r.amount for r in row.reasons if r.project is None) == 2
+
+
+@pytest.mark.django_db
+def test_only_open_projects_count():
+    part = make_part()
+    done = planned((part, 3), name="Done")
+    planned((part, 2), name="Gone")
+    project_service.set_status(Project.objects.get(name="Gone"), "cancelled")
+    project_service.set_status(done, "active")
+    assert to_buy() == {part.pk: 3}
+    project_service.set_status(done, "cancelled")
+    assert to_buy() == {}
+
+
+@pytest.mark.django_db
+def test_project_filter_restricts_demand_and_omits_minimum():
+    shared = stocked(1)
+    low = make_part(min_stock=5)
+    a = planned((shared, 4), name="A")
+    planned((shared, 10), name="B")
+    assert to_buy(a) == {shared.pk: 3}
+    assert low.pk not in to_buy(a)
+    assert low.pk in to_buy()
+
+
+@pytest.mark.django_db
+def test_cost_uses_price_per_display_unit():
+    wire = make_part(unit="m", price_micros=2_500_000)  # 2.50 per metre
+    planned((wire, 1500))  # 1.5 m
+    row = services.build()[0]
+    assert row.to_buy_display == "1.5"
+    assert row.estimated_cost_micros == 3_750_000
+    assert services.format_micros(services.total_cost_micros([row])) == "3.75"
+    unpriced = make_part()
+    planned((unpriced, 2), name="P2")
+    rows = {r.part.pk: r for r in services.build()}
+    assert rows[unpriced.pk].estimated_cost_micros is None
+
+
+@pytest.mark.django_db
+def test_query_count_is_bounded_for_many_parts(django_assert_max_num_queries):
+    category = make_category()
+    parts = [make_part(category=category, min_stock=3) for _ in range(50)]
+    planned(*[(p, 2) for p in parts], name="Big")
+    with django_assert_max_num_queries(3):
+        rows = services.build()
+        for row in rows:  # what the templates read
+            _ = (row.part.category.name, row.to_buy_display, row.estimated_cost_display)
+    assert len(rows) == 50
+
+
+@pytest.mark.django_db
+def test_anonymous_is_redirected(client):
+    for name in ("list", "export"):
+        response = client.get(reverse(f"shopping:{name}"))
+        assert response.status_code == 302
+        assert "/accounts/login/" in response["Location"]
+
+
+@pytest.mark.django_db
+def test_page_lists_rows_and_total_and_writes_nothing(client_logged_in):
+    part = make_part(
+        unit="g", price_micros=1_000_000, supplier_url="https://shop.example/p"
+    )
+    planned((part, 2500))
+    events = AuditEvent.objects.count()
+    response = client_logged_in.get(reverse("shopping:list"))
+    html = response.content.decode()
+    assert response.status_code == 200
+    assert html.count('data-testid="shopping-row"') == 1
+    assert 'href="https://shop.example/p"' in html
+    assert "2.50" in html
+    assert AuditEvent.objects.count() == events
+
+
+@pytest.mark.django_db
+def test_page_project_filter_and_bad_params_do_not_error(client_logged_in):
+    part = make_part()
+    project = planned((part, 2), name="Mine")
+    planned((make_part(), 1), name="Other")
+    url = reverse("shopping:list")
+    ok = client_logged_in.get(url, {"project": project.pk}).content.decode()
+    assert ok.count('data-testid="shopping-row"') == 1
+    unknown = client_logged_in.get(url, {"project": 999999}).content.decode()
+    assert 'data-testid="shopping-row"' not in unknown
+    for bad in ("abc", "-1", "1.5", "", "९", "9" * 40, " 1"):
+        assert client_logged_in.get(url, {"project": bad}).status_code == 200
+        assert (
+            client_logged_in.get(
+                reverse("shopping:export"), {"project": bad}
+            ).status_code
+            == 200
+        )
+    assert client_logged_in.get(url + "?project=1&project=x").status_code == 200
+    assert client_logged_in.post(url).status_code == 405
+
+
+@pytest.mark.django_db
+def test_csv_export_guards_formulas_and_keeps_numbers_raw(client_logged_in):
+    category = make_category(name="=cmd")
+    part = make_part(
+        category=category,
+        name="-evil",
+        unit="g",
+        price_micros=2_000_000,
+        supplier_url="https://shop.example/x",
+    )
+    planned((part, 1500))
+    response = client_logged_in.get(reverse("shopping:export"))
+    assert response["Content-Type"].startswith("text/csv")
+    rows = list(csv.reader(io.StringIO(response.content.decode())))
+    assert rows[0][0] == "category"
+    cat, name, unit, qty, url, cost = rows[1]
+    assert (cat, name) == ("'=cmd", "'-evil")
+    assert (unit, qty, url, cost) == ("g", "1.5", "https://shop.example/x", "3.00")
+
+
+@pytest.mark.django_db
+def test_csv_export_respects_project_filter(client_logged_in):
+    a = planned((make_part(name="Only A"), 1), name="A")
+    planned((make_part(name="Only B"), 1), name="B")
+    response = client_logged_in.get(reverse("shopping:export"), {"project": a.pk})
+    rows = list(csv.reader(io.StringIO(response.content.decode())))
+    assert [r[1] for r in rows[1:]] == ["Only A"]
