@@ -1,0 +1,66 @@
+from datetime import datetime, time
+
+from django import forms
+from django.contrib.auth.decorators import login_required
+from django.shortcuts import get_object_or_404, redirect, render
+from django.utils import timezone
+from django.views.decorators.http import require_POST
+
+from accounts import tokens
+from accounts.models import ApiToken
+
+
+class TokenForm(forms.Form):
+    name = forms.CharField(max_length=100)
+    read_only = forms.BooleanField(required=False)
+    expires_on = forms.DateField(
+        required=False, widget=forms.DateInput(attrs={"type": "date"})
+    )
+
+    def clean_expires_on(self):
+        day = self.cleaned_data["expires_on"]
+        if day is not None and day <= timezone.localdate():
+            raise forms.ValidationError("Expiry must be in the future.")
+        return day
+
+
+def _render_list(request, form, new_secret=None, status=200):
+    response = render(
+        request,
+        "accounts/tokens.html",
+        {
+            "tokens": ApiToken.objects.filter(user=request.user),
+            "form": form,
+            "new_secret": new_secret,
+        },
+        status=status,
+    )
+    if new_secret:
+        response["Cache-Control"] = "no-store"
+    return response
+
+
+@login_required
+def token_list(request):
+    if request.method != "POST":
+        return _render_list(request, TokenForm())
+    form = TokenForm(request.POST)
+    if not form.is_valid():
+        return _render_list(request, form, status=400)
+    day = form.cleaned_data["expires_on"]
+    expires_at = timezone.make_aware(datetime.combine(day, time.max)) if day else None
+    _, raw = tokens.create_token(
+        request.user,
+        form.cleaned_data["name"],
+        read_only=form.cleaned_data["read_only"],
+        expires_at=expires_at,
+    )
+    return _render_list(request, TokenForm(), new_secret=raw)
+
+
+@login_required
+@require_POST
+def token_revoke(request, pk):
+    token = get_object_or_404(ApiToken, pk=pk, user=request.user)
+    tokens.revoke(token)
+    return redirect("accounts:tokens")
