@@ -12,6 +12,7 @@ from django.core.files.storage import default_storage
 
 from audit.context import ActorContext, use_actor
 from audit.models import AuditChange, AuditEvent
+from audit.recorder import snapshot
 from audit.undo import AlreadyUndone, UndoConflict, undo
 from inventory.models import Category, Location, PartPhoto, PartType, StockItem
 from inventory.services import catalog, locations, stock
@@ -658,3 +659,85 @@ def test_simultaneous_undos_of_one_event_let_exactly_one_win() -> None:
     assert counters(part) == (10, 0)
     assert AuditEvent.objects.filter(undoes=event).count() == 1
     verify_clean()
+
+
+# --- fidelity and corrupt snapshots --------------------------------------------------
+
+
+def crafted_event(model: str, object_id: int, op: str, **changes) -> AuditEvent:
+    event = AuditEvent.objects.create(action="crafted", source="system")
+    AuditChange.objects.create(
+        event=event, seq=0, model=model, object_id=str(object_id), op=op, **changes
+    )
+    return event
+
+
+def assert_refused_without_trace(event: AuditEvent) -> UndoConflict:
+    events_before = event_count()
+    with pytest.raises(UndoConflict) as caught:
+        undo(event)
+    assert event_count() == events_before
+    event.refresh_from_db()
+    assert event.undone_at is None
+    return caught.value
+
+
+def test_undo_delete_restores_the_recorded_created_at() -> None:
+    part = make_part()
+    original = PartType.objects.get(pk=part.pk).created_at
+    catalog.delete_part_type(part)
+
+    undo(last_event())
+
+    assert PartType.objects.get(pk=part.pk).created_at == original
+
+
+def test_undo_delete_with_a_non_numeric_value_is_a_conflict() -> None:
+    before = snapshot(make_part()) | {"id": 9001, "code": "PCRAFTED1", "on_hand": "abc"}
+    event = crafted_event("inventory.PartType", 9001, "delete", before=before)
+
+    assert_refused_without_trace(event)
+
+    assert not PartType.objects.filter(pk=9001).exists()
+
+
+def test_undo_update_with_a_non_numeric_value_is_a_conflict() -> None:
+    part = make_part()
+    counter = crafted_event(
+        "inventory.PartType",
+        part.pk,
+        "update",
+        before={"on_hand": "abc"},
+        after={"on_hand": 0},
+    )
+    plain = crafted_event(
+        "inventory.PartType",
+        part.pk,
+        "update",
+        before={"min_stock": "abc"},
+        after={"min_stock": None},
+    )
+
+    assert_refused_without_trace(counter)
+    assert_refused_without_trace(plain)
+
+
+def test_undo_delete_with_a_path_traversal_file_name_is_a_conflict() -> None:
+    photo = photo_service.add_photo(make_part(), photo_upload(1))
+    before = snapshot(photo) | {"id": 9002, "file": "../../etc/passwd"}
+    event = crafted_event("inventory.PartPhoto", 9002, "delete", before=before)
+
+    error = assert_refused_without_trace(event)
+
+    assert any("file missing" in c for c in error.conflicts)
+    assert not PartPhoto.objects.filter(pk=9002).exists()
+
+
+def test_undo_delete_whose_foreign_key_parent_is_gone_is_a_conflict() -> None:
+    item = stock.receive(make_part(), make_location(), 1)
+    before = snapshot(item) | {"id": 9003, "code": "ICRAFTED1", "part_type_id": 424242}
+    event = crafted_event("inventory.StockItem", 9003, "delete", before=before)
+
+    assert_refused_without_trace(event)
+
+    assert not StockItem.objects.filter(pk=9003).exists()

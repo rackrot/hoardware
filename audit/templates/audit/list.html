@@ -6,8 +6,12 @@
 <form method="get" class="mt-4 flex flex-wrap items-end gap-3" data-testid="audit-filter">
   {% for field in filter.form.visible_fields %}
   <div>
+    {% if field.name == "date" %}
+    <fieldset><legend class="text-sm font-medium">{{ field.label }}</legend>{{ field }}</fieldset>
+    {% else %}
     <label for="{{ field.id_for_label }}" class="block text-sm font-medium">{{ field.label }}</label>
     {{ field }}
+    {% endif %}
   </div>
   {% endfor %}
   <button type="submit" class="min-h-11 rounded bg-amber-700 px-4 font-medium text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-900">Filter</button>

@@ -11,6 +11,7 @@ from typing import Any
 
 from django.apps import apps
 from django.contrib.admin.utils import NestedObjects
+from django.core.exceptions import SuspiciousOperation, ValidationError
 from django.core.files.storage import default_storage
 from django.db import IntegrityError, connection, models, transaction
 from django.db.models import F, Max, ProtectedError, RestrictedError
@@ -33,6 +34,10 @@ DELTA_FIELDS: dict[str, set[str]] = {
 }
 
 Op = AuditChange.Op
+
+
+# What a hand-edited or corrupt snapshot can raise while it is parsed or compared.
+_CORRUPT = (ValidationError, ValueError, TypeError, KeyError, SuspiciousOperation)
 
 
 class UndoError(Exception):
@@ -129,13 +134,28 @@ def _undo_delete(
     if unknown:
         conflicts.append(f"{label}: schema changed ({', '.join(unknown)})")
         return None
-    obj = model(
-        **{name: fields[name].to_python(value) for name, value in before.items()}
-    )
-    return _Step("create", label, model, obj, result=before)
+    try:
+        values = {name: fields[name].to_python(v) for name, v in before.items()}
+    except _CORRUPT as exc:
+        conflicts.append(f"{label}: the recorded values are unusable ({exc})")
+        return None
+    return _Step("create", label, model, model(**values), result=before)
 
 
 def _undo_update(
+    change: AuditChange,
+    model: type[models.Model],
+    label: str,
+    conflicts: list[str],
+) -> _Step | None:
+    try:
+        return _plan_update(change, model, label, conflicts)
+    except _CORRUPT as exc:
+        conflicts.append(f"{label}: the recorded values are unusable ({exc})")
+        return None
+
+
+def _plan_update(
     change: AuditChange,
     model: type[models.Model],
     label: str,
@@ -173,14 +193,23 @@ def _undo_update(
     return step
 
 
+def _file_exists(name: object) -> bool:
+    try:
+        return default_storage.exists(name)
+    except (
+        _CORRUPT
+    ):  # e.g. a "../" name: storage refuses it, so it is not a usable file
+        return False
+
+
 def _missing_files(step: _Step) -> list[str]:
     """Files named by the row this step leaves live that are not in storage."""
     return [
-        name
+        str(name)
         for f in step.model._meta.concrete_fields
         if isinstance(f, FileField)
         and (name := step.result.get(f.attname))
-        and not default_storage.exists(name)
+        and not _file_exists(name)
     ]
 
 
@@ -216,6 +245,18 @@ def _plan(event: AuditEvent) -> list[_Step]:
     return steps
 
 
+def _restore_timestamps(step: _Step) -> None:
+    """`save()` stamps `auto_now(_add)` fields with now; put the recorded values back."""
+    fields = _fields(step.model)
+    recorded = {
+        name: fields[name].to_python(value)
+        for name, value in step.result.items()
+        if getattr(fields[name], "auto_now_add", False)
+    }
+    if recorded:
+        step.model._base_manager.filter(pk=step.obj.pk).update(**recorded)
+
+
 def _apply(a, steps: list[_Step]) -> None:
     for step in steps:
         try:
@@ -230,6 +271,7 @@ def _apply(a, steps: list[_Step]) -> None:
                     step.obj.delete()
                 case _:
                     step.obj.save(force_insert=True)
+                    _restore_timestamps(step)
                     a.created(step.obj)
         except (IntegrityError, ProtectedError, RestrictedError) as exc:
             raise UndoConflict([f"{step.label}: {exc}"]) from exc

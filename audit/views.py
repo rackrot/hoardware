@@ -92,7 +92,9 @@ def event_undo(request: HttpRequest, pk: int) -> HttpResponse:
     except PermissionDenied:
         messages.error(request, "This session is read-only, so it cannot undo changes.")
         return _detail_page(request, event, status=403)
-    except OperationalError:
+    except OperationalError as exc:
+        if not any(word in str(exc).lower() for word in ("locked", "busy")):
+            raise
         messages.error(request, "The database is busy. Try again in a moment.")
         return _detail_page(request, event, status=503)
     messages.success(request, f"Undone: {event.summary or event.action}.")

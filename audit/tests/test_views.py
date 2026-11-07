@@ -1,8 +1,11 @@
 """Audit list, detail and undo views (PLAN S14)."""
 
 from datetime import datetime
+from unittest import mock
 
 import pytest
+from django.core.exceptions import PermissionDenied
+from django.db import OperationalError
 from django.test import Client
 from django.urls import reverse
 from django.utils import timezone
@@ -175,3 +178,37 @@ def test_undo_conflict_is_a_409_with_the_rows_and_changes_nothing(
     assert response.context["conflicts"]
     assert counters(part) == (3, 0)
     assert AuditEvent.objects.count() == events_before
+
+
+def test_read_only_refusal_is_a_403_and_a_busy_database_a_503(client_logged_in) -> None:
+    _, event = adjusted_part()
+    url = reverse("audit:undo", args=[event.pk])
+
+    with mock.patch("audit.views.undo", side_effect=PermissionDenied):
+        assert client_logged_in.post(url).status_code == 403
+    with mock.patch(
+        "audit.views.undo", side_effect=OperationalError("database is locked")
+    ):
+        assert client_logged_in.post(url).status_code == 503
+
+
+def test_other_database_errors_are_not_reported_as_busy(client_logged_in) -> None:
+    _, event = adjusted_part()
+
+    with (
+        mock.patch("audit.views.undo", side_effect=OperationalError("no such table")),
+        pytest.raises(OperationalError),
+    ):
+        client_logged_in.post(reverse("audit:undo", args=[event.pk]))
+
+
+def test_filter_form_labels_the_date_inputs_and_model_filter(client_logged_in) -> None:
+    response = client_logged_in.get(reverse("audit:list"))
+
+    form = response.context["filter"].form
+    widgets = form.fields["date"].widget.widgets
+    assert [(w.input_type, w.attrs["aria-label"]) for w in widgets] == [
+        ("date", "From"),
+        ("date", "To"),
+    ]
+    assert form.fields["model"].label == "Model"
