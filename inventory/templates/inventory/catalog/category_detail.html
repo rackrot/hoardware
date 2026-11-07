@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}{{ category.name }} - hoardware{% endblock %}
+{% block content %}
+<p><a class="underline" href="{% url 'inventory:category_list' %}">All categories</a></p>
+<h1 class="text-2xl font-bold">{{ category.name }}</h1>
+
+<form method="post" class="mt-4 max-w-xl" data-testid="category-form" novalidate>
+  {% csrf_token %}
+  {% include "inventory/catalog/_form_errors.html" with form=category_form %}
+  {% for field in category_form %}{% include "inventory/catalog/_field.html" %}{% endfor %}
+  {% include "inventory/catalog/_submit.html" with testid="category-save" label="Save category" %}
+</form>
+
+<h2 class="mt-8 text-xl font-bold">Attributes</h2>
+<table class="mt-2 w-full max-w-2xl text-left" data-testid="attribute-table">
+  <thead class="bg-stone-100"><tr>
+    <th scope="col" class="p-2">Label</th><th scope="col" class="p-2">Key</th><th scope="col" class="p-2">Type</th><th scope="col" class="p-2">Required</th><th scope="col" class="p-2"><span class="sr-only">Actions</span></th>
+  </tr></thead>
+  <tbody>
+    {% for defn in definitions %}
+    <tr class="border-b border-stone-300" data-testid="attribute-row">
+      <td class="p-2">{{ defn.label }}</td>
+      <td class="p-2 font-mono">{{ defn.key }}</td>
+      <td class="p-2">{{ defn.get_type_display }}{% if defn.choices %} ({{ defn.choices|join:", " }}){% endif %}</td>
+      <td class="p-2">{{ defn.required|yesno:"Yes,No" }}</td>
+      <td class="flex gap-3 p-2">
+        <a class="inline-flex min-h-6 items-center underline" href="{% url 'inventory:attribute_edit' defn.pk %}" data-testid="attribute-edit">Edit<span class="sr-only"> {{ defn.label }}</span></a>
+        <form method="post" action="{% url 'inventory:attribute_delete' defn.pk %}">
+          {% csrf_token %}
+          <button type="submit" class="min-h-6 underline" data-testid="attribute-delete">Delete<span class="sr-only"> {{ defn.label }}</span></button>
+        </form>
+      </td>
+    </tr>
+    {% empty %}<tr><td class="p-2" colspan="5" data-testid="no-attributes">No attributes yet.</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+
+<form method="post" action="{% url 'inventory:attribute_add' category.pk %}" class="mt-6 max-w-xl" data-testid="attribute-form" novalidate>
+  {% csrf_token %}
+  <h3 class="text-lg font-bold">Add attribute</h3>
+  {% include "inventory/catalog/_form_errors.html" with form=attribute_form %}
+  {% for field in attribute_form %}{% include "inventory/catalog/_field.html" %}{% endfor %}
+  {% include "inventory/catalog/_submit.html" with testid="attribute-add" label="Add attribute" %}
+</form>
+
+<form method="post" action="{% url 'inventory:category_delete' category.pk %}" class="mt-8" data-testid="category-delete-form">
+  {% csrf_token %}
+  <button type="submit" data-testid="category-delete" class="inline-flex min-h-11 items-center rounded border border-red-800 px-4 py-2 text-red-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-700">Delete category</button>
+</form>
+{% endblock %}

@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}New part - hoardware{% endblock %}
+{% block content %}
+<h1 class="text-2xl font-bold">New part</h1>
+{% if categories %}
+<form method="get" action="{% url 'inventory:part_create' %}" class="mt-4 max-w-md">
+  <label for="category-pick" class="block text-sm font-medium">Category</label>
+  <select id="category-pick" name="category" data-testid="category-pick" class="mt-1 block min-h-11 w-full rounded border border-stone-500 bg-white px-3 py-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-700">
+    {% for category in categories %}<option value="{{ category.pk }}">{{ category.name }}</option>{% endfor %}
+  </select>
+  {% include "inventory/catalog/_submit.html" with testid="category-pick-submit" label="Continue" %}
+</form>
+{% else %}
+<p class="mt-4" data-testid="no-categories">Parts belong to a category. <a class="underline" href="{% url 'inventory:category_list' %}">Create a category first.</a></p>
+{% endif %}
+{% endblock %}

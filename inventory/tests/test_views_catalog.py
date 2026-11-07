@@ -1,0 +1,588 @@
+import pytest
+from django.db import OperationalError
+from django.test import Client
+from django.urls import reverse
+
+from inventory.filters import PartTypeFilter
+from inventory.models import AttributeDefinition, Category, PartType, StockItem
+from inventory.services import catalog, stock
+from inventory.tests.factories import (
+    make_category,
+    make_location,
+    make_part,
+    make_stock,
+)
+from projects.services import projects as project_service
+from projects.services import reservations
+
+HX = {"HX-Request": "true"}
+
+
+def names(qs) -> set[str]:
+    return set(qs.values_list("name", flat=True))
+
+
+def stocked_part(quantity: int = 5, **kwargs) -> PartType:
+    part = make_part(**kwargs)
+    stock.receive(part, make_location(), quantity)
+    part.refresh_from_db()
+    return part
+
+
+def listed(client: Client, **params) -> set[str]:
+    response = client.get(reverse("inventory:catalog_list"), params, headers=HX)
+    assert response.status_code == 200
+    return {row.name for row in response.context["page"].object_list}
+
+
+# --- filters --------------------------------------------------------------
+
+
+@pytest.mark.django_db
+def test_filter_by_category_and_text() -> None:
+    caps = make_category("Capacitors")
+    res = make_category("Resistors")
+    make_part(caps, "100nF ceramic")
+    make_part(res, "10k metal film")
+    base = PartType.objects.all()
+
+    assert names(PartTypeFilter({"category": caps.pk}, queryset=base).qs) == {
+        "100nF ceramic"
+    }
+    assert names(PartTypeFilter({"q": "METAL"}, queryset=base).qs) == {"10k metal film"}
+    assert names(PartTypeFilter({"q": "capac"}, queryset=base).qs) == {"100nF ceramic"}
+
+
+@pytest.mark.django_db
+def test_filter_by_location_includes_subtree() -> None:
+    shelf = make_location("Shelf")
+    box = make_location("Box", parent=shelf)
+    other = make_location("Other")
+    in_box, on_shelf, elsewhere = make_part(), make_part(), make_part()
+    make_stock(in_box, box)
+    make_stock(on_shelf, shelf)
+    make_stock(elsewhere, other)
+    base = PartType.objects.all()
+
+    found = PartTypeFilter({"location": shelf.pk}, queryset=base).qs
+
+    assert set(found) == {in_box, on_shelf}
+    assert set(PartTypeFilter({"location": box.pk}, queryset=base).qs) == {in_box}
+
+
+@pytest.mark.django_db
+def test_filter_low_stock_needs_a_minimum_and_a_shortfall() -> None:
+    low = make_part(min_stock=10, on_hand=3)
+    make_part(min_stock=10, on_hand=10)
+    make_part(min_stock=None, on_hand=0)
+    base = PartType.objects.all()
+
+    assert set(PartTypeFilter({"low_stock": "on"}, queryset=base).qs) == {low}
+    assert len(PartTypeFilter({}, queryset=base).qs) == 3
+
+
+# --- list ------------------------------------------------------------------
+
+
+@pytest.mark.django_db
+def test_list_htmx_returns_fragment_and_direct_visit_full_page(
+    client_logged_in: Client,
+) -> None:
+    make_part(name="Screw")
+    url = reverse("inventory:catalog_list")
+
+    fragment = client_logged_in.get(url, headers=HX)
+    full = client_logged_in.get(url)
+
+    assert b"<html" not in fragment.content
+    assert b"Screw" in fragment.content
+    assert b"<html" in full.content
+    assert b"Screw" in full.content
+
+
+@pytest.mark.django_db
+def test_list_filters_apply_to_view(client_logged_in: Client) -> None:
+    box = make_location("Box")
+    low = make_part(name="Low", min_stock=10)
+    ok = make_part(name="Fine")
+    stock.receive(low, box, 2)
+    stock.receive(ok, make_location("Elsewhere"), 4)
+
+    assert listed(client_logged_in, low_stock="on") == {"Low"}
+    assert listed(client_logged_in, location=box.pk) == {"Low"}
+    assert listed(client_logged_in, q="fin") == {"Fine"}
+    assert listed(client_logged_in, category=ok.category_id) == {"Fine"}
+
+
+@pytest.mark.django_db
+def test_list_ignores_garbage_filter_values(client_logged_in: Client) -> None:
+    make_part(name="Screw")
+
+    assert listed(client_logged_in, category="abc", location="999999") == {"Screw"}
+    response = client_logged_in.get(reverse("inventory:catalog_list"), {"page": "zzz"})
+    assert response.status_code == 200
+
+
+@pytest.mark.django_db
+def test_list_rows_carry_literal_thumbnail_path(client_logged_in: Client) -> None:
+    part = make_part()
+
+    response = client_logged_in.get(reverse("inventory:catalog_list"))
+
+    assert f'src="/photos/part/{part.pk}/thumb/"'.encode() in response.content
+
+
+# --- detail ----------------------------------------------------------------
+
+
+@pytest.mark.django_db
+def test_detail_shows_stock_totals_holders_and_gallery_container(
+    client_logged_in: Client,
+) -> None:
+    part = stocked_part(10000, unit="g", min_stock=50000)
+    project = project_service.create_project("Robot", [(part, 4000)])
+    reservations.reserve(project)
+
+    response = client_logged_in.get(reverse("inventory:part_detail", args=[part.pk]))
+
+    page = response.content.decode()
+    assert response.context["row"]["on_hand"] == "10 g"
+    assert response.context["row"]["reserved"] == "4 g"
+    assert response.context["row"]["available"] == "6 g"
+    assert response.context["row"]["low"] is True
+    assert [h["line"].project for h in response.context["holders"]] == [project]
+    assert 'data-testid="low-stock-flag"' in page
+    assert (
+        f'hx-get="/photos/part/{part.pk}/gallery/" '
+        'hx-trigger="load, photos-changed from:body"' in page
+    )
+
+
+@pytest.mark.django_db
+def test_detail_of_missing_part_is_404(client_logged_in: Client) -> None:
+    response = client_logged_in.get(reverse("inventory:part_detail", args=[999]))
+
+    assert response.status_code == 404
+
+
+# --- create and edit ---------------------------------------------------------
+
+
+@pytest.fixture
+def cat_with_attrs() -> Category:
+    cat = catalog.create_category("Resistors")
+    catalog.add_attribute(cat, "ohms", "Ohms", "integer", required=True)
+    catalog.add_attribute(cat, "series", "Series", "choice", choices=["E12", "E24"])
+    return cat
+
+
+def create_url(cat: Category) -> str:
+    return f"{reverse('inventory:part_create')}?category={cat.pk}"
+
+
+@pytest.mark.django_db
+def test_create_part_persists_converted_values(
+    client_logged_in: Client, cat_with_attrs: Category
+) -> None:
+    response = client_logged_in.post(
+        create_url(cat_with_attrs),
+        {
+            "name": "Metal film",
+            "unit": "g",
+            "min_stock": "1.5",
+            "price": "0.25",
+            "attr_ohms": "4700",
+            "attr_series": "E24",
+        },
+    )
+
+    part = PartType.objects.get(name="Metal film")
+    assert response.status_code == 302
+    assert response["Location"] == reverse("inventory:part_detail", args=[part.pk])
+    assert part.category == cat_with_attrs
+    assert part.attributes == {"ohms": 4700, "series": "E24"}
+    assert part.min_stock == 1500
+    assert part.price_micros == 250000
+
+
+@pytest.mark.django_db
+def test_create_part_with_invalid_attributes_shows_error_and_persists_nothing(
+    client_logged_in: Client, cat_with_attrs: Category
+) -> None:
+    response = client_logged_in.post(
+        create_url(cat_with_attrs),
+        {"name": "Bad", "unit": "count", "attr_ohms": "lots"},
+    )
+
+    assert response.status_code == 200
+    assert response.context["form"].errors["attr_ohms"] == ["must be a whole number"]
+    assert not PartType.objects.exists()
+
+
+@pytest.mark.django_db
+def test_create_part_missing_required_attribute_persists_nothing(
+    client_logged_in: Client, cat_with_attrs: Category
+) -> None:
+    response = client_logged_in.post(
+        create_url(cat_with_attrs), {"name": "Bad", "unit": "count"}
+    )
+
+    assert response.status_code == 200
+    assert "attr_ohms" in response.context["form"].errors
+    assert not PartType.objects.exists()
+
+
+@pytest.mark.django_db
+def test_create_part_rejects_fractional_count_minimum(
+    client_logged_in: Client, cat_with_attrs: Category
+) -> None:
+    response = client_logged_in.post(
+        create_url(cat_with_attrs),
+        {"name": "P", "unit": "count", "min_stock": "1.5", "attr_ohms": "1"},
+    )
+
+    assert "min_stock" in response.context["form"].errors
+    assert not PartType.objects.exists()
+
+
+@pytest.mark.django_db
+def test_create_duplicate_name_is_a_form_error(
+    client_logged_in: Client, cat_with_attrs: Category
+) -> None:
+    make_part(cat_with_attrs, "Dup")
+
+    response = client_logged_in.post(
+        create_url(cat_with_attrs),
+        {"name": "dup", "unit": "count", "attr_ohms": "1"},
+    )
+
+    assert response.status_code == 200
+    assert response.context["form"].errors
+    assert PartType.objects.count() == 1
+
+
+@pytest.mark.django_db
+def test_create_without_category_offers_a_choice(client_logged_in: Client) -> None:
+    make_category("Anything")
+
+    response = client_logged_in.get(reverse("inventory:part_create"))
+
+    assert response.status_code == 200
+    assert b'data-testid="category-pick"' in response.content
+
+
+@pytest.mark.django_db
+def test_edit_updates_part_and_keeps_unit_locked_once_stocked(
+    client_logged_in: Client,
+) -> None:
+    part = stocked_part(3, name="Old", unit="count")
+
+    response = client_logged_in.post(
+        reverse("inventory:part_edit", args=[part.pk]),
+        {"name": "New", "unit": "g", "notes": "hi"},
+    )
+
+    part.refresh_from_db()
+    assert response.status_code == 302
+    assert (part.name, part.unit, part.notes) == ("New", "count", "hi")
+
+
+# --- stock forms -------------------------------------------------------------
+
+
+def post_stock(client: Client, name: str, part: PartType, data: dict):
+    return client.post(
+        reverse(f"inventory:part_stock_{name}", args=[part.pk]), data, headers=HX
+    )
+
+
+@pytest.mark.django_db
+def test_receive_returns_refreshed_stock_section(client_logged_in: Client) -> None:
+    part = make_part(unit="g")
+    where = make_location("Drawer")
+
+    response = post_stock(
+        client_logged_in,
+        "receive",
+        part,
+        {"receive-location": where.pk, "receive-quantity": "2.5"},
+    )
+
+    part.refresh_from_db()
+    assert response.status_code == 200
+    assert b"<html" not in response.content
+    assert part.on_hand == 2500
+    assert StockItem.objects.get(part_type=part).quantity == 2500
+    assert response.context["row"]["on_hand"] == "2.5 g"
+
+
+@pytest.mark.django_db
+def test_receive_rejects_bad_quantity_without_writing(
+    client_logged_in: Client,
+) -> None:
+    part = make_part(unit="count")
+    where = make_location()
+
+    response = post_stock(
+        client_logged_in,
+        "receive",
+        part,
+        {"receive-location": where.pk, "receive-quantity": "1.5"},
+    )
+
+    assert response.status_code == 200
+    assert response.context["receive_form"].errors["quantity"]
+    assert not StockItem.objects.exists()
+
+
+@pytest.mark.django_db
+def test_adjust_removes_stock(client_logged_in: Client) -> None:
+    part = stocked_part(5)
+    item = part.stock_items.get()
+
+    post_stock(
+        client_logged_in,
+        "adjust",
+        part,
+        {"adjust-item": item.pk, "adjust-delta": "-2", "adjust-reason": "used"},
+    )
+
+    item.refresh_from_db()
+    part.refresh_from_db()
+    assert (item.quantity, part.on_hand) == (3, 3)
+
+
+@pytest.mark.django_db
+def test_adjust_below_zero_shows_error_and_leaves_quantity(
+    client_logged_in: Client,
+) -> None:
+    part = stocked_part(5)
+    item = part.stock_items.get()
+
+    response = post_stock(
+        client_logged_in, "adjust", part, {"adjust-item": item.pk, "adjust-delta": "-6"}
+    )
+
+    item.refresh_from_db()
+    part.refresh_from_db()
+    assert response.context["adjust_form"].non_field_errors()
+    assert (item.quantity, part.on_hand) == (5, 5)
+
+
+@pytest.mark.django_db
+def test_adjust_below_reserved_shows_error_and_leaves_quantity(
+    client_logged_in: Client,
+) -> None:
+    part = stocked_part(5)
+    reservations.reserve(project_service.create_project("P", [(part, 4)]))
+    item = part.stock_items.get()
+
+    response = post_stock(
+        client_logged_in, "adjust", part, {"adjust-item": item.pk, "adjust-delta": "-2"}
+    )
+
+    item.refresh_from_db()
+    part.refresh_from_db()
+    assert "reserved" in response.context["adjust_form"].non_field_errors()[0]
+    assert (item.quantity, part.on_hand, part.reserved) == (5, 5, 4)
+
+
+@pytest.mark.django_db
+def test_adjust_cannot_target_another_parts_stock(client_logged_in: Client) -> None:
+    part = stocked_part(5)
+    other_item = stocked_part(7).stock_items.get()
+
+    response = post_stock(
+        client_logged_in,
+        "adjust",
+        part,
+        {"adjust-item": other_item.pk, "adjust-delta": "-1"},
+    )
+
+    other_item.refresh_from_db()
+    assert "item" in response.context["adjust_form"].errors
+    assert other_item.quantity == 7
+
+
+@pytest.mark.django_db
+def test_set_quantity_recounts(client_logged_in: Client) -> None:
+    part = stocked_part(5)
+    item = part.stock_items.get()
+
+    post_stock(
+        client_logged_in, "set", part, {"set-item": item.pk, "set-quantity": "9"}
+    )
+
+    item.refresh_from_db()
+    assert item.quantity == 9
+
+
+@pytest.mark.django_db
+def test_stock_form_without_htmx_redirects_on_success(client_logged_in: Client) -> None:
+    part = make_part()
+    where = make_location()
+
+    response = client_logged_in.post(
+        reverse("inventory:part_stock_receive", args=[part.pk]),
+        {"receive-location": where.pk, "receive-quantity": "3"},
+    )
+
+    assert response.status_code == 302
+    assert StockItem.objects.get(part_type=part).quantity == 3
+
+
+@pytest.mark.django_db
+def test_busy_database_is_a_503(client_logged_in: Client, monkeypatch) -> None:
+    part = make_part()
+    where = make_location()
+
+    def locked(*args, **kwargs):
+        raise OperationalError("database is locked")
+
+    monkeypatch.setattr(stock, "receive", locked)
+
+    response = post_stock(
+        client_logged_in,
+        "receive",
+        part,
+        {"receive-location": where.pk, "receive-quantity": "3"},
+    )
+
+    assert response.status_code == 503
+
+
+@pytest.mark.django_db
+def test_stock_writes_require_post(client_logged_in: Client) -> None:
+    part = make_part()
+
+    response = client_logged_in.get(
+        reverse("inventory:part_stock_receive", args=[part.pk])
+    )
+
+    assert response.status_code == 405
+
+
+# --- categories and attributes -----------------------------------------------
+
+
+@pytest.mark.django_db
+def test_category_create_and_duplicate_name_error(client_logged_in: Client) -> None:
+    url = reverse("inventory:category_list")
+
+    created = client_logged_in.post(url, {"name": "Fuses"})
+    duplicate = client_logged_in.post(url, {"name": "fuses"})
+
+    assert created.status_code == 302
+    assert duplicate.status_code == 200
+    assert duplicate.context["form"].errors
+    assert Category.objects.filter(name__iexact="fuses").count() == 1
+
+
+@pytest.mark.django_db
+def test_category_with_parts_cannot_be_deleted(client_logged_in: Client) -> None:
+    cat = make_category()
+    make_part(cat)
+
+    response = client_logged_in.post(
+        reverse("inventory:category_delete", args=[cat.pk]), follow=True
+    )
+
+    assert Category.objects.filter(pk=cat.pk).exists()
+    assert any("part types" in str(m) for m in response.context["messages"])
+
+
+@pytest.mark.django_db
+def test_empty_category_is_deleted(client_logged_in: Client) -> None:
+    cat = make_category()
+
+    client_logged_in.post(reverse("inventory:category_delete", args=[cat.pk]))
+
+    assert not Category.objects.filter(pk=cat.pk).exists()
+
+
+@pytest.mark.django_db
+def test_attribute_add_edit_and_delete(client_logged_in: Client) -> None:
+    cat = make_category()
+
+    added = client_logged_in.post(
+        reverse("inventory:attribute_add", args=[cat.pk]),
+        {"key": "color", "label": "Colour", "type": "choice", "choices": "red\nblue\n"},
+    )
+    defn = AttributeDefinition.objects.get(category=cat, key="color")
+    edited = client_logged_in.post(
+        reverse("inventory:attribute_edit", args=[defn.pk]),
+        {"label": "Color", "type": "choice", "choices": "red\nblue\ngreen"},
+    )
+    defn.refresh_from_db()
+    client_logged_in.post(reverse("inventory:attribute_delete", args=[defn.pk]))
+
+    assert (added.status_code, edited.status_code) == (302, 302)
+    assert (defn.label, defn.choices) == ("Color", ["red", "blue", "green"])
+    assert not AttributeDefinition.objects.filter(pk=defn.pk).exists()
+
+
+@pytest.mark.django_db
+def test_attribute_without_choices_for_choice_type_is_a_form_error(
+    client_logged_in: Client,
+) -> None:
+    cat = make_category()
+
+    response = client_logged_in.post(
+        reverse("inventory:attribute_add", args=[cat.pk]),
+        {"key": "color", "label": "Colour", "type": "choice"},
+    )
+
+    assert response.status_code == 200
+    assert response.context["attribute_form"].errors
+    assert not cat.attribute_definitions.exists()
+
+
+@pytest.mark.django_db
+def test_locked_attribute_type_change_is_a_form_error(
+    client_logged_in: Client, cat_with_attrs: Category
+) -> None:
+    make_part(cat_with_attrs, "R1", attributes={"ohms": 100})
+    defn = cat_with_attrs.attribute_definitions.get(key="ohms")
+
+    response = client_logged_in.post(
+        reverse("inventory:attribute_edit", args=[defn.pk]),
+        {"label": "Ohms", "type": "text"},
+    )
+
+    defn.refresh_from_db()
+    assert response.status_code == 200
+    assert response.context["form"].non_field_errors()
+    assert defn.type == "integer"
+
+
+# --- authorization -----------------------------------------------------------
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "name",
+    [
+        "catalog_list",
+        "part_create",
+        "category_list",
+    ],
+)
+def test_anonymous_is_redirected_to_login(client: Client, name: str) -> None:
+    response = client.get(reverse(f"inventory:{name}"))
+
+    assert response.status_code == 302
+    assert response["Location"].startswith("/accounts/login/")
+
+
+@pytest.mark.django_db
+def test_anonymous_cannot_write_stock(client: Client) -> None:
+    part = make_part()
+    where = make_location()
+
+    response = post_stock(
+        client, "receive", part, {"receive-location": where.pk, "receive-quantity": "3"}
+    )
+
+    assert response.status_code == 302
+    assert response["Location"].startswith("/accounts/login/")
+    assert not StockItem.objects.exists()
