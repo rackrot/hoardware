@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}Labels{% endblock %}
+{% block content %}
+<h1 class="text-2xl font-semibold">Labels</h1>
+<nav aria-label="Label kind" class="mt-4 flex flex-wrap gap-2">
+  {% for k in kinds %}
+  <a href="?kind={{ k }}" data-testid="kind-{{ k }}"{% if k == kind %} aria-current="true"{% endif %}
+     class="min-h-11 inline-flex items-center rounded border border-gray-400 px-4 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600">{{ k|capfirst }}s</a>
+  {% endfor %}
+</nav>
+{% if kind %}
+<form method="get" action="{% url 'inventory:labels' %}" class="mt-6" data-testid="picker-form">
+  <input type="hidden" name="kind" value="{{ kind }}">
+  <fieldset>
+    <legend class="font-medium">Choose {{ kind }}s to print (up to 200)</legend>
+    <ul class="mt-2 space-y-1">
+      {% for c in choices %}
+      <li>
+        <label class="flex min-h-11 items-center gap-2">
+          <input type="checkbox" name="ids" value="{{ c.pk }}" class="h-5 w-5"> {{ c.name }}
+        </label>
+      </li>
+      {% empty %}
+      <li data-testid="picker-empty">Nothing to label yet.</li>
+      {% endfor %}
+    </ul>
+  </fieldset>
+  {% if choices %}
+  <button type="submit" class="mt-4 min-h-11 rounded bg-amber-700 px-4 font-medium text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-900">Make labels</button>
+  {% endif %}
+</form>
+{% endif %}
+{% endblock %}
