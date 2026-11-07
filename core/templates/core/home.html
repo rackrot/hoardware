@@ -1,15 +1,79 @@
 {% extends "base.html" %}
+{% block title %}Dashboard · hoardware{% endblock %}
 {% block content %}
-<h1 class="text-3xl font-bold">hoardware</h1>
-<div class="mt-6">
-  <button type="button"
-          data-testid="example-trigger"
-          class="rounded bg-slate-900 px-4 py-2 text-white hover:bg-slate-700"
-          hx-get="{% url 'core:example' %}"
-          hx-target="#example"
-          hx-swap="innerHTML">
-    Load example
-  </button>
-  <div id="example" class="mt-4" aria-live="polite"></div>
-</div>
+<h1 class="text-3xl font-bold">Dashboard</h1>
+
+{% if workshop_empty %}
+<section aria-labelledby="empty-h" class="mt-6 rounded border border-dashed border-gray-400 bg-white p-6" data-testid="empty-state">
+  <h2 id="empty-h" class="text-xl font-semibold">Your workshop is empty</h2>
+  <p class="mt-2">Start by adding a storage location, then the parts you keep in it.</p>
+  <p class="mt-4 flex flex-wrap gap-4">
+    <a href="/locations/new/" class="rounded bg-slate-900 px-4 py-2 text-white" data-testid="empty-add-location">Add a location</a>
+    <a href="/catalog/" class="underline" data-testid="empty-add-part">Go to the catalog</a>
+  </p>
+</section>
+{% else %}
+<section aria-labelledby="counts-h" class="mt-6">
+  <h2 id="counts-h" class="sr-only">Totals</h2>
+  <ul class="grid gap-4 sm:grid-cols-3">
+    <li class="rounded border border-gray-200 bg-white p-4"><a href="/catalog/" class="block"><span class="block text-2xl font-bold" data-testid="count-parts">{{ part_count }}</span> Parts</a></li>
+    <li class="rounded border border-gray-200 bg-white p-4"><a href="/locations/" class="block"><span class="block text-2xl font-bold" data-testid="count-locations">{{ location_count }}</span> Locations</a></li>
+    <li class="rounded border border-gray-200 bg-white p-4"><a href="/projects/" class="block"><span class="block text-2xl font-bold" data-testid="count-projects">{{ project_count }}</span> Projects</a></li>
+  </ul>
+</section>
+
+<section aria-labelledby="low-h" class="mt-8">
+  <h2 id="low-h" class="text-xl font-semibold">Low stock</h2>
+  {% if low_stock %}
+  <div class="mt-3 overflow-x-auto">
+  <table class="w-full text-left" data-testid="low-stock">
+    <caption class="sr-only">Parts below their minimum stock</caption>
+    <thead><tr><th scope="col">Part</th><th scope="col">Available</th><th scope="col">Minimum</th></tr></thead>
+    <tbody>
+    {% for row in low_stock %}
+      <tr data-testid="low-stock-row">
+        <th scope="row"><a href="/catalog/parts/{{ row.part.pk }}/" class="underline">{{ row.part.name }}</a></th>
+        <td><span aria-hidden="true">&#9888;</span> {{ row.available }} {{ row.part.unit }} (low)</td>
+        <td>{{ row.min_stock }} {{ row.part.unit }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  <p class="mt-2"><a href="/shopping/" class="underline">See the shopping list</a></p>
+  {% else %}
+  <p class="mt-3" data-testid="low-stock-empty">Nothing is below its minimum.</p>
+  {% endif %}
+</section>
+
+<section aria-labelledby="attn-h" class="mt-8">
+  <h2 id="attn-h" class="text-xl font-semibold">Projects needing parts</h2>
+  {% if attention %}
+  <ul class="mt-3 space-y-2" data-testid="attention">
+    {% for row in attention %}
+    <li data-testid="attention-row"><span aria-hidden="true">&#9888;</span>
+      <a href="/projects/{{ row.project.pk }}/" class="underline">{{ row.project.name }}</a>
+      ({{ row.project.get_status_display }}): {{ row.short_lines }} short line{{ row.short_lines|pluralize }}</li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="mt-3" data-testid="attention-empty">Every open project has what it needs.</p>
+  {% endif %}
+</section>
+
+<section aria-labelledby="recent-h" class="mt-8">
+  <h2 id="recent-h" class="text-xl font-semibold">Recent activity</h2>
+  {% if events %}
+  <ul class="mt-3 space-y-1" data-testid="recent-events">
+    {% for event in events %}
+    <li data-testid="event-row"><a href="/audit/{{ event.pk }}/" class="underline">{{ event.summary|default:event.action }}</a>
+      <span class="text-gray-600">by {{ event.username|default:"system" }}, <time datetime="{{ event.at|date:'c' }}">{{ event.at|date:"Y-m-d H:i" }}</time></span></li>
+    {% endfor %}
+  </ul>
+  <p class="mt-2"><a href="/audit/" class="underline">All activity</a></p>
+  {% else %}
+  <p class="mt-3" data-testid="events-empty">No activity yet.</p>
+  {% endif %}
+</section>
+{% endif %}
 {% endblock %}
