@@ -38,3 +38,6 @@ staticfiles/
 # Runtime state
 var/
 media/
+
+# Agent worktrees
+.claude/worktrees/
