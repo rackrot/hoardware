@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}Import and export{% endblock %}
+{% block content %}
+<h1 class="text-2xl font-semibold">Import and export</h1>
+
+<p class="mt-2 text-sm" data-testid="photos-note">Photos are not imported or exported. CSV files cover parts, stock, locations and project BOM lines only; part photos are left untouched by an import.</p>
+
+{% if message %}
+<p role="alert" data-testid="data-message" class="mt-4 rounded border border-red-300 bg-red-50 p-2 text-sm text-red-900">{{ message }}</p>
+{% endif %}
+
+<section aria-labelledby="export-heading" class="mt-8">
+  <h2 id="export-heading" class="text-lg font-semibold">Export</h2>
+  <ul class="mt-2 list-disc pl-6">
+    <li><a class="underline" href="{% url 'inventory:data_export_parts' %}" data-testid="export-parts">parts.csv</a>: part types and their attributes</li>
+    <li><a class="underline" href="{% url 'inventory:data_export_stock' %}" data-testid="export-stock">stock.csv</a>: stock rows with location path and label code</li>
+    <li><a class="underline" href="{% url 'inventory:data_export_locations' %}" data-testid="export-locations">locations.csv</a>: the location tree</li>
+    <li><a class="underline" href="{% url 'inventory:data_export_projects' %}" data-testid="export-projects">projects.csv</a>: project BOM lines</li>
+  </ul>
+</section>
+
+<section aria-labelledby="import-heading" class="mt-8">
+  <h2 id="import-heading" class="text-lg font-semibold">Import</h2>
+  <p class="mt-2 text-sm">Upload a UTF-8 CSV (up to {{ max_mb }} MB and {{ max_rows }} rows). You see a preview first and nothing is saved until you confirm. An import is all or nothing and is recorded as one audit event.</p>
+  <ul class="mt-2 list-disc pl-6 text-sm">
+    <li>parts.csv: <code>category, name, unit, tracked_individually, min_stock, supplier_url, price, notes</code> and optional <code>attr:&lt;key&gt;</code> columns. Parts are matched by category and name; unknown categories and attributes are created.</li>
+    <li>stock.csv: <code>category, part, location_path, quantity, label, code</code>. A row with a known <code>code</code> sets that stock row to the stated quantity. A row without one adds the quantity to the part at that location, so importing the same file twice adds twice. Missing locations are created; separate path levels with <code>&gt;</code>.</li>
+  </ul>
+  <form method="post" action="{% url 'inventory:data_import' %}" enctype="multipart/form-data" class="mt-4 flex flex-wrap items-end gap-4">
+    {% csrf_token %}
+    <div>
+      <label for="import-kind" class="block text-sm">File type</label>
+      <select id="import-kind" name="kind" data-testid="import-kind" class="rounded border border-gray-400 px-2 py-1 focus:outline-2 focus:outline-offset-2 focus:outline-blue-700">
+        {% for value, label in form.fields.kind.choices %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+      </select>
+    </div>
+    <div>
+      <label for="import-file" class="block text-sm">CSV file</label>
+      <input id="import-file" type="file" name="file" accept=".csv,text/csv" required data-testid="import-file"
+             class="block focus:outline-2 focus:outline-offset-2 focus:outline-blue-700">
+    </div>
+    <button type="submit" data-testid="import-preview" class="min-h-6 min-w-6 rounded border border-gray-500 bg-white px-3 py-1 focus:outline-2 focus:outline-offset-2 focus:outline-blue-700">Preview import</button>
+  </form>
+</section>
+{% endblock %}

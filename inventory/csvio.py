@@ -1,0 +1,742 @@
+"""CSV import and export (PLAN S12).
+
+Export: every text cell goes through `core.csvsafe.safe_cell`; numbers are formatted by
+`inventory.units` and written as they are. Import: cells are data only (nothing is ever
+evaluated), the file is validated as a whole by `plan_import` (no writes), and
+`apply_import` re-plans inside one transaction and one audit action, then writes through
+the catalog, locations and stock services, so it is all or nothing.
+
+Photos are not part of any CSV (PLAN 2.7).
+"""
+
+import csv
+import hashlib
+import io
+import re
+import string
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field, replace
+
+from django.core.exceptions import ValidationError
+from django.db import IntegrityError, models, transaction
+from django.db.models.functions import Lower
+
+from audit.context import actor, use_actor
+from audit.recorder import audit_action
+from core.csvsafe import safe_cell
+from inventory import attributes as attribute_rules
+from inventory.models import (
+    AttributeDefinition,
+    Category,
+    Location,
+    PartType,
+    StockItem,
+)
+from inventory.services import catalog, locations, stock
+from inventory.units import MAX_QUANTITY, SCALE, format_quantity, parse_quantity
+from projects.models import ProjectLine
+
+MAX_BYTES = 5 * 1024 * 1024
+MAX_ROWS = 20_000
+MAX_COLUMNS = 100
+MAX_CELL_CHARS = 10_000
+MAX_ERRORS = 200  # per-row errors collected before the plan stops looking
+MAX_PATH_DEPTH = 10  # Location.path is 255 characters; a segment needs up to 21
+PATH_SEPARATOR = ">"
+DELIMITERS = ",;\t"
+
+PARTS_COLUMNS = (
+    "category",
+    "name",
+    "unit",
+    "tracked_individually",
+    "min_stock",
+    "supplier_url",
+    "price",
+    "notes",
+)
+STOCK_COLUMNS = ("category", "part", "location_path", "quantity", "label", "code")
+REQUIRED = {
+    "parts": ("category", "name", "unit"),
+    "stock": ("category", "part", "location_path", "quantity"),
+}
+KINDS = {"parts": PARTS_COLUMNS, "stock": STOCK_COLUMNS}
+
+_TRUE = {"true", "1", "yes", "y"}
+_FALSE = {"false", "0", "no", "n"}
+_ATTR_PREFIX = "attr:"
+_SLUG = re.compile(r"[-a-zA-Z0-9_]{1,50}")
+_PRICE = re.compile(r"(\d{1,10})(?:\.(\d{1,6}))?")
+_NUMBER = re.compile(r"-?\d+(\.\d+)?")
+_TRIGGERS = "=+-@\t\r"
+_ASCII_LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
+_MICROS = 10**6
+
+
+class ImportFileError(Exception):
+    """The file cannot be read as CSV at all."""
+
+
+@dataclass(frozen=True)
+class RowResult:
+    """One line of the preview. `line` 0 means the file as a whole."""
+
+    line: int
+    status: str  # create, update, unchanged, skip, error
+    text: str
+
+
+class ImportConflict(Exception):
+    """The import was refused or aborted; nothing was written."""
+
+    def __init__(self, errors: list[RowResult]) -> None:
+        super().__init__("; ".join(f"line {e.line}: {e.text}" for e in errors[:3]))
+        self.errors = errors
+
+
+@dataclass
+class PartOp:
+    line: int
+    category: str
+    name: str
+    part_id: int | None
+    new_attributes: list[str]
+    attributes: dict[str, str]  # full raw attribute dict handed to the service
+    fields: dict[str, object]  # only what changes (update) or is stated (create)
+    set_attributes: bool
+
+
+@dataclass
+class StockOp:
+    line: int
+    part_id: int
+    quantity: int
+    item_id: int | None  # a known code: set this row to `quantity`
+    location: list[str]
+    label: str
+
+
+@dataclass
+class ImportPlan:
+    kind: str
+    sha256: str
+    rows: list[RowResult] = field(default_factory=list)
+    ops: list[PartOp | StockOp] = field(default_factory=list)
+    new_categories: set[str] = field(default_factory=set)
+    new_attributes: set[tuple[str, str]] = field(default_factory=set)
+    truncated: bool = False
+
+    @property
+    def errors(self) -> list[RowResult]:
+        return [r for r in self.rows if r.status == "error"]
+
+    @property
+    def counts(self) -> dict[str, int]:
+        counts = dict.fromkeys(("create", "update", "unchanged", "skip", "error"), 0)
+        for row in self.rows:
+            counts[row.status] += 1
+        return counts
+
+    @property
+    def ok(self) -> bool:
+        return bool(self.rows) and not self.errors
+
+    @property
+    def changes(self) -> int:
+        counts = self.counts
+        return counts["create"] + counts["update"]
+
+
+# ---------------------------------------------------------------------------
+# Export
+
+
+def _ci(text: str) -> str:
+    """Case-fold the way SQLite's LOWER() does (ASCII only), so plan and database agree."""
+    return text.translate(_ASCII_LOWER)
+
+
+def _number_or_text(value: str) -> str:
+    """A plain number is written as is (a leading minus is not a formula); text is escaped."""
+    return value if _NUMBER.fullmatch(value) else safe_cell(value)
+
+
+def format_price(micros: int) -> str:
+    whole, fraction = divmod(micros, _MICROS)
+    return f"{whole}.{fraction:06d}".rstrip("0") if fraction else str(whole)
+
+
+def parse_price(text: str) -> int:
+    match = _PRICE.fullmatch(text)
+    if match is None:
+        raise ValueError("price must be a plain decimal with at most 6 decimal places")
+    micros = int(match[1]) * _MICROS + int((match[2] or "").ljust(6, "0"))
+    if micros > MAX_QUANTITY:
+        raise ValueError("price is too large")
+    return micros
+
+
+def _attribute_cell(defn: AttributeDefinition | None, value: object) -> str:
+    if defn is None or value is None:
+        return ""
+    if defn.type == AttributeDefinition.Type.BOOL:
+        return "true" if value is True else "false"
+    text = str(value)
+    if defn.type in (
+        AttributeDefinition.Type.INTEGER,
+        AttributeDefinition.Type.DECIMAL,
+    ):
+        return _number_or_text(text)
+    return safe_cell(text)
+
+
+def export_parts() -> Iterator[list[str]]:
+    definitions = list(AttributeDefinition.objects.order_by("position", "id"))
+    keys = list(dict.fromkeys(d.key for d in definitions))
+    by_category: dict[int, dict[str, AttributeDefinition]] = {}
+    for defn in definitions:
+        by_category.setdefault(defn.category_id, {})[defn.key] = defn
+    yield [*PARTS_COLUMNS, *(f"{_ATTR_PREFIX}{k}" for k in keys)]
+    parts = PartType.objects.select_related("category").order_by(
+        Lower("category__name"), Lower("name"), "id"
+    )
+    for part in parts.iterator(chunk_size=500):
+        defs = by_category.get(part.category_id, {})
+        yield [
+            safe_cell(part.category.name),
+            safe_cell(part.name),
+            part.unit,
+            "true" if part.tracked_individually else "false",
+            ""
+            if part.min_stock is None
+            else format_quantity(part.min_stock, part.unit),
+            safe_cell(part.supplier_url or ""),
+            "" if part.price_micros is None else format_price(part.price_micros),
+            safe_cell(part.notes),
+            *(_attribute_cell(defs.get(k), part.attributes.get(k)) for k in keys),
+        ]
+
+
+def _path_names() -> Callable[[Location], list[str]]:
+    names = dict(Location.objects.values_list("id", "name"))
+    return lambda loc: [names[int(i)] for i in loc.path.strip("/").split("/")]
+
+
+def _format_path(names: list[str]) -> str:
+    return f" {PATH_SEPARATOR} ".join(names)
+
+
+def export_stock() -> Iterator[list[str]]:
+    yield list(STOCK_COLUMNS)
+    names_of = _path_names()
+    items = StockItem.objects.select_related(
+        "part_type__category", "location"
+    ).order_by(
+        Lower("part_type__category__name"),
+        Lower("part_type__name"),
+        "location__path",
+        "id",
+    )
+    for item in items.iterator(chunk_size=500):
+        part = item.part_type
+        yield [
+            safe_cell(part.category.name),
+            safe_cell(part.name),
+            safe_cell(_format_path(names_of(item.location))),
+            format_quantity(item.quantity, part.unit),
+            safe_cell(item.label),
+            item.code,
+        ]
+
+
+def export_locations() -> Iterator[list[str]]:
+    yield ["location_path", "code"]
+    names_of = _path_names()
+    for loc in Location.objects.order_by("path", "id").iterator(chunk_size=500):
+        yield [safe_cell(_format_path(names_of(loc))), loc.code]
+
+
+def export_project_lines() -> Iterator[list[str]]:
+    yield ["project", "status", "category", "part", "quantity", "reserved", "consumed"]
+    lines = ProjectLine.objects.select_related(
+        "project", "part_type__category"
+    ).order_by("project__id", "id")
+    for line in lines.iterator(chunk_size=500):
+        part = line.part_type
+        yield [
+            safe_cell(line.project.name),
+            line.project.status,
+            safe_cell(part.category.name),
+            safe_cell(part.name),
+            format_quantity(line.quantity, part.unit),
+            format_quantity(line.reserved, part.unit),
+            format_quantity(line.consumed, part.unit),
+        ]
+
+
+# ---------------------------------------------------------------------------
+# Reading the file
+
+
+def _decode(data: bytes) -> str:
+    if len(data) > MAX_BYTES:
+        raise ImportFileError(
+            f"The file is larger than {MAX_BYTES // 1024 // 1024} MB."
+        )
+    if b"\x00" in data:
+        raise ImportFileError("The file contains NUL bytes and is not a CSV text file.")
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise ImportFileError(
+            f"The file is not valid UTF-8 (bad byte at offset {exc.start}). "
+            "Save it as CSV UTF-8 and upload it again."
+        ) from None
+    if not text.strip():
+        raise ImportFileError("The file is empty.")
+    return text
+
+
+def _delimiter(text: str) -> str:
+    first = text.lstrip("\r\n").split("\n", 1)[0]
+    best = max(DELIMITERS, key=lambda d: (first.count(d), d == ","))
+    return best if first.count(best) else ","
+
+
+def _header(raw: list[str], kind: str) -> list[str]:
+    if len(raw) > MAX_COLUMNS:
+        raise ImportFileError(f"The file has more than {MAX_COLUMNS} columns.")
+    allowed = KINDS[kind]
+    columns: list[str] = []
+    for cell in raw:
+        name = cell.strip()
+        if name.lower().startswith(_ATTR_PREFIX):
+            key = name[len(_ATTR_PREFIX) :].strip()
+            if kind != "parts" or not _SLUG.fullmatch(key):
+                raise ImportFileError(f"Invalid column {name!r}.")
+            name = f"{_ATTR_PREFIX}{key}"
+        else:
+            name = name.lower()
+            if name not in allowed:
+                raise ImportFileError(f"Unknown column {cell.strip()!r}.")
+        if name in columns:
+            raise ImportFileError(f"Column {name!r} appears more than once.")
+        columns.append(name)
+    missing = [c for c in REQUIRED[kind] if c not in columns]
+    if missing:
+        raise ImportFileError(f"Missing required column(s): {', '.join(missing)}.")
+    return columns
+
+
+def _read(data: bytes, kind: str) -> tuple[list[str], list[tuple[int, list[str]]]]:
+    """Header names and `(line number, cells)` per data row. Raises ImportFileError."""
+    text = _decode(data)
+    reader = csv.reader(
+        io.StringIO(text, newline=""), delimiter=_delimiter(text), strict=True
+    )
+    columns: list[str] | None = None
+    rows: list[tuple[int, list[str]]] = []
+    previous = 0
+    try:
+        for cells in reader:
+            start, previous = previous + 1, reader.line_num
+            if not any(c.strip() for c in cells):
+                continue
+            if columns is None:
+                columns = _header(cells, kind)
+                continue
+            if len(rows) >= MAX_ROWS:
+                raise ImportFileError(f"The file has more than {MAX_ROWS} rows.")
+            rows.append((start, cells))
+    except csv.Error as exc:
+        raise ImportFileError(f"Line {previous + 1}: {exc}.") from None
+    if columns is None or not rows:
+        raise ImportFileError("The file has no data rows.")
+    return columns, rows
+
+
+class _Row:
+    """The cells of one row by column name; blank cells are "", absent columns None."""
+
+    def __init__(self, columns: list[str], cells: list[str]) -> None:
+        self.error: str | None = None
+        if len(cells) != len(columns):
+            self.error = f"expected {len(columns)} columns, found {len(cells)}"
+        self.values = {c: self._clean(v) for c, v in zip(columns, cells, strict=False)}
+        if any(len(v) > MAX_CELL_CHARS for v in self.values.values()):
+            self.error = f"a cell is longer than {MAX_CELL_CHARS} characters"
+
+    @staticmethod
+    def _clean(cell: str) -> str:
+        text = cell.strip()
+        # Undo the apostrophe safe_cell adds in front of =, +, -, @ so exports round trip.
+        if len(text) > 1 and text[0] == "'" and text[1] in _TRIGGERS:
+            return text[1:]
+        return text
+
+    def get(self, column: str) -> str | None:
+        return self.values.get(column)
+
+    def attributes(self) -> dict[str, str]:
+        return {
+            c[len(_ATTR_PREFIX) :]: v
+            for c, v in self.values.items()
+            if c.startswith(_ATTR_PREFIX)
+        }
+
+
+def _field_error(model: type[models.Model], name: str, value: str) -> str | None:
+    """Run the model field's own validators (length, URL scheme)."""
+    try:
+        model._meta.get_field(name).clean(value, None)
+    except ValidationError as exc:
+        return f"{name}: {' '.join(exc.messages)}"
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Planning
+
+
+@dataclass
+class _Catalog:
+    """Current database state a plan is checked against, read once per plan."""
+
+    categories: dict[str, Category]
+    parts: dict[tuple[int, str], PartType]
+    stocked_parts: set[int]
+    stored_keys: set[tuple[int, str]]  # (category id, attribute key) any part stores
+
+    @classmethod
+    def load(cls) -> _Catalog:
+        categories = {
+            _ci(c.name): c
+            for c in Category.objects.prefetch_related("attribute_definitions")
+        }
+        parts = list(PartType.objects.all())
+        return cls(
+            categories,
+            {(p.category_id, _ci(p.name)): p for p in parts},
+            set(StockItem.objects.values_list("part_type_id", flat=True).distinct()),
+            {(p.category_id, key) for p in parts for key in p.attributes},
+        )
+
+    def find_part(self, category: str, name: str) -> PartType | None:
+        cat = self.categories.get(_ci(category))
+        return self.parts.get((cat.pk, _ci(name))) if cat else None
+
+
+def _flag(text: str) -> bool:
+    if text.lower() in _TRUE:
+        return True
+    if text.lower() in _FALSE or not text:
+        return False
+    raise ValueError("must be true or false")
+
+
+def _visible_attributes(part: PartType, defs: dict[str, AttributeDefinition]) -> dict:
+    return {k: v for k, v in part.attributes.items() if k in defs}
+
+
+def _plan_part(
+    plan: ImportPlan, row: _Row, line: int, db: _Catalog, seen: dict[tuple, int]
+) -> tuple[str, str]:
+    """Plan one parts.csv row. Returns `(status, text)`; raises ValueError for row errors."""
+    problems: list[str] = []
+    category_name, name = row.get("category"), row.get("name")
+    for column, value, model in (
+        ("category", category_name, Category),
+        ("name", name, PartType),
+    ):
+        if not value:
+            problems.append(f"{column} is required")
+        elif message := _field_error(model, "name", value):
+            problems.append(f"{column} {message}")
+    unit = (row.get("unit") or "").lower()
+    if unit not in SCALE:
+        problems.append("unit must be one of count, g, m")
+    if problems:
+        raise ValueError("; ".join(problems))
+
+    key = (_ci(category_name), _ci(name))
+    if key in seen:
+        raise ValueError(f"duplicate of line {seen[key]} (same category and name)")
+    seen[key] = line
+
+    stated: dict[str, object] = {"unit": unit}
+    for column, parse in (
+        ("tracked_individually", _flag),
+        ("min_stock", lambda t: parse_quantity(t, unit) if t else None),
+        ("supplier_url", lambda t: t or None),
+        ("price", lambda t: parse_price(t) if t else None),
+        ("notes", str),
+    ):
+        text = row.get(column)
+        if text is None:
+            continue
+        field_name = "price_micros" if column == "price" else column
+        try:
+            stated[field_name] = parse(text)
+        except ValueError as exc:
+            problems.append(f"{column}: {exc}")
+    if row.get("supplier_url") and (
+        message := _field_error(PartType, "supplier_url", row.get("supplier_url"))
+    ):
+        problems.append(message)
+
+    category = db.categories.get(_ci(category_name))
+    part = db.find_part(category_name, name)
+    defs = {d.key: d for d in category.attribute_definitions.all()} if category else {}
+    cells = row.attributes()
+    known = {k: v for k, v in cells.items() if k in defs}
+    new_keys = [k for k, v in cells.items() if k not in defs and v]
+    for k in new_keys:
+        if category and (category.pk, k) in db.stored_keys:
+            problems.append(
+                f"attribute {k}: was removed from this category but parts still "
+                "store a value for it"
+            )
+    raw = {**(_visible_attributes(part, defs) if part else {}), **known}
+    cleaned: dict = {}
+    if category:
+        try:
+            cleaned = attribute_rules.validate(category, raw)
+        except ValidationError as exc:
+            problems.extend(
+                f"attribute {k}: {' '.join(msgs)}"
+                for k, msgs in exc.message_dict.items()
+            )
+    if problems:
+        raise ValueError("; ".join(problems))
+
+    new_category = category is None and _ci(category_name) not in plan.new_categories
+    if new_category:
+        plan.new_categories.add(_ci(category_name))
+    plan.new_attributes.update((_ci(category_name), k) for k in new_keys)
+    attributes = {**raw, **{k: cells[k] for k in new_keys}}
+
+    if part is None:
+        plan.ops.append(
+            PartOp(line, category_name, name, None, new_keys, attributes, stated, True)
+        )
+        return "create", f"New part {name} in {category_name}"
+
+    changes = {f: v for f, v in stated.items() if getattr(part, f) != v}
+    if ("unit" in changes or "tracked_individually" in changes) and (
+        part.pk in db.stocked_parts
+    ):
+        raise ValueError("unit and tracking cannot change once stock exists")
+    set_attributes = bool(new_keys) or cleaned != _visible_attributes(part, defs)
+    if not changes and not set_attributes:
+        return "unchanged", f"{name} already matches"
+    plan.ops.append(
+        PartOp(
+            line, category_name, name, part.pk, new_keys, attributes, changes,
+            set_attributes,
+        )
+    )  # fmt: skip
+    touched = [*changes, *(["attributes"] if set_attributes else [])]
+    return "update", f"Update {name}: {', '.join(touched)}"
+
+
+def _split_path(text: str) -> list[str]:
+    names = [n.strip() for n in text.split(PATH_SEPARATOR)]
+    if not all(names):
+        raise ValueError("location_path has an empty name")
+    if len(names) > MAX_PATH_DEPTH:
+        raise ValueError(f"location_path is nested more than {MAX_PATH_DEPTH} deep")
+    for name in names:
+        if message := _field_error(Location, "name", name):
+            raise ValueError(f"location_path {message}")
+    return names
+
+
+def _plan_stock(
+    plan: ImportPlan,
+    row: _Row,
+    line: int,
+    db: _Catalog,
+    items: dict[str, StockItem],
+    names_of: Callable[[Location], list[str]],
+    seen_codes: dict[str, int],
+) -> tuple[str, str]:
+    for column in REQUIRED["stock"]:
+        if not row.get(column):
+            raise ValueError(f"{column} is required")
+    part = db.find_part(row.get("category"), row.get("part"))
+    if part is None:
+        raise ValueError(
+            f"no part {row.get('part')!r} in category {row.get('category')!r} "
+            "(import parts first)"
+        )
+    problems: list[str] = []
+    try:
+        quantity = parse_quantity(row.get("quantity"), part.unit)
+    except ValueError as exc:
+        quantity = 0
+        problems.append(f"quantity: {exc}")
+    try:
+        path = _split_path(row.get("location_path"))
+    except ValueError as exc:
+        path = []
+        problems.append(str(exc))
+    code = row.get("code") or ""
+    if len(code) > 20:
+        problems.append("code is too long")
+    if code:
+        if code in seen_codes:
+            problems.append(f"code {code} already used on line {seen_codes[code]}")
+        seen_codes[code] = line
+    if problems:
+        raise ValueError("; ".join(problems))
+
+    item = items.get(code)
+    if item is None:
+        if quantity == 0:
+            return "skip", "Quantity 0 and no existing row: nothing to add"
+        plan.ops.append(
+            StockOp(line, part.pk, quantity, None, path, row.get("label") or "")
+        )
+        note = " (code not found: a new code is assigned)" if code else ""
+        return "create", f"Add {format_quantity(quantity, part.unit)} {part.unit}{note}"
+    if item.part_type_id != part.pk:
+        raise ValueError(f"code {code} belongs to a different part")
+    if [_ci(n) for n in names_of(item.location)] != [_ci(n) for n in path]:
+        raise ValueError(f"code {code} is stored in a different location")
+    if item.quantity == quantity:
+        return "unchanged", f"{format_quantity(quantity, part.unit)} already recorded"
+    plan.ops.append(StockOp(line, part.pk, quantity, item.pk, path, ""))
+    return (
+        "update",
+        f"Set from {format_quantity(item.quantity, part.unit)} "
+        f"to {format_quantity(quantity, part.unit)} {part.unit}",
+    )
+
+
+def plan_import(data: bytes, kind: str) -> ImportPlan:
+    """Parse and validate `data` against the current database. Writes nothing."""
+    if kind not in KINDS:
+        raise ValueError(f"unknown import kind {kind!r}")
+    plan = ImportPlan(kind, hashlib.sha256(data).hexdigest())
+    try:
+        columns, rows = _read(data, kind)
+    except ImportFileError as exc:
+        plan.rows.append(RowResult(0, "error", str(exc)))
+        return plan
+
+    db = _Catalog.load()
+    seen: dict = {}
+    items: dict[str, StockItem] = {}
+    names_of: Callable[[Location], list[str]] = lambda loc: []  # noqa: E731
+    if kind == "stock":
+        codes = {_Row(columns, cells).get("code") or "" for _, cells in rows} - {""}
+        items = {
+            i.code: i
+            for i in StockItem.objects.filter(code__in=codes).select_related("location")
+        }
+        names_of = _path_names()
+
+    for line, cells in rows:
+        row = _Row(columns, cells)
+        try:
+            if row.error:
+                raise ValueError(row.error)
+            if kind == "parts":
+                status, text = _plan_part(plan, row, line, db, seen)
+            else:
+                status, text = _plan_stock(plan, row, line, db, items, names_of, seen)
+        except ValueError as exc:
+            status, text = "error", str(exc)
+        plan.rows.append(RowResult(line, status, text))
+        if len(plan.errors) >= MAX_ERRORS:
+            plan.truncated = True
+            break
+    return plan
+
+
+# ---------------------------------------------------------------------------
+# Applying
+
+
+def _apply_part(op: PartOp) -> None:
+    category = Category.objects.filter(name__iexact=op.category).first()
+    if category is None:
+        category = catalog.create_category(op.category)
+    for key in op.new_attributes:
+        if not category.attribute_definitions.filter(key=key).exists():
+            catalog.add_attribute(category, key, key, AttributeDefinition.Type.TEXT)
+    if op.part_id is None:
+        catalog.create_part_type(
+            category,
+            op.name,
+            op.fields["unit"],
+            op.attributes,
+            tracked_individually=op.fields.get("tracked_individually", False),
+            min_stock=op.fields.get("min_stock"),
+            supplier_url=op.fields.get("supplier_url"),
+            price_micros=op.fields.get("price_micros"),
+            notes=op.fields.get("notes", ""),
+        )
+        return
+    changes = dict(op.fields)
+    if op.set_attributes:
+        changes["attributes"] = op.attributes
+    catalog.update_part_type(PartType.objects.get(pk=op.part_id), **changes)
+
+
+def _apply_stock(op: StockOp) -> None:
+    if op.item_id is not None:
+        item = StockItem.objects.get(pk=op.item_id)
+        stock.set_quantity(item, op.quantity, reason="CSV import")
+        return
+    location = locations.ensure_path(op.location)
+    stock.receive(
+        PartType.objects.get(pk=op.part_id), location, op.quantity, label=op.label
+    )
+
+
+_APPLY = {"parts": _apply_part, "stock": _apply_stock}
+_ROW_ERRORS = (
+    catalog.CatalogError,
+    stock.StockError,
+    ValidationError,
+    IntegrityError,
+    ValueError,
+)
+
+
+def apply_import(data: bytes, kind: str, *, expected_sha256: str) -> ImportPlan:
+    """Apply `data` in one transaction and one audit action (source "import").
+
+    The file must be the one that was previewed (`expected_sha256`). It is planned again
+    inside the transaction, so a preview that went stale because the data changed is
+    refused. Raises `ImportConflict` and writes nothing on any error.
+    """
+    if hashlib.sha256(data).hexdigest() != expected_sha256:
+        raise ImportConflict(
+            [RowResult(0, "error", "The file changed after the preview.")]
+        )
+    with transaction.atomic():
+        plan = plan_import(data, kind)
+        if not plan.ok:
+            raise ImportConflict(plan.errors)
+        counts = plan.counts
+        summary = f"CSV import of {kind}: {counts['create']} created, {counts['update']} updated"
+        with (
+            use_actor(replace(actor(), source="import")),
+            audit_action("import", summary) as a,
+        ):
+            a.require_write()
+            for op in plan.ops:
+                try:
+                    _APPLY[kind](op)
+                except _ROW_ERRORS as exc:
+                    message = (
+                        " ".join(exc.messages)
+                        if isinstance(exc, ValidationError)
+                        else str(exc) or type(exc).__name__
+                    )
+                    raise ImportConflict(
+                        [RowResult(op.line, "error", message)]
+                    ) from exc
+    return plan

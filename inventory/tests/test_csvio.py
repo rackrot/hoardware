@@ -1,0 +1,526 @@
+import csv
+import io
+
+import pytest
+from django.core.management import call_command
+
+from audit.context import ActorContext, use_actor
+from audit.models import AuditEvent
+from inventory import csvio
+from inventory.models import (
+    AttributeDefinition,
+    Category,
+    Location,
+    PartType,
+    StockItem,
+)
+from inventory.services import catalog, locations, stock
+from inventory.tests.factories import make_part, make_photo
+from projects.models import Project, ProjectLine
+
+pytestmark = pytest.mark.django_db
+
+PARTS_HEADER = (
+    "category,name,unit,tracked_individually,min_stock,supplier_url,price,notes"
+)
+
+
+def to_bytes(rows: list[list[str]]) -> bytes:
+    buffer = io.StringIO()
+    csv.writer(buffer).writerows(rows)
+    return buffer.getvalue().encode()
+
+
+def exported(rows) -> bytes:
+    return to_bytes(list(rows))
+
+
+def parsed(rows) -> list[list[str]]:
+    return list(csv.reader(io.StringIO(exported(rows).decode())))
+
+
+def run(kind: str, data: bytes) -> csvio.ImportPlan:
+    return csvio.apply_import(
+        data, kind, expected_sha256=csvio.plan_import(data, kind).sha256
+    )
+
+
+def parts_file(*rows: str, header: str = PARTS_HEADER) -> bytes:
+    return ("\n".join([header, *rows]) + "\n").encode()
+
+
+@pytest.fixture
+def shop():
+    """A category with attributes, parts, nested locations and stock, built via services."""
+    cat = catalog.create_category("Fasteners")
+    catalog.add_attribute(cat, "thread", "Thread", "text")
+    catalog.add_attribute(cat, "length", "Length", "integer", required=False)
+    catalog.add_attribute(cat, "pitch", "Pitch", "decimal")
+    catalog.add_attribute(cat, "coated", "Coated", "bool")
+    bolt = catalog.create_part_type(
+        cat,
+        "Bolt M3",
+        "count",
+        {"thread": "M3", "length": "-8", "pitch": "0.5", "coated": "yes"},
+        min_stock=10,
+        supplier_url="https://example.com/bolt",
+        price_micros=1_250_000,
+        notes="zinc",
+    )
+    wire = catalog.create_part_type(cat, "Wire", "m", {}, min_stock=2500)
+    filament = catalog.create_part_type(
+        catalog.create_category("Filament"),
+        "PLA",
+        "g",
+        {},
+        tracked_individually=True,
+    )
+    bin_a3 = locations.ensure_path(["Shop", "Shelf 2", "Bin A3"])
+    shelf = locations.ensure_path(["Shop", "Shelf 1"])
+    stock.receive(bolt, bin_a3, 40)
+    stock.receive(wire, shelf, 12_500)  # 12.5 m
+    stock.receive(filament, shelf, 750_000, label="spool 1", initial_quantity=1_000_000)
+    stock.receive(filament, shelf, 1_000_000, label="spool 2")
+    return {"bolt": bolt, "wire": wire, "filament": filament, "bin": bin_a3}
+
+
+def wipe() -> None:
+    StockItem.objects.all().delete()
+    PartType.objects.all().delete()
+    for loc in sorted(Location.objects.all(), key=lambda loc: -len(loc.path)):
+        loc.delete()
+    Category.objects.all().delete()
+
+
+def snapshot_parts():
+    return sorted(
+        (
+            p.category.name,
+            p.name,
+            p.unit,
+            p.tracked_individually,
+            p.min_stock,
+            p.supplier_url,
+            p.price_micros,
+            p.notes,
+            # an empty database recreates attributes as text, so compare the text form
+            tuple(sorted((k, str(v).lower()) for k, v in p.attributes.items())),
+            p.on_hand,
+        )
+        for p in PartType.objects.select_related("category")
+    )
+
+
+def snapshot_stock():
+    return sorted(
+        (i.part_type.name, i.location.path.count("/"), i.quantity, i.label)
+        for i in StockItem.objects.select_related("part_type", "location")
+    )
+
+
+def test_round_trip_into_empty_database(shop):
+    parts_csv = exported(csvio.export_parts())
+    stock_csv = exported(csvio.export_stock())
+    before_parts, before_stock = snapshot_parts(), snapshot_stock()
+    wipe()
+    assert not Location.objects.exists()
+
+    run("parts", parts_csv)
+    run("stock", stock_csv)
+
+    assert snapshot_parts() == before_parts
+    assert snapshot_stock() == before_stock
+    paths = {i.location.path for i in StockItem.objects.select_related("location")}
+    assert len(paths) == 2
+    assert Location.objects.filter(
+        name="Bin A3", parent__name="Shelf 2", parent__parent__name="Shop"
+    ).exists()
+    call_command("verify_stock")
+
+
+def test_reimport_with_codes_is_idempotent(shop):
+    data = exported(csvio.export_stock())
+    parts = exported(csvio.export_parts())
+    events = AuditEvent.objects.count()
+    items = snapshot_stock()
+
+    plan = csvio.plan_import(data, "stock")
+    assert plan.ok and plan.changes == 0
+    run("stock", data)
+    run("parts", parts)
+
+    assert snapshot_stock() == items
+    assert AuditEvent.objects.count() == events  # nothing changed: no event
+    call_command("verify_stock")
+
+
+def test_known_code_sets_quantity_and_unknown_code_adds(shop):
+    item = StockItem.objects.get(part_type=shop["bolt"])
+    rows = parsed(csvio.export_stock())
+    for row in rows[1:]:
+        if row[1] == "Bolt M3":
+            row[3] = "55"
+    run("stock", to_bytes(rows))
+    item.refresh_from_db()
+    assert item.quantity == 55
+    shop["bolt"].refresh_from_db()
+    assert shop["bolt"].on_hand == 55
+
+    # No code: adds to the existing lot instead of replacing it.
+    run(
+        "stock",
+        to_bytes(
+            [
+                csvio.STOCK_COLUMNS,
+                ["Fasteners", "bolt m3", "Shop > Shelf 2 > Bin A3", "5", "", ""],
+            ]
+        ),
+    )
+    item.refresh_from_db()
+    assert item.quantity == 60
+    call_command("verify_stock")
+
+
+def test_code_of_another_part_or_location_is_an_error(shop):
+    item = StockItem.objects.get(part_type=shop["bolt"])
+    other_part = to_bytes(
+        [
+            csvio.STOCK_COLUMNS,
+            ["Fasteners", "Wire", "Shop > Shelf 1", "1", "", item.code],
+        ]
+    )
+    other_place = to_bytes(
+        [
+            csvio.STOCK_COLUMNS,
+            ["Fasteners", "Bolt M3", "Shop > Shelf 1", "1", "", item.code],
+        ]
+    )
+    for data in (other_part, other_place):
+        plan = csvio.plan_import(data, "stock")
+        assert not plan.ok and plan.errors[0].line == 2
+
+
+def test_bad_row_rejects_whole_import_with_line_number(db):
+    data = parts_file(
+        "Tools,Hammer,count,,,,,",
+        "Tools,Saw,count,,,,,",
+        "Tools,Drill,furlongs,,,,,",
+    )
+    plan = csvio.plan_import(data, "parts")
+    assert [e.line for e in plan.errors] == [4]
+    with pytest.raises(csvio.ImportConflict) as exc:
+        csvio.apply_import(data, "parts", expected_sha256=plan.sha256)
+    assert exc.value.errors[0].line == 4
+    assert not PartType.objects.exists() and not Category.objects.exists()
+    assert not AuditEvent.objects.exists()
+
+
+def test_import_writes_one_audit_event_with_source_import(user, db):
+    data = parts_file(
+        "Tools,Hammer,count,,,,,",
+        "Tools,Saw,count,,,,,",
+        "Paint,Red,g,,,,,",
+    )
+    ctx = ActorContext(user.pk, user.username, None, "", "web", False)
+    with use_actor(ctx):
+        run("parts", data)
+    event = AuditEvent.objects.get()
+    assert event.source == "import" and event.action == "import"
+    assert event.user_id == user.pk
+    assert event.changes.filter(model="inventory.PartType", op="create").count() == 3
+    assert event.changes.filter(model="inventory.Category", op="create").count() == 2
+
+
+def test_stock_import_is_one_event_and_keeps_counters_exact(shop):
+    wipe_stock = exported(csvio.export_stock())
+    StockItem.objects.all().delete()
+    PartType.objects.update(on_hand=0)
+    before = AuditEvent.objects.count()
+    run("stock", wipe_stock)
+    assert AuditEvent.objects.count() == before + 1
+    assert AuditEvent.objects.latest("id").source == "import"
+    call_command("verify_stock")
+
+
+def test_units_are_converted_by_the_units_module(db):
+    data = parts_file("Mat,Resin,g,,1.5,,0.000001,", "Mat,Rope,m,,2,,12.5,")
+    run("parts", data)
+    resin = PartType.objects.get(name="Resin")
+    assert resin.min_stock == 1500 and resin.price_micros == 1
+    assert PartType.objects.get(name="Rope").price_micros == 12_500_000
+    too_precise = parts_file("Mat,Dust,g,,0.0001,,,")
+    assert "decimal places" in csvio.plan_import(too_precise, "parts").errors[0].text
+    negative = parts_file("Mat,Dust,count,,-1,,,")
+    assert csvio.plan_import(negative, "parts").errors
+    assert csvio.plan_import(parts_file("Mat,Dust,count,,,,-1,"), "parts").errors
+
+
+def test_existing_part_update_keeps_unlisted_attributes_and_photo(shop):
+    bolt = shop["bolt"]
+    photo = make_photo(bolt, is_primary=True)
+    rows = parsed(csvio.export_parts())
+    header = rows[0]
+    for row in rows[1:]:
+        if row[1] == "Bolt M3":
+            row[header.index("notes")] = "stainless"
+    run("parts", to_bytes(rows))
+    bolt.refresh_from_db()
+    assert bolt.notes == "stainless"
+    assert bolt.attributes["thread"] == "M3"
+    photo.refresh_from_db()
+    assert photo.removed_at is None and photo.is_primary
+    assert bolt.photos.filter(removed_at__isnull=True).count() == 1
+
+    # A file without attribute columns does not strip stored attributes.
+    run("parts", parts_file("Fasteners,Bolt M3,count,,10,,,rusty"))
+    bolt.refresh_from_db()
+    assert bolt.notes == "rusty" and bolt.attributes["thread"] == "M3"
+
+
+def test_attribute_values_are_validated_and_new_keys_become_text(shop):
+    header = PARTS_HEADER + ",attr:length,attr:color"
+    bad = parts_file("Fasteners,Nut,count,,,,,,abc,red", header=header)
+    errors = csvio.plan_import(bad, "parts").errors
+    assert errors and "length" in errors[0].text
+    assert not Category.objects.filter(name="Nothing").exists()
+
+    run("parts", parts_file("Fasteners,Nut,count,,,,,,7,red", header=header))
+    nut = PartType.objects.get(name="Nut")
+    assert nut.attributes == {"length": 7, "color": "red"}
+    defn = AttributeDefinition.objects.get(category=nut.category, key="color")
+    assert defn.type == "text"
+
+
+def test_new_category_attribute_columns_create_text_attributes(db):
+    header = PARTS_HEADER + ",attr:voltage"
+    run("parts", parts_file("Chips,LM7805,count,,,,,,5V", header=header))
+    part = PartType.objects.get()
+    assert part.attributes == {"voltage": "5V"}
+    assert part.category.attribute_definitions.get().type == "text"
+
+
+def test_retired_attribute_keys_are_not_exported_or_reused(shop):
+    defn = AttributeDefinition.objects.get(key="thread")
+    catalog.delete_attribute(defn)  # stored "M3" stays on the part, hidden
+    rows = parsed(csvio.export_parts())
+    assert "attr:thread" not in rows[0]
+    assert all("M3" not in row for row in rows)
+
+    header = PARTS_HEADER + ",attr:thread"
+    data = parts_file("Fasteners,Nut,count,,,,,,M4", header=header)
+    errors = csvio.plan_import(data, "parts").errors
+    assert errors and "thread" in errors[0].text
+
+
+def test_export_neutralises_formulas_but_not_numbers(db):
+    cat = catalog.create_category("=cmd")
+    catalog.add_attribute(cat, "offset", "Offset", "integer")
+    catalog.add_attribute(cat, "note", "Note", "text")
+    catalog.create_part_type(
+        cat, "@SUM(1)", "count", {"offset": -5, "note": "+1"}, notes="-2+3"
+    )
+    rows = parsed(csvio.export_parts())
+    header, row = rows[0], rows[1]
+    assert row[0] == "'=cmd" and row[1] == "'@SUM(1)"
+    assert row[header.index("notes")] == "'-2+3"
+    assert row[header.index("attr:note")] == "'+1"
+    assert row[header.index("attr:offset")] == "-5"  # a number stays a number
+    stock_rows = parsed(csvio.export_stock())
+    assert len(stock_rows) == 1  # header only
+
+    # The escape is undone on import so the round trip is exact; plain formulas stay data.
+    wipe()
+    run("parts", to_bytes(rows))
+    part = PartType.objects.get()
+    assert part.name == "@SUM(1)" and part.category.name == "=cmd"
+    assert part.attributes == {"offset": "-5", "note": "+1"}  # recreated as text
+    run("parts", parts_file('Evil,=1+1,count,,,,,"=HYPERLINK(""http://x"")"'))
+    evil = PartType.objects.get(category__name="Evil")
+    assert evil.name == "=1+1" and evil.notes.startswith("=HYPERLINK")
+
+
+@pytest.mark.parametrize(
+    ("data", "fragment"),
+    [
+        (b"\xff\xfe bad", "UTF-8"),
+        (b"category,name,unit\nA,B\x00,count\n", "NUL"),
+        (b"", "empty"),
+        (b"   \n\n", "empty"),
+        (b"category,name,unit\n", "no data rows"),
+        (b"category,name,unit,name\nA,B,count,C\n", "more than once"),
+        (b"category,name,unit,Name\nA,B,count,C\n", "more than once"),
+        (b"category,name,unit,bogus\nA,B,count,C\n", "Unknown column"),
+        (b"category,name\nA,B\n", "Missing required"),
+        (b"category,name,unit,attr:bad key\nA,B,count,C\n", "Invalid column"),
+        (b"category,name,unit,attr:x,attr:x\nA,B,count,1,2\n", "more than once"),
+        (b'category,name,unit\nA,"B,count\n', "line"),
+    ],
+)
+def test_unreadable_files_report_a_clear_file_error(data, fragment):
+    plan = csvio.plan_import(data, "parts")
+    assert not plan.ok
+    assert plan.errors[0].line == 0
+    assert fragment.lower() in plan.errors[0].text.lower()
+    assert not PartType.objects.exists()
+
+
+def test_bom_and_alternate_delimiters_are_accepted(db):
+    plan = csvio.plan_import("﻿category;name;unit\nTools;Saw;count\n".encode(), "parts")
+    assert plan.ok and plan.counts["create"] == 1
+    tabs = csvio.plan_import(b"category\tname\tunit\nTools\tSaw\tcount\n", "parts")
+    assert tabs.ok
+    # Only , ; and tab are considered; a pipe-separated file is one unknown column.
+    assert not csvio.plan_import(b"category|name|unit\nA|B|count\n", "parts").ok
+
+
+def test_wrong_cell_count_and_huge_cells_are_row_errors(db):
+    data = (
+        PARTS_HEADER + "\nA,B,count\n"
+        "A,C,count,,,,," + "x" * (csvio.MAX_CELL_CHARS + 1) + "\n"
+        "A,D,count,,,,,fine\n"
+    ).encode()
+    plan = csvio.plan_import(data, "parts")
+    assert [e.line for e in plan.errors] == [2, 3]
+    assert plan.counts["create"] == 1
+
+
+def test_size_row_and_column_caps(db, monkeypatch):
+    big = parts_file("A,B,count,,,,,") + b"#" * csvio.MAX_BYTES
+    assert "larger" in csvio.plan_import(big, "parts").errors[0].text
+    monkeypatch.setattr(csvio, "MAX_ROWS", 2)
+    many = parts_file("A,B,count,,,,,", "A,C,count,,,,,", "A,D,count,,,,,")
+    assert "more than 2 rows" in csvio.plan_import(many, "parts").errors[0].text
+    monkeypatch.setattr(csvio, "MAX_COLUMNS", 3)
+    assert (
+        "columns"
+        in csvio.plan_import(parts_file("A,B,count,,,,,"), "parts").errors[0].text
+    )
+
+
+def test_duplicate_rows_in_one_file_are_rejected(db):
+    plan = csvio.plan_import(
+        parts_file("Tools,Saw,count,,,,,", "tools,SAW,count,,,,,"), "parts"
+    )
+    assert plan.errors[0].line == 3 and "line 2" in plan.errors[0].text
+
+
+def test_unit_and_tracking_cannot_change_once_stock_exists(shop):
+    data = parts_file("Fasteners,Bolt M3,m,,,,,")
+    plan = csvio.plan_import(data, "parts")
+    assert "stock exists" in plan.errors[0].text
+    free = make_part(shop["bolt"].category, "Spare", unit="count")
+    plan = csvio.plan_import(parts_file(f"Fasteners,{free.name},g,,,,,"), "parts")
+    assert plan.ok and plan.counts["update"] == 1
+
+
+def test_supplier_url_scheme_is_checked(db):
+    plan = csvio.plan_import(parts_file("A,B,count,,,javascript:alert(1),,"), "parts")
+    assert plan.errors and "supplier_url" in plan.errors[0].text
+
+
+def test_stock_rows_need_known_parts_and_sane_paths(shop):
+    header = list(csvio.STOCK_COLUMNS)
+    rows = [
+        header,
+        ["Fasteners", "Ghost", "Shop", "1", "", ""],
+        ["Fasteners", "Bolt M3", "Shop >  > Bin", "1", "", ""],
+        ["Fasteners", "Bolt M3", "Shop", "1.5", "", ""],
+        ["Fasteners", "Bolt M3", "Shop", "0", "", ""],
+        ["Fasteners", "Bolt M3", " > ".join(["x"] * 11), "1", "", ""],
+        ["Fasteners", "Bolt M3", "Shop", "1", "", "ZZZ"],
+        ["Fasteners", "Bolt M3", "Shop", "1", "", "ZZZ"],
+    ]
+    plan = csvio.plan_import(to_bytes(rows), "stock")
+    by_line = {r.line: r.status for r in plan.rows}
+    assert by_line == {
+        2: "error",
+        3: "error",
+        4: "error",
+        5: "skip",
+        6: "error",
+        7: "create",
+        8: "error",
+    }
+
+
+def test_tracked_parts_get_one_instance_per_row(shop):
+    rows = [
+        csvio.STOCK_COLUMNS,
+        ["Filament", "PLA", "Shop > Shelf 1", "500", "a", ""],
+        ["Filament", "PLA", "Shop > Shelf 1", "500", "b", ""],
+    ]
+    run("stock", to_bytes(rows))
+    assert StockItem.objects.filter(part_type=shop["filament"]).count() == 4
+    call_command("verify_stock")
+
+
+def test_service_refusal_during_apply_rolls_everything_back(shop):
+    bolt = shop["bolt"]
+    project = Project.objects.create(name="Build")
+    ProjectLine.objects.create(
+        project=project, part_type=bolt, quantity=30, reserved=30
+    )
+    PartType.objects.filter(pk=bolt.pk).update(reserved=30)
+    rows = parsed(csvio.export_stock())
+    for row in rows[1:]:
+        if row[1] == "Bolt M3":
+            row[3] = "5"  # below the 30 that the project holds
+        elif row[1] == "Wire":
+            row[3] = "99"
+    data = to_bytes(rows)
+    events = AuditEvent.objects.count()
+    with pytest.raises(csvio.ImportConflict) as exc:
+        run("stock", data)
+    assert "Build" in exc.value.errors[0].text
+    assert exc.value.errors[0].line >= 2
+    assert StockItem.objects.get(part_type=shop["wire"]).quantity == 12_500
+    assert AuditEvent.objects.count() == events
+    call_command("verify_stock")
+
+
+def test_stale_preview_is_refused_at_apply_time(shop):
+    data = to_bytes(
+        [csvio.STOCK_COLUMNS, ["Fasteners", "Wire", "Shop > New Shelf", "1", "", ""]]
+    )
+    plan = csvio.plan_import(data, "stock")
+    assert plan.ok
+    StockItem.objects.filter(part_type=shop["wire"]).delete()
+    PartType.objects.filter(pk=shop["wire"].pk).delete()  # the referenced part is gone
+    events = AuditEvent.objects.count()
+    with pytest.raises(csvio.ImportConflict):
+        csvio.apply_import(data, "stock", expected_sha256=plan.sha256)
+    assert not Location.objects.filter(name="New Shelf").exists()
+    assert AuditEvent.objects.count() == events
+
+
+def test_apply_refuses_a_file_that_differs_from_the_preview(db):
+    data = parts_file("Tools,Saw,count,,,,,")
+    sha = csvio.plan_import(data, "parts").sha256
+    with pytest.raises(csvio.ImportConflict):
+        csvio.apply_import(
+            parts_file("Tools,Other,count,,,,,"), "parts", expected_sha256=sha
+        )
+    assert not PartType.objects.exists()
+
+
+def test_read_only_actor_cannot_import(db):
+    data = parts_file("Tools,Saw,count,,,,,")
+    ctx = ActorContext(None, "token", 1, "t", "mcp", True)
+    with use_actor(ctx), pytest.raises(Exception, match="read-only"):
+        run("parts", data)
+    assert not PartType.objects.exists()
+
+
+def test_exports_cover_locations_and_project_lines(shop):
+    project = Project.objects.create(name="=Build")
+    ProjectLine.objects.create(project=project, part_type=shop["wire"], quantity=1500)
+    lines = parsed(csvio.export_project_lines())
+    assert lines[0][:4] == ["project", "status", "category", "part"]
+    assert lines[1][0] == "'=Build" and lines[1][4] == "1.5"
+    paths = [row[0] for row in parsed(csvio.export_locations())[1:]]
+    assert "Shop > Shelf 2 > Bin A3" in paths
+
+
+def test_part_export_has_no_photo_columns(shop):
+    make_photo(shop["bolt"])
+    assert not [c for c in parsed(csvio.export_parts())[0] if "photo" in c.lower()]
