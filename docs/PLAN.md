@@ -2,11 +2,11 @@
 
 Source of truth for product decisions: `docs/VISION.md` (not re-litigated here). Stack is fixed: Django 6.1, SQLite, htmx (vendored 2.0.11), django-tailwind, pytest + pytest-playwright, Python 3.15.
 
-Scaffold today (read this session): `config/settings/{base,environment}.py` via django-split-settings (apps: contenttypes, staticfiles, tailwind, theme, django_htmx, core; **no** auth, sessions, messages or admin yet), `core` (home view plus an example htmx partial), `theme/templates/base.html`, `tests/e2e` (live_server smoke tests, `DJANGO_ALLOW_ASYNC_UNSAFE`), CI (`checks` runs `pytest core` only; `e2e` runs `pytest tests/e2e`), `mise.toml` tasks, ruff rules `E F I UP B DJ S SIM`.
+Scaffold today (read this session): `config/settings/{base,environment}.py` via django-split-settings (apps: contenttypes, whitenoise.runserver_nostatic, staticfiles, tailwind, theme, django_htmx, core; **no** auth, sessions, messages or admin yet; WhiteNoise middleware, `STATIC_ROOT = BASE_DIR / "staticfiles"` and `STORAGES` with `FileSystemStorage` as `default` are already in place, and WhiteNoise serves static files only, never uploads), `core` (home view plus an example htmx partial), `theme/templates/base.html`, `tests/e2e` (live_server smoke tests, `DJANGO_ALLOW_ASYNC_UNSAFE`), CI (`checks` runs `pytest core` only; `e2e` runs `pytest tests/e2e`), `mise.toml` tasks, ruff rules `E F I UP B DJ S SIM`.
 
 ## 1. Outcome and definition of done
 
-A logged-in maker can catalog parts with per-category attributes, hold stock in a nested location tree, build projects with a bill of materials (BOM), reserve stock, see shortfalls and a shopping list, complete or cancel projects, import/export CSV, print and scan QR labels, review and undo changes in the audit log, mint revocable per-user API tokens, and drive the same workflows from an MCP client over HTTP.
+A logged-in maker can catalog parts with per-category attributes and photos, hold stock in a nested location tree, build projects with a bill of materials (BOM), reserve stock, see shortfalls and a shopping list, complete or cancel projects, import/export CSV, print and scan QR labels, review and undo changes in the audit log, mint revocable per-user API tokens, and drive the same workflows from an MCP client over HTTP.
 
 Done when all of these hold:
 
@@ -26,7 +26,7 @@ Testing taste (from the owner's rules, applies to every slice): test behavior, p
 | --- | --- |
 | `core` (exists) | Dashboard, base nav, htmx helpers, shared template tags, quantity form field/widget |
 | `accounts` | Login/logout (Django built-ins), `ApiToken` model, token create/revoke UI, token verification function |
-| `inventory` | `Category`, `AttributeDefinition`, `PartType`, `Location`, `StockItem`; services `catalog`, `stock`, `locations`; units; CSV; labels/scan; catalog and location UI |
+| `inventory` | `Category`, `AttributeDefinition`, `PartType`, `PartPhoto`, `Location`, `StockItem`; services `catalog`, `stock`, `locations`, `photos`; units; CSV; labels/scan; photo serving; catalog and location UI |
 | `projects` | `Project`, `ProjectLine` (BOM + hold + consumed), `Consumption`; services for lifecycle, reservations, availability; project UI |
 | `shopping` | No models. Computed shopping list (service + view) |
 | `audit` | `AuditEvent`, `AuditChange`, actor context, recorder, undo engine, audit UI |
@@ -44,6 +44,7 @@ Quantities are **integers in base units** (see 2.3). Every model has `id` (BigAu
 - `AttributeDefinition`: `category` FK (CASCADE), `key` (slug, immutable after create), `label`, `type` in {text, integer, decimal, choice, bool}, `choices` JSON list (only for choice), `required` bool, `position` int. Unique `(category, key)`.
 - `PartType`: `category` FK (PROTECT), `name`, `unit` in {count, g, m}, `tracked_individually` bool (spools, boards: one `StockItem` per physical thing; locked once stock exists), `attributes` JSONField (default `dict`), `min_stock` BigInteger null, `notes`, `supplier_url` URL null (http/https only), `price_micros` BigInteger null (price per one display unit: 1 piece, 1 g or 1 m, in millionths of the currency in `settings.HOARDWARE_CURRENCY`), `on_hand` BigInteger default 0, `reserved` BigInteger default 0, `code` (label code, 2.2 note). Unique `(category, name)` case-insensitive.
   - CHECKs: `on_hand >= 0`, `reserved >= 0`, `reserved <= on_hand`, `on_hand <= MAX_TOTAL`, `min_stock IS NULL OR min_stock >= 0`. (`MAX_TOTAL = 10**17`, `MAX_QUANTITY = 10**15`, both in `inventory/units.py`. SQLite silently turns integer overflow past 2^63 into REAL, so the upper-bound CHECK is what keeps the counters exact integers; inputs above `MAX_QUANTITY` are rejected at parse time.)
+- `PartPhoto` (details in 2.7): `part_type` FK (CASCADE), `file` and `thumb` (`FileField`, storage-relative names), `sha256`, `bytes`, `width`, `height`, `caption` (max 200, blank), `position` int, `is_primary` bool, `removed_at` null (soft delete), `created_at`. Partial `UniqueConstraint(fields=["part_type"], condition=Q(is_primary=True, removed_at__isnull=True))` allows at most one live primary, and `UniqueConstraint(part_type, sha256, condition=Q(removed_at__isnull=True))` rejects a duplicate image on the same part. Photos belong to part types only (2.7).
 - `Location`: `parent` FK self (PROTECT, null for roots), `name`, `path` (materialized `"/<id>/<id>/"`, set in `save()` after the id exists, rewritten for the subtree on move by the locations service), `code`. Unique `(parent, name)` plus a partial unique on `name` where `parent IS NULL`. A data migration creates the root `Unsorted` location; `StockItem.location` is non-null so unique-per-location rules do not hit SQLite's NULL-distinct behavior.
 - `StockItem`: `part_type` FK (PROTECT), `location` FK (PROTECT), `quantity` BigInteger (remaining amount), `initial_quantity` BigInteger null (for instances: full spool), `label` text (free text, serial or note), `is_instance` bool (copied from `PartType.tracked_individually` on create, immutable), `code`.
   - CHECKs `quantity >= 0` and `quantity <= MAX_QUANTITY`. Partial `UniqueConstraint(part_type, location, condition=Q(is_instance=False))`: bulk stock is one lot per part per location, instances are many.
@@ -140,6 +141,41 @@ Shopping list (`shopping/services.py`, computed, nothing stored): per part type,
   - Undoing a `create` is allowed only if the row still equals its recorded `after` and `django.contrib.admin.utils.NestedObjects` collection of the row shows no related object that was not itself created by the same event (otherwise later work would be cascaded away: conflict). Undoing a `delete` re-creates the row with its original pk and full `before` values.
   - Success writes `AuditEvent(action="undo", undoes=event)` (through the same recorder, so the undo itself is auditable) and sets `undone_at`/`undone_by` on the original; a second undo of an event is refused. Undoing an undo event is allowed (it is an ordinary event).
 - Admin edits are not audited because admin is read-only for audited models (2.1).
+- Undo and files: before applying an inverse, `undo` checks that every `FileField` value on each row it will leave live (restored, re-created or updated) still exists in `default_storage`, and raises `UndoConflict` ("file missing") if not. This is generic (no photo-specific code in `audit`).
+
+### 2.7 Part photos
+
+Decision (from the owner): photos of parts, stored on local disk for now behind Django's `STORAGES["default"]` (`FileSystemStorage`), so S3-compatible storage is a settings swap later. All file access goes through `default_storage` (`save`, `open`, `delete`, `exists`), never `os.path` or `.path`.
+
+Scope: part types only. Instances (spools, boards) show the part's photos. Per-instance photos would earn their keep only for visually distinct individual items; `PartPhoto` can grow a nullable `stock_item` FK in a later migration if wanted. Recommended: no for v1.
+
+Limits (settings with defaults, defined in S0): upload at most `HOARDWARE_PHOTO_MAX_BYTES = 10 MiB`; at most `HOARDWARE_PHOTO_MAX_SIDE = 8000` px per side and `HOARDWARE_PHOTO_MAX_PIXELS = 50_000_000`; at most `HOARDWARE_PHOTO_MAX_PER_PART = 8` live photos (checked inside the write transaction, which `IMMEDIATE` serializes); caption at most 200 characters.
+
+Processing (`inventory/photos.py`, pure functions, runs before any DB write):
+
+1. Read at most `max_bytes + 1` bytes from the upload; more than `max_bytes` is rejected without decoding.
+2. `PIL.Image.open` on the bytes, `Image.MAX_IMAGE_PIXELS = HOARDWARE_PHOTO_MAX_PIXELS`; `Image.DecompressionBombError` is a rejection. Format must be one of JPEG, PNG or WEBP by Pillow's detected `format` (the client filename and Content-Type are never trusted or stored). GIF, SVG, HEIC, animated images (`n_frames > 1`) and everything else are rejected (SVG in particular is a script vector).
+3. `ImageOps.exif_transpose`, convert to RGB (or RGBA when the source has alpha), downscale so the long edge is at most `HOARDWARE_PHOTO_STORE_SIDE = 2048`, and **re-encode as WebP** (quality 85) into a fresh image object. Re-encoding drops all metadata, so EXIF, GPS and ICC blocks are stripped by construction. A thumbnail with long edge `HOARDWARE_PHOTO_THUMB_SIDE = 320` is encoded the same way. The original is not kept.
+4. Output names are `photos/<uuid4 hex[0:2]>/<uuid4 hex>.webp` and `..._thumb.webp`, generated server side. Uploaded names never reach the storage, DB or headers.
+5. `sha256` of the stored (re-encoded) bytes is saved for duplicate detection and ETags.
+
+Serving (S19): `/photos/<id>/` and `/photos/<id>/thumb/` are normal Django views under the existing `LoginRequiredMiddleware`; no anonymous access. The view loads the live photo (removed photos are 404), opens the file through `default_storage.open`, and returns a `FileResponse` with `Content-Type: image/webp`, `X-Content-Type-Options: nosniff`, `Cache-Control: private, max-age=86400`, `ETag: "<sha256>-<variant>"` honoring `If-None-Match` with 304, and `Vary: Cookie`. `GET /photos/part/<part_id>/thumb/` serves the primary thumbnail or a static placeholder SVG so list pages never show a broken image. There is deliberately **no** `MEDIA_URL` route, no `static()` helper and no WhiteNoise for media: WhiteNoise serves only `STATIC_ROOT`, and uploads are reachable only through the authenticated views. Later option, not built: when an env setting such as `HOARDWARE_MEDIA_ACCEL_REDIRECT=/_protected_media/` is present, the view returns an empty response with `X-Accel-Redirect` (nginx) or `X-Sendfile` after the same auth check; with S3 storage the view would redirect to a short-lived presigned URL instead.
+
+Config: `MEDIA_ROOT` is `BASE_DIR / os.environ.get("DJANGO_MEDIA_ROOT", "media")` (an absolute path in the env var overrides the base, same as `DJANGO_DB_NAME`), kept outside `STATIC_ROOT`, with `media/` git-ignored. Tests use a per-test temporary `MEDIA_ROOT` (autouse fixture from S0).
+
+Audit and undo: photo add, remove, set-primary, reorder and caption edit go through `inventory/services/photos.py` inside `audit_action`, so each is one undoable event.
+
+- Add: files are written to storage first (uuid names cannot collide), then one transaction creates the row and records the change. If the transaction fails, the new files are deleted in the error path.
+- Remove is a **soft delete**: set `removed_at` (and promote the next live photo to primary, tracked in the same event). Files stay on disk, so undo is the generic compare-and-set on `removed_at` and restores the photo with no file work.
+- Undoing an add deletes the row (a `create` revert) and leaves the files orphaned; undoing that undo re-creates the row, which the generic FileField existence check in `undo` allows only while the files still exist.
+- `manage.py purge_photos [--days N]` (default `HOARDWARE_PHOTO_PURGE_DAYS = 30`) hard-deletes rows with `removed_at` older than N days together with their files, and deletes files under `photos/` that no row references and that are older than N days. It is manual or cron, not automatic; `--dry-run` lists what it would delete. The same N is used for both so an undo window of N days is guaranteed for removals and for undone adds.
+- `delete_part_type` refuses with `InUse` while live photos exist (remove them first). Soft-removed rows cascade away with the part; their files fall to `purge_photos`.
+
+CSV: photos are excluded from import and export (binary, and re-linking by filename would reopen the user-supplied-name problem). Part rows round-trip without photos; say so on the `/data/` page and in the README.
+
+MCP: `get_part` returns photo metadata only (`id`, `caption`, `is_primary`, `width`, `height`, and the web path `/photos/<id>/` for a human). No image bytes and no upload tool in v1 (uploads need multipart or large base64 payloads, and an audit entry would carry no meaningful before/after). Possible later: a read tool returning a thumbnail as an MCP image content block.
+
+Ops: the media directory is state. Back it up together with the SQLite file (`db.sqlite3`, its `-wal` file via `sqlite3 .backup` or by copying all three while idle) and restore both from the same moment; a DB restored without its media gives broken photo links that the views answer with 404 and the placeholder.
 
 ## 3. MCP endpoint design
 
@@ -168,7 +204,7 @@ Tool list (workflow level, 16 tools: 10 read, 6 write; quantities are display-de
 | Tool | Kind | Purpose |
 | --- | --- | --- |
 | `search_parts(query, category?, location?, low_stock_only?, limit)` | read | Find part types with on-hand, reserved, available, min, unit |
-| `get_part(part_id)` | read | Attributes, stock per location and instance, holding projects |
+| `get_part(part_id)` | read | Attributes, stock per location and instance, holding projects, photo metadata (no bytes) |
 | `list_categories()` | read | Categories with attribute schemas (needed before `add_part`) |
 | `list_locations(parent_id?)` | read | Location tree with codes |
 | `low_stock()` | read | Parts below minimum with gap |
@@ -183,7 +219,7 @@ Tool list (workflow level, 16 tools: 10 read, 6 write; quantities are display-de
 | `reserve_for_project(project_id, part_ids?)` / `release_reservations(project_id, part_ids?)` | write | Hold or release stock (two tools) |
 | `set_project_status(project_id, status, allow_partial?)` | write | Done consumes, Cancelled releases |
 
-Deliberately omitted from MCP v1 (web only): delete operations, location edits, CSV, labels, tokens, and `undo` (undo stays a human action in the audit UI). Writes apply immediately, as VISION specifies. Errors come back as readable tool errors (`InsufficientStock`, `ShortfallError`, validation messages), never stack traces.
+Deliberately omitted from MCP v1 (web only): delete operations, location edits, CSV, labels, photo upload, tokens, and `undo` (undo stays a human action in the audit UI). Writes apply immediately, as VISION specifies. Errors come back as readable tool errors (`InsufficientStock`, `ShortfallError`, validation messages), never stack traces.
 
 ## 4. Slices
 
@@ -191,17 +227,17 @@ Conventions for every slice: tests live in `<app>/tests/`; run `uv run ruff chec
 
 URL map (fixed here so slices do not collide; S0 creates empty `urlpatterns` stubs for each module so `config/urls.py` is written once):
 
-`/` dashboard (core) · `/accounts/login|logout/`, `/accounts/tokens/` (accounts) · `/catalog/...` (`inventory.urls_catalog`) · `/locations/...` (`inventory.urls_locations`) · `/data/...` (`inventory.urls_data`) · `/labels/`, `/scan/`, `/s/<code>/` (`inventory.urls_labels`) · `/projects/...` (`projects.urls`) · `/shopping/` (`shopping.urls`) · `/audit/...` (`audit.urls`) · `/admin/` · `/mcp` (ASGI, not Django).
+`/` dashboard (core) · `/accounts/login|logout/`, `/accounts/tokens/` (accounts) · `/catalog/...` (`inventory.urls_catalog`) · `/locations/...` (`inventory.urls_locations`) · `/data/...` (`inventory.urls_data`) · `/labels/`, `/scan/`, `/s/<code>/` (`inventory.urls_labels`) · `/projects/...` (`projects.urls`) · `/shopping/` (`shopping.urls`) · `/audit/...` (`audit.urls`) · `/photos/...` (`inventory.urls_photos`: `/photos/<id>/`, `/photos/<id>/thumb/`, `/photos/part/<part_id>/thumb/`, `/photos/part/<part_id>/gallery/` and the upload/remove/reorder POSTs under it) · `/admin/` · `/mcp` (ASGI, not Django).
 
 ### Dependency graph and parallel waves
 
 ```
 W1: S0
 W2: S1 | S2 | S3 | S4          (parallel, disjoint files; S4 needs only S0, S2 needs only S0)
-W3: S5 | S6                     (parallel; both need S1+S2)
+W3: S5 | S6 | S18               (parallel; all need S1+S2; S18 is photo processing and service)
 W4: S7                          (needs S6)
-W5: S8 | S9 | S10 | S11 | S12 | S13 | S14 | S15   (parallel, disjoint files; S8,S9,S12,S13 need S5+S6; S10,S11,S14,S15 need S7)
-W6: S16                         (needs S3,S4,S5,S6,S7,S11)
+W5: S8 | S9 | S10 | S11 | S12 | S13 | S14 | S15 | S19   (parallel, disjoint files; S8,S9,S12,S13 need S5+S6; S10,S11,S14,S15 need S7; S19 needs S18 and S0 stubs; S14 also needs S18 for its photo undo test)
+W6: S16                         (needs S3,S4,S5,S6,S7,S11,S18)
 W7: S17
 ```
 
@@ -209,22 +245,24 @@ Riskiest invariants are in W3/W4 (S6, S7) and the MCP unknowns in W2 (S4), befor
 
 ### S0 Foundation (W1)
 
-Goal: auth, SQLite tuning, test plumbing, app skeletons, nav, so later slices never touch shared files. Owns: `config/settings/*`, `config/urls.py`, `pyproject.toml`, `uv.lock`, `mise.toml`, `.forgejo/workflows/ci.yml`, `.gitignore`, `.env.example`, `theme/templates/base.html`, `core/templates/core/_nav.html`, `conftest.py` (root), `audit/context.py`, `core/csvsafe.py`, all new app skeleton dirs.
+Goal: auth, SQLite tuning, test plumbing, app skeletons, nav, so later slices never touch shared files. Owns: `config/settings/*`, `config/urls.py`, `pyproject.toml`, `uv.lock`, `mise.toml`, `.forgejo/workflows/ci.yml`, `.gitignore`, `.env.example`, `theme/templates/base.html`, `core/templates/core/_nav.html`, `conftest.py` (root), `README.md` (deploy notes), `audit/context.py`, `core/csvsafe.py`, all new app skeleton dirs.
 
 Steps:
-1. Run `uv add "mcp>=2.3,<3" uvicorn segno`, then `uv sync`. If `mcp` or its `pydantic-core` has no Python 3.15 wheel and the build fails, stop and report (trigger: change course on the MCP slice). Before committing the lockfile, run the `dependency-vetting` skill on `mcp`, `uvicorn`, `segno`.
-2. Create app packages `accounts`, `inventory`, `projects`, `shopping`, `audit`, `mcp_endpoint` with `__init__.py`, `apps.py` (`AppConfig` with `name`), empty `migrations/__init__.py` (not for `shopping`, `mcp_endpoint`) and `tests/__init__.py`; also empty `inventory/services/__init__.py` and `projects/services/__init__.py` so later slices only add modules. Add `inventory/urls_catalog.py`, `urls_locations.py`, `urls_data.py`, `urls_labels.py`, `projects/urls.py`, `shopping/urls.py`, `audit/urls.py`, `accounts/urls.py`, each `app_name = "<app>"` and `urlpatterns = []`.
-3. Edit `config/settings/base.py`: add to `INSTALLED_APPS` `django.contrib.auth`, `admin`, `sessions`, `messages` and the six new apps (after `core`); add middleware `SessionMiddleware`, `AuthenticationMiddleware`, `LoginRequiredMiddleware`, `MessageMiddleware` in the standard order (session before auth, `LoginRequiredMiddleware` after auth); add `django.contrib.auth.context_processors.auth` and `messages` context processors; set `LOGIN_URL = "/accounts/login/"`, `LOGIN_REDIRECT_URL = "/"`, `HOARDWARE_CURRENCY = "USD"`, `HOARDWARE_BASE_URL = ""`, `HOARDWARE_IMPORT_DIR = BASE_DIR / "var" / "imports"`; append `var/` to `.gitignore`.
+1. Run `uv add "mcp>=2.3,<3" uvicorn segno Pillow django-filter` and `uv add --dev django-debug-toolbar`, then `uv sync`. WhiteNoise is already a dependency and is not re-added. If `mcp` (or its `pydantic-core`) or `Pillow` has no Python 3.15 wheel and the build fails, stop and report (trigger: change course on the MCP slice, or on photos S18/S19 respectively). Pillow wheels bundle libjpeg and libwebp, so CI needs no apt packages; S18 asserts `PIL.features.check("webp")`. `django-filter` (approved) is used by S8 and S14, `django-debug-toolbar` (approved) is dev only. Before committing the lockfile, run the `dependency-vetting` skill on `mcp`, `uvicorn`, `segno`, `Pillow`, `django-filter`, `django-debug-toolbar`.
+2. Create app packages `accounts`, `inventory`, `projects`, `shopping`, `audit`, `mcp_endpoint` with `__init__.py`, `apps.py` (`AppConfig` with `name`), empty `migrations/__init__.py` (not for `shopping`, `mcp_endpoint`) and `tests/__init__.py`; also empty `inventory/services/__init__.py` and `projects/services/__init__.py` so later slices only add modules. Add `inventory/urls_catalog.py`, `urls_locations.py`, `urls_data.py`, `urls_labels.py`, `urls_photos.py`, `projects/urls.py`, `shopping/urls.py`, `audit/urls.py`, `accounts/urls.py`, each `app_name = "<app>"` and `urlpatterns = []`.
+3. Edit `config/settings/base.py` (keep the existing WhiteNoise entries, `STATIC_ROOT` and `STORAGES`): add to `INSTALLED_APPS` `django.contrib.auth`, `admin`, `sessions`, `messages`, `django_filters` and the six new apps (after `core`); add middleware `SessionMiddleware`, `AuthenticationMiddleware`, `LoginRequiredMiddleware`, `MessageMiddleware` in the standard order (session before auth, `LoginRequiredMiddleware` after auth); add `django.contrib.auth.context_processors.auth` and `messages` context processors; set `LOGIN_URL = "/accounts/login/"`, `LOGIN_REDIRECT_URL = "/"`, `HOARDWARE_CURRENCY = "USD"`, `HOARDWARE_BASE_URL = ""`, `HOARDWARE_IMPORT_DIR = BASE_DIR / "var" / "imports"`; append `var/` to `.gitignore`.
 4. Edit `config/settings/base.py` `DATABASES`: add `OPTIONS` exactly as in section 2.4 and `TEST = {"NAME": BASE_DIR / "test_db.sqlite3"}`. `*.sqlite3` is already git-ignored.
-5. Edit `config/settings/environment.py`: read `HOARDWARE_BASE_URL` and `HOARDWARE_CURRENCY` from env (`os.environ.get`); add both to `.env.example` with comments.
-6. Write `config/urls.py`: `admin/`, `accounts/` (include `accounts.urls`), `catalog/`, `locations/`, `data/`, `labels` module included at `""` for `labels/`, `scan/`, `s/` (its urlpatterns will declare those prefixes), `projects/`, `shopping/`, `audit/`, and `core.urls` at `""`.
-7. Write `accounts/urls.py` with `LoginView` (template `accounts/login.html`) and `LogoutView` (POST), and the template extending `base.html`. Verify with a test that anonymous GET of `/` redirects to login and anonymous GET of the login page returns 200 (Django 5.1+ exempts `LoginView` from `LoginRequiredMiddleware`; if not, decorate with `login_not_required`).
-8. Rewrite `theme/templates/base.html`: add a `<nav>` include `core/_nav.html` with literal `href`s from the URL map (no `{% url %}` tags, so it works before the targets exist), a messages block, and `<body hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'>` so htmx POSTs pass CSRF. Add `data-testid` to nav links.
-9. Write `audit/context.py` (the shared actor contract, spec in 2.6): frozen dataclass `ActorContext`, a module-level `ContextVar`, `actor()`, `use_actor(ctx)`. Add `audit/tests/test_context.py`: default actor is `system`, `use_actor` nests and restores.
-10. Write `core/csvsafe.py` with `safe_cell(value) -> str`: `str(value)`, prefixed with `'` when it starts with `=`, `+`, `-`, `@`, tab or carriage return. Add `core/tests/test_csvsafe.py` covering each trigger character and a plain value.
-11. Add root `conftest.py` with fixtures `user` (create_user), `client_logged_in`, and `admin_user` usage via pytest-django.
-12. Edit `pyproject.toml` `testpaths` to `["core","accounts","audit","inventory","projects","shopping","mcp_endpoint","tests"]`; edit `mise.toml` `test` to `uv run pytest -m "not e2e"` and add task `serve = "uv run uvicorn config.asgi:application --reload"`; edit `ci.yml` `checks` last step to `uv run pytest -m "not e2e"`.
-13. Run `uv run python manage.py makemigrations --check --dry-run` and `uv run pytest -m "not e2e"`; fix the existing `core` tests for login (use `client_logged_in`).
+5. Edit `config/settings/environment.py`: read `HOARDWARE_BASE_URL` and `HOARDWARE_CURRENCY` from env (`os.environ.get`); add both to `.env.example` with comments. Following the `DJANGO_DB_NAME` pattern, add `MEDIA_ROOT = BASE_DIR / os.environ.get("DJANGO_MEDIA_ROOT", "media")` (no `MEDIA_URL`, no media route: see 2.7) and the photo limits from 2.7 as settings with those defaults (`HOARDWARE_PHOTO_MAX_BYTES`, `_MAX_SIDE`, `_MAX_PIXELS`, `_MAX_PER_PART`, `_STORE_SIDE`, `_THUMB_SIDE`, `_PURGE_DAYS`, each overridable from an env var of the same name). Document `DJANGO_MEDIA_ROOT` in `.env.example` with the backup note from 2.7. Append `media/` to `.gitignore`.
+6. Wire debug toolbar (dev only): in `environment.py` after `DEBUG` is resolved, `if DEBUG and importlib.util.find_spec("debug_toolbar"):` append `"debug_toolbar"` to `INSTALLED_APPS`, insert `"debug_toolbar.middleware.DebugToolbarMiddleware"` right after the WhiteNoise middleware, and set `INTERNAL_IPS = ["127.0.0.1"]`. In `config/urls.py` add `path("__debug__/", include("debug_toolbar.urls"))` only when `"debug_toolbar" in settings.INSTALLED_APPS`. Confirm the toolbar never renders in tests (pytest-django forces `DEBUG=False`) by running the e2e smoke test.
+7. Write `config/urls.py`: `admin/`, `accounts/` (include `accounts.urls`), `catalog/`, `locations/`, `data/`, `labels` module included at `""` for `labels/`, `scan/`, `s/` (its urlpatterns will declare those prefixes), `photos/` (include `inventory.urls_photos`), `projects/`, `shopping/`, `audit/`, and `core.urls` at `""`.
+8. Write `accounts/urls.py` with `LoginView` (template `accounts/login.html`) and `LogoutView` (POST), and the template extending `base.html`. Verify with a test that anonymous GET of `/` redirects to login and anonymous GET of the login page returns 200 (Django 5.1+ exempts `LoginView` from `LoginRequiredMiddleware`; if not, decorate with `login_not_required`).
+9. Rewrite `theme/templates/base.html`: add a `<nav>` include `core/_nav.html` with literal `href`s from the URL map (no `{% url %}` tags, so it works before the targets exist), a messages block, and `<body hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'>` so htmx POSTs pass CSRF. Add `data-testid` to nav links.
+10. Write `audit/context.py` (the shared actor contract, spec in 2.6): frozen dataclass `ActorContext`, a module-level `ContextVar`, `actor()`, `use_actor(ctx)`. Add `audit/tests/test_context.py`: default actor is `system`, `use_actor` nests and restores.
+11. Write `core/csvsafe.py` with `safe_cell(value) -> str`: `str(value)`, prefixed with `'` when it starts with `=`, `+`, `-`, `@`, tab or carriage return. Add `core/tests/test_csvsafe.py` covering each trigger character and a plain value.
+12. Add root `conftest.py` with fixtures `user` (create_user), `client_logged_in`, and `admin_user` usage via pytest-django, plus an autouse fixture `_media_root(settings, tmp_path)` that sets `settings.MEDIA_ROOT = tmp_path / "media"` so no test writes into the repo's `media/`.
+13. Edit `pyproject.toml` `testpaths` to `["core","accounts","audit","inventory","projects","shopping","mcp_endpoint","tests"]`; edit `mise.toml`: `test` to `uv run pytest -m "not e2e"`, add task `serve = "uv run uvicorn config.asgi:application --reload"`, and in the `e2e` task add `uv run python manage.py collectstatic --noinput` after `tailwind build` (live-server tests run with `DEBUG=False`, where WhiteNoise serves only what `collectstatic` put in `STATIC_ROOT`); edit `ci.yml`: `checks` last step to `uv run pytest -m "not e2e"`, and in the `e2e` job add `- run: uv run python manage.py collectstatic --noinput` between the `tailwind build` and `playwright install` steps. `uv sync --frozen` already installs Pillow (a normal dependency), so the e2e job needs no extra step for it.
+14. Add a "Deploy notes" section to `README.md`: run `uv run python manage.py collectstatic --noinput` on every deploy (WhiteNoise serves only `STATIC_ROOT`); serve with `uvicorn config.asgi:application` (required for `/mcp`); back up `DJANGO_MEDIA_ROOT` together with the SQLite DB (2.7); set `DJANGO_MEDIA_ROOT` and `DJANGO_DB_NAME` to persistent paths.
+15. Run `uv run python manage.py makemigrations --check --dry-run` and `uv run pytest -m "not e2e"`; fix the existing `core` tests for login (use `client_logged_in`).
 
 Acceptance: anonymous requests redirect to login; logged-in `/` renders; `pytest -m "not e2e"` and the existing e2e smoke test (update it to log in via a fixture) pass; `manage.py check` clean.
 
@@ -234,12 +272,12 @@ Goal: schema for inventory and projects with DB constraints. Owns: `inventory/mo
 
 Steps:
 1. Write `inventory/units.py` with `SCALE`, `MAX_QUANTITY = 10**15`, `MAX_TOTAL = 10**17`, `parse_quantity`, `format_quantity` (2.3). Tests: `"1.5"` grams gives 1500; `"0.0001"` meters rejected; float input rejected; count rejects fractions; value above `MAX_QUANTITY` rejected; round trip.
-2. Write models in `inventory/models.py` exactly as in 2.2 (`Category`, `AttributeDefinition`, `PartType`, `Location`, `StockItem`) with the named constraints (`CheckConstraint(condition=...)`, `UniqueConstraint`), a `code` generator `make_code(prefix)` using `secrets.token_bytes` + base32, and `Location.save()` setting `path`.
+2. Write models in `inventory/models.py` exactly as in 2.2 (`Category`, `AttributeDefinition`, `PartType`, `PartPhoto`, `Location`, `StockItem`; `PartPhoto.file`/`thumb` are plain `FileField`s with no `upload_to` because the photo service sets the names) with the named constraints (`CheckConstraint(condition=...)`, `UniqueConstraint`), a `code` generator `make_code(prefix)` using `secrets.token_bytes` + base32, and `Location.save()` setting `path`.
 3. Write `inventory/attributes.py`: `validate(category, raw: dict) -> dict` (rules in 2.3). Tests per type, required, unknown key, choice membership.
 4. Write models in `projects/models.py` (`Project`, `ProjectLine`, `Consumption`) with constraints from 2.2.
 5. Run `uv run python manage.py makemigrations inventory projects`; hand-add a `RunPython` in `inventory` creating root `Location(name="Unsorted")`.
 6. Write `admin.py` for both apps with a shared `ReadOnlyAdmin` base (`has_add_permission`, `has_change_permission`, `has_delete_permission` all return `False`, `has_view_permission` true for staff); register every model with it, no inlines (2.1).
-7. Write tests in `inventory/tests/test_constraints.py`: each CHECK and unique constraint rejects bad rows via `IntegrityError` (`reserved > on_hand`, negative quantity, duplicate lot, case-insensitive duplicate part name, `on_hand` above `MAX_TOTAL`, and `F("on_hand") + 2**62` repeated until it passes `2**63` is rejected instead of silently becoming a float); `test_models.py`: `Location.path` correct for nested create, codes unique and prefixed; `test_admin.py`: a superuser gets no add/change/delete permission on any registered inventory or projects model.
+7. Write tests in `inventory/tests/test_constraints.py`: each CHECK and unique constraint rejects bad rows via `IntegrityError` (`reserved > on_hand`, negative quantity, duplicate lot, case-insensitive duplicate part name, `on_hand` above `MAX_TOTAL`, and `F("on_hand") + 2**62` repeated until it passes `2**63` is rejected instead of silently becoming a float, two live primary photos on one part, the same `sha256` twice on one part while a removed duplicate is allowed); `test_models.py`: `Location.path` correct for nested create, codes unique and prefixed; `test_admin.py`: a superuser gets no add/change/delete permission on any registered inventory or projects model.
 
 Verify: `uv run pytest inventory projects` passes; `makemigrations --check --dry-run` clean.
 
@@ -291,9 +329,9 @@ Goal: audited writes for categories, attribute definitions, part types and locat
 
 Steps:
 1. Define `CatalogError(Exception)` with subclasses `LockedField`, `InUse`, `InvalidMove` at the top of `inventory/services/catalog.py` (`locations.py` imports them from there).
-2. Write `catalog.py` functions, each `@transaction.atomic`, calling `a.require_write()` first inside `audit_action`: `create_category(name, description="")`, `update_category(cat, name=None, description=None)`, `delete_category(cat)` (refused with `InUse` if part types exist), `add_attribute(category, key, label, type, choices=None, required=False)`, `update_attribute(defn, label=None, choices=None, required=None)` (type change refused with `LockedField` when any part has a value for the key), `delete_attribute(defn)` (stored values stay in `PartType.attributes`, hidden, per 2.3), `create_part_type(category, name, unit, attributes, *, tracked_individually=False, min_stock=None, supplier_url=None, price_micros=None, notes="")` (validates via `inventory.attributes.validate`; `supplier_url` scheme must be http or https), `update_part_type(part, **fields)` (`unit` and `tracked_individually` locked once any `StockItem` exists), `delete_part_type(part)` (refused with `InUse` if stock rows or BOM lines exist).
+2. Write `catalog.py` functions, each `@transaction.atomic`, calling `a.require_write()` first inside `audit_action`: `create_category(name, description="")`, `update_category(cat, name=None, description=None)`, `delete_category(cat)` (refused with `InUse` if part types exist), `add_attribute(category, key, label, type, choices=None, required=False)`, `update_attribute(defn, label=None, choices=None, required=None)` (type change refused with `LockedField` when any part has a value for the key), `delete_attribute(defn)` (stored values stay in `PartType.attributes`, hidden, per 2.3), `create_part_type(category, name, unit, attributes, *, tracked_individually=False, min_stock=None, supplier_url=None, price_micros=None, notes="")` (validates via `inventory.attributes.validate`; `supplier_url` scheme must be http or https), `update_part_type(part, **fields)` (`unit` and `tracked_individually` locked once any `StockItem` exists), `delete_part_type(part)` (refused with `InUse` if stock rows, BOM lines or live `PartPhoto` rows exist; soft-removed photo rows cascade with the part).
 3. Write `locations.py`: `create_location(name, parent=None)`, `rename_location(loc, name)`, `move_location(loc, new_parent)` (refuse a move into its own subtree with `InvalidMove`; rewrite the subtree's `path` with one `update(path=Concat(Value(new_prefix), Substr("path", len(old_prefix)+1)))` over `path__startswith=old_prefix`, tracking every affected row in the audit action), `delete_location(loc)` (refused with `InUse` if it has children or any `StockItem` rows, including zero-quantity ones), `ensure_path(names: list[str]) -> Location` (get-or-create down a name path, used by CSV import; returns the existing node when present).
-4. Tests: one audit event per call; invalid attributes rejected with no event; unit and instance-flag locks; non-http supplier URL rejected; category and part deletes refused when in use; read-only context refused by every function; location cycle move refused; subtree `path` values correct after a move; delete refused with children or stock; `ensure_path` idempotent.
+4. Tests: one audit event per call; invalid attributes rejected with no event; unit and instance-flag locks; non-http supplier URL rejected; category and part deletes refused when in use (including a part with a live photo, allowed once the photo is soft-removed); read-only context refused by every function; location cycle move refused; subtree `path` values correct after a move; delete refused with children or stock; `ensure_path` idempotent.
 
 Verify: `uv run pytest inventory/tests/test_catalog_service.py inventory/tests/test_locations_service.py`.
 
@@ -329,14 +367,15 @@ Verify: `uv run pytest projects`; loop the concurrency file 20 times as in S6.
 
 ### S8 Catalog UI (W5)
 
-Owns: `inventory/views_catalog.py`, `inventory/forms_catalog.py`, `inventory/urls_catalog.py`, `inventory/templates/inventory/catalog/*`, `inventory/tests/test_views_catalog.py`. Depends on S5, S6.
+Owns: `inventory/views_catalog.py`, `inventory/forms_catalog.py`, `inventory/filters.py`, `inventory/urls_catalog.py`, `inventory/templates/inventory/catalog/*`, `inventory/tests/test_views_catalog.py`. Depends on S5, S6.
 
 Steps:
-1. Write `inventory/forms_catalog.py`: `PartTypeForm` builds attribute fields dynamically from `AttributeDefinition` rows of the chosen category (`__init__(category)`), converts the cleaned values with `inventory.attributes.validate`; `QuantityField` (a `CharField` whose `clean` calls `parse_quantity` with the part unit).
-2. Write views in `views_catalog.py`: list (`/catalog/`, htmx fragment on `HX-Request` for search/category filter/low-stock toggle, input `hx-get` with `hx-trigger="input changed delay:300ms"`), detail (`/catalog/parts/<id>/` with stock rows, reserved/available, holders), create and edit, category and attribute definition management (`/catalog/categories/`), receive/adjust/set forms posting via htmx and returning the refreshed stock table fragment. All writes call `inventory.services.*`; map `StockError`/`CatalogError` to an inline form error, `OperationalError` to 503.
-3. Write templates; every actionable element has a `data-testid`.
-4. Fill `urls_catalog.py` (names `inventory:catalog_list`, `part_detail`, `part_create`, ...).
-5. Tests: list filters by category, search text and `low_stock_only`; htmx request returns a fragment, direct visit a full page; creating a part with invalid attributes shows an error and persists nothing; adjust below available shows the error and leaves quantity unchanged; anonymous user redirected.
+1. Write `inventory/filters.py` with `PartTypeFilter(django_filters.FilterSet)` on `PartType`: `q` (`CharFilter(method=...)` matching `name__icontains` or `category__name__icontains`), `category` (`ModelChoiceFilter`), `location` (`ModelChoiceFilter`, method filtering parts with a `StockItem` under that location's `path__startswith`), `low_stock` (`BooleanFilter(method=...)`, `on_hand < min_stock` with `min_stock` not null). Attribute filters are not part of the FilterSet in v1.
+2. Write `inventory/forms_catalog.py`: `PartTypeForm` builds attribute fields dynamically from `AttributeDefinition` rows of the chosen category (`__init__(category)`), converts the cleaned values with `inventory.attributes.validate`; `QuantityField` (a `CharField` whose `clean` calls `parse_quantity` with the part unit).
+3. Write views in `views_catalog.py`: list (`/catalog/` using `PartTypeFilter`, htmx fragment on `HX-Request` for search/category/location/low-stock, input `hx-get` with `hx-trigger="input changed delay:300ms"`; each row shows `<img src="/photos/part/{{ part.pk }}/thumb/" loading="lazy" alt="">` as a literal path, served by S19 with a placeholder when there is no photo), detail (`/catalog/parts/<id>/` with stock rows, reserved/available, holders, and a `<div data-testid="gallery" hx-get="/photos/part/{{ part.pk }}/gallery/" hx-trigger="load, photos-changed from:body"></div>` that S19 fills), create and edit, category and attribute definition management (`/catalog/categories/`), receive/adjust/set forms posting via htmx and returning the refreshed stock table fragment. All writes call `inventory.services.*`; map `StockError`/`CatalogError` to an inline form error, `OperationalError` to 503.
+4. Write templates; every actionable element has a `data-testid`.
+5. Fill `urls_catalog.py` (names `inventory:catalog_list`, `part_detail`, `part_create`, ...).
+6. Tests: list filters by category, search text, location subtree and `low_stock` through the FilterSet; htmx request returns a fragment, direct visit a full page; creating a part with invalid attributes shows an error and persists nothing; adjust below available shows the error and leaves quantity unchanged; anonymous user redirected.
 
 Verify: `uv run pytest inventory/tests/test_views_catalog.py`.
 
@@ -376,7 +415,7 @@ Verify: `uv run pytest shopping`.
 
 ### S12 CSV import and export (W5)
 
-Owns: `inventory/csvio.py`, `inventory/views_data.py`, `inventory/urls_data.py`, `inventory/templates/inventory/data/*`, `inventory/tests/test_csvio.py`, `test_views_data.py`. Depends on S5 (catalog and `ensure_path`), S6, S2.
+Owns: `inventory/csvio.py`, `inventory/views_data.py`, `inventory/urls_data.py`, `inventory/templates/inventory/data/*`, `inventory/tests/test_csvio.py`, `test_views_data.py`. Depends on S5 (catalog and `ensure_path`), S6, S2. Photos are out of scope for CSV (2.7): no photo columns, and the `/data/` page states that photos are not imported or exported.
 
 Steps:
 1. Define formats in `csvio.py`. `parts.csv` columns: `category,name,unit,tracked_individually,min_stock,supplier_url,price,notes,attr:<key>...`. `stock.csv` columns: `category,part,location_path,quantity,label,code` (`location_path` like `Shop > Shelf 2 > Bin A3`). Quantities are display decimals. `utf-8-sig`, size limit 5 MB and 20,000 rows.
@@ -384,7 +423,7 @@ Steps:
 3. Write `plan_import(data: bytes, kind) -> ImportPlan` (pure parse and validation against current DB state, no writes, collects errors with line numbers, counts creates/updates) and `apply_import(data: bytes, kind, *, expected_sha256)` which, inside **one** `transaction.atomic` and **one** `audit_action("import", ..., )` run with `ActorContext.source` overridden to `import` via `use_actor`, re-runs `plan_import` against the now-locked DB (revalidation), aborts with `ImportConflict` if errors appear, then applies via the S5 `catalog`/`locations` and S6 `stock` services. Rules: upsert parts by `(category, name)`; a stock row with a known `code` sets that item to the stated quantity via `stock.set_quantity`, rows without a code create or merge through `stock.receive`; unknown categories and `attr:` keys are created (category with text attributes); missing location paths via `locations.ensure_path`.
 4. Write the preview store in `views_data.py`: on upload, write the bytes to `settings.HOARDWARE_IMPORT_DIR / <uuid4>.csv` (S0 defines the setting, default `BASE_DIR / "var" / "imports"`, and git-ignores `var/`; create the directory with `mkdir(parents=True, exist_ok=True)`), store `{"id": uuid, "kind": kind, "sha256": ..., "user_id": ..., "expires": now+30min}` in the session, and delete import files older than 1 hour on every upload. Confirm reads the file named in the session, checks sha256, owner and expiry, calls `apply_import`, then deletes the file and pops the session key (so a replayed confirm fails with a message and does nothing).
 5. Write views `/data/` (links, upload form), `/data/import/` (POST: preview page with counts and per-row errors, nothing written), `/data/import/confirm/` (POST as in step 4), exports `/data/export/parts.csv`, `/data/export/stock.csv`, `/data/export/projects.csv` (BOM lines).
-6. Tests: round trip export then import into an empty DB reproduces parts, locations and quantities; a bad row rejects the whole import with its line number and writes nothing; re-import with `code` column is idempotent; formula cells are prefixed; oversize file refused; import writes a single audit event with `source="import"`; confirm replay is refused; confirm after the data changed under the preview (a referenced category deleted) aborts with no writes; another user's session cannot confirm the first user's preview.
+6. Tests: round trip export then import into an empty DB reproduces parts, locations and quantities; a bad row rejects the whole import with its line number and writes nothing; re-import with `code` column is idempotent; formula cells are prefixed; oversize file refused; import writes a single audit event with `source="import"`; confirm replay is refused; confirm after the data changed under the preview (a referenced category deleted) aborts with no writes; another user's session cannot confirm the first user's preview; a `parts.csv` round trip leaves existing parts' photos untouched.
 
 Verify: `uv run pytest inventory/tests/test_csvio.py inventory/tests/test_views_data.py`.
 
@@ -403,12 +442,14 @@ Verify: `uv run pytest inventory/tests/test_labels.py`.
 
 ### S14 Audit UI and undo (W5)
 
-Owns: `audit/undo.py`, `audit/views.py`, `audit/urls.py`, `audit/templates/audit/*`, `audit/tests/test_undo.py`, `test_views.py`. Depends on S7 (needs real services to undo), S2.
+Owns: `audit/undo.py`, `audit/filters.py`, `audit/views.py`, `audit/urls.py`, `audit/templates/audit/*`, `audit/tests/test_undo.py`, `test_views.py`. Depends on S7 (needs real services to undo), S2, S18 (photo service for the file-undo test).
 
 Steps:
 1. Write `undo.py` per 2.6 with `UndoConflict`, `AlreadyUndone`, and `DELTA_FIELDS` keyed by model label exactly as in 2.6 (not by field name); resolve models by `apps.get_model(label)`; build the whole inverse (per row: delta `F()` expressions plus compare-and-set values) before applying; apply one `UPDATE` per row in reverse order of first touch; for undoing a `create`, run `django.contrib.admin.utils.NestedObjects(using="default").collect([obj])` and conflict if it contains any object not created by the same event; wrap `IntegrityError` and `ProtectedError` in `UndoConflict`; write the undo event through `audit_action("undo", ...)`.
-2. Write views `/audit/` (filter by user, source, action; paginate 50; each row shows summary, user, token name, time), `/audit/<id>/` (before/after table per change, Undo button POST), `/audit/<id>/undo/` (calls `undo`, then redirects with a message; `UndoConflict` renders the conflict list).
-3. Tests (use real services): undo of `stock.adjust` restores quantity and `on_hand` (verify_stock clean); undo of project Done restores stock, `Consumption` rows removed, line back to reserved, project back to active, including the fully reserved case (`on_hand == reserved` before Done); undo after an unrelated later adjustment of the same item succeeds via delta reversal; undo of a BOM `set_line` 10 to 5 after a later edit to 8 reports a conflict (compare-and-set), not 13; undo of a project create after lines were added later reports a conflict and deletes nothing; undo of a project create with only the lines created in the same event succeeds; undo conflicts when a later change used up the stock (CHECK fails, nothing partially applied); second undo refused; undo itself writes an `undo` event; views require login.
+2. In `undo.py` add the generic file check from 2.6: for each row the inverse leaves live, every `FileField` value on it (read from the model's `_meta` fields) must satisfy `default_storage.exists(name)`; otherwise raise `UndoConflict` naming the missing file.
+3. Write `audit/filters.py` with `AuditEventFilter(django_filters.FilterSet)`: `user` (`ModelChoiceFilter`), `source` (`ChoiceFilter`), `action` (`CharFilter(lookup_expr="startswith")`, so `stock.` or `project.` work), `date` (`DateFromToRangeFilter` on `at`).
+4. Write views `/audit/` (uses `AuditEventFilter`; paginate 50; each row shows summary, user, token name, time), `/audit/<id>/` (before/after table per change, Undo button POST), `/audit/<id>/undo/` (calls `undo`, then redirects with a message; `UndoConflict` renders the conflict list).
+5. Tests (use real services): filters narrow `/audit/` by source, action prefix and date range; undo of a photo remove (`photos.remove_photo`) restores the photo with its files untouched; undo of a photo add followed by deleting the file from storage and then undoing the undo raises `UndoConflict` and re-creates no row; undo of `stock.adjust` restores quantity and `on_hand` (verify_stock clean); undo of project Done restores stock, `Consumption` rows removed, line back to reserved, project back to active, including the fully reserved case (`on_hand == reserved` before Done); undo after an unrelated later adjustment of the same item succeeds via delta reversal; undo of a BOM `set_line` 10 to 5 after a later edit to 8 reports a conflict (compare-and-set), not 13; undo of a project create after lines were added later reports a conflict and deletes nothing; undo of a project create with only the lines created in the same event succeeds; undo conflicts when a later change used up the stock (CHECK fails, nothing partially applied); second undo refused; undo itself writes an `undo` event; views require login.
 
 Verify: `uv run pytest audit`.
 
@@ -428,33 +469,88 @@ Verify: `uv run pytest core`.
 Owns: `mcp_endpoint/tools/*.py`, `mcp_endpoint/serializers.py`, `mcp_endpoint/server.py` (add one line importing `mcp_endpoint.tools` so tools register), `config/asgi.py` (wire `accounts.tokens.verify`), `mcp_endpoint/tests/test_tools.py`, `mcp_endpoint/tests/test_http_real_tools.py`. Depends on S3, S4, S5, S6, S7, S11. Does not edit S4's test files.
 
 Steps:
-1. Write `serializers.py`: `part_dict(part)`, `project_dict(project)`, `line_dict(status)`; quantities as `{"amount": "12.5", "unit": "g"}`, ids always included.
+1. Write `serializers.py`: `part_dict(part)` (for `get_part` it includes `photos`: live `PartPhoto` rows ordered by `position` as `{id, caption, is_primary, width, height, path: "/photos/<id>/"}`; no bytes, no thumbnails), `project_dict(project)`, `line_dict(status)`; quantities as `{"amount": "12.5", "unit": "g"}`, ids always included.
 2. Write read tools in `tools/read.py`: all ten read tools in section 3, each `@tool(write=False)`, reading through ORM queries or `availability.check` / `shopping.services.build`; limit default 25, max 100.
 3. Write write tools in `tools/write.py` (`@tool(write=True)`) as thin wrappers over services: `add_part` (create part, then optional `stock.receive`, one logical call), `adjust_stock`, `create_project`, `reserve_for_project`, `release_reservations`, `set_project_status`. Convert service exceptions to `ToolError` with the exception message; unexpected exceptions are logged and returned as a generic error.
 4. Edit `config/asgi.py`: replace the reject-all lambda with `accounts.tokens.verify` (it already returns `ActorContext | None`).
 5. Write `test_tools.py` (direct tool calls under `use_actor(ActorContext(..., source="mcp"))`): each write tool changes data and writes one `AuditEvent` with `source="mcp"`, the user id and the token id; every write tool under a read-only actor changes nothing and writes no event (parametrize over all six); `adjust_stock` that would break a reservation returns a tool error naming the holding project; `set_project_status` Done with a shortfall returns the shortfall list and changes nothing; `add_part` with an initial quantity is one `AuditEvent` containing both the part and the stock changes.
-6. Write `test_http_real_tools.py` with `TestClient(build_app(...))` and real tokens from `accounts.tokens.create_token`: a read-only token can call `search_parts` but `adjust_stock` returns a tool error and the DB is unchanged; a revoked token gets 401 on its next call; an expired token gets 401.
+6. Add to `test_tools.py`: `get_part` lists live photo metadata, omits soft-removed photos, and exposes no file bytes or storage names; no tool accepts an upload.
+7. Write `test_http_real_tools.py` with `TestClient(build_app(...))` and real tokens from `accounts.tokens.create_token`: a read-only token can call `search_parts` but `adjust_stock` returns a tool error and the DB is unchanged; a revoked token gets 401 on its next call; an expired token gets 401.
 
 Verify: `uv run pytest mcp_endpoint`.
 
 ### S17 End-to-end coverage (W7)
 
-Owns: `tests/e2e/*` only. Depends on all UI slices and S16. Use `live_server`, `data-testid` selectors, and a `logged_in_page` fixture in `tests/e2e/conftest.py` that creates a user and authenticates by setting the session cookie (no UI login except one dedicated login test).
+Owns: `tests/e2e/*` only. Depends on all UI slices (including S19) and S16. Use `live_server`, `data-testid` selectors, and a `logged_in_page` fixture in `tests/e2e/conftest.py` that creates a user and authenticates by setting the session cookie (no UI login except one dedicated login test).
 
 Steps:
 1. Write `test_catalog_flow.py`: create category and attribute, add a part with attributes, receive stock, adjust, see available change.
 2. Write `test_project_flow.py`: create project with BOM, reserve, see a short line, mark Done, assert stock dropped, open audit, undo, assert stock restored.
 3. Write `test_data_flow.py`: import a small CSV via the upload and confirm steps, export and assert content; labels page renders and `/s/<code>/` lands on the part.
 4. Write `test_tokens_ui.py`: create a read-only token through the UI, assert the secret is shown once and a reload does not show it again, revoke it, assert the list marks it revoked.
-5. Write `test_mcp_live.py`: a session fixture starts `uv run uvicorn config.asgi:application --port <free port>` as a subprocess with env `DJANGO_DB_NAME` set to the absolute path of the live test database (`django.db.connection.settings_dict["NAME"]`, an absolute path overrides the `BASE_DIR /` join in `config/settings/environment.py`), `DJANGO_DEBUG=true`, and waits for the port. Create a read-only and a read-write token with `accounts.tokens.create_token` (in a `django_db(transaction=True)` test, so rows are committed and visible to the subprocess), then with `httpx` POST JSON-RPC to `/mcp`: `search_parts` works for both, `adjust_stock` works only for the read-write token and is refused for the read-only one; then open `/audit/` in the Playwright page and assert (by `data-testid`) that the adjust event shows the read-write token's name. Terminate the subprocess in fixture teardown.
-6. Delete assertions that only check presentation in the old smoke test.
+5. Write `test_photos_flow.py`: with a small PNG generated by Pillow in the test, upload it on a part page through the file input (`data-testid`), assert the gallery shows one photo and the part list row has a thumbnail request that returns 200 `image/webp`; upload a text file renamed `.png` and assert an inline error with no new photo; remove the photo, open `/audit/`, undo the removal, assert the photo is back; log out and assert `/photos/<id>/` redirects to login.
+6. Write `test_mcp_live.py`: a session fixture starts `uv run uvicorn config.asgi:application --port <free port>` as a subprocess with env `DJANGO_DB_NAME` set to the absolute path of the live test database (`django.db.connection.settings_dict["NAME"]`, an absolute path overrides the `BASE_DIR /` join in `config/settings/environment.py`), `DJANGO_DEBUG=true`, and waits for the port. Create a read-only and a read-write token with `accounts.tokens.create_token` (in a `django_db(transaction=True)` test, so rows are committed and visible to the subprocess), then with `httpx` POST JSON-RPC to `/mcp`: `search_parts` works for both, `adjust_stock` works only for the read-write token and is refused for the read-only one; then open `/audit/` in the Playwright page and assert (by `data-testid`) that the adjust event shows the read-write token's name. Terminate the subprocess in fixture teardown.
+7. Delete assertions that only check presentation in the old smoke test.
 5. Delete assertions that only check presentation in the old smoke test.
 
-Verify: `uv run python manage.py tailwind build && uv run pytest tests/e2e` passes.
+Verify: `uv run python manage.py tailwind build && uv run python manage.py collectstatic --noinput && uv run pytest tests/e2e` passes.
+
+### S18 Photo processing, service and purge (W3)
+
+Goal: validated, metadata-free, audited photo storage on `default_storage` (2.7). Owns: `inventory/photos.py`, `inventory/services/photos.py`, `inventory/management/commands/purge_photos.py`, `inventory/tests/test_photo_processing.py`, `inventory/tests/test_photo_service.py`, `inventory/tests/test_purge_photos.py`. Depends on S1 (`PartPhoto` model and the S0 photo settings), S2. Uses Pillow (added in S0).
+
+Steps:
+1. Write `inventory/photos.py`: `class PhotoRejected(Exception)`; `process(data: bytes) -> ProcessedPhoto` (frozen dataclass `full: bytes, thumb: bytes, width: int, height: int, sha256: str`) implementing steps 1 to 5 of 2.7 exactly: size cap, `Image.MAX_IMAGE_PIXELS`, `DecompressionBombError` and `UnidentifiedImageError` to `PhotoRejected`, accepted `format` in `{"JPEG","PNG","WEBP"}`, reject `n_frames > 1` and sides above `HOARDWARE_PHOTO_MAX_SIDE`, `ImageOps.exif_transpose`, downscale with `Image.thumbnail`, encode both variants with `save(buf, "WEBP", quality=85)` from a fresh image, no `exif`/`icc_profile` arguments. Also `new_names() -> tuple[str, str]` returning `photos/<2 hex>/<32 hex>.webp` and `..._thumb.webp` from `uuid.uuid4().hex`.
+2. Write `inventory/services/photos.py`: `add_photo(part, upload, caption="") -> PartPhoto` (read `upload.read(max_bytes + 1)`, call `process`, write both files with `default_storage.save(name, ContentFile(...))`, then inside `transaction.atomic()` and `audit_action("photo.add", ...)`: `require_write`, re-count live photos for the part and raise `PhotoLimit` when at `HOARDWARE_PHOTO_MAX_PER_PART`, create the row with `position = max+1` and `is_primary = not part.photos.filter(removed_at__isnull=True, is_primary=True).exists()`, `a.created(photo)`; a duplicate `sha256` raises `DuplicatePhoto` (map `IntegrityError`); on any exception after saving, `default_storage.delete` both names and re-raise); `remove_photo(photo)` (soft delete, promote the lowest-position live photo to primary when the removed one was primary, tracked); `set_primary(photo)`; `reorder(part, ordered_ids)` (must be exactly the live ids, else `ValueError`; rewrites `position` as 0..n-1); `set_caption(photo, caption)` (max 200). Each is atomic, calls `a.require_write()` first, and uses `a.track(...)` before mutating. `PhotoLimit`, `DuplicatePhoto` subclass `PhotoRejected`.
+3. Write `purge_photos.py` (`BaseCommand`): arguments `--days` (default `settings.HOARDWARE_PHOTO_PURGE_DAYS`) and `--dry-run`; hard-delete `PartPhoto` rows with `removed_at < now - days` after deleting their `file`/`thumb` from `default_storage`; then walk `default_storage.listdir("photos")` recursively and delete files that no row (live or soft-removed) references and whose `default_storage.get_modified_time` is older than `days`; print counts; the purge itself is not audited (it only removes rows already invisible and past the undo window).
+4. Tests, `test_photo_processing.py` (images built with Pillow in memory): a JPEG with EXIF GPS tags comes out with no EXIF and no `gps`/`exif` keys when reopened; EXIF orientation is applied; PNG and WebP accepted and always output WebP; GIF, animated WebP, SVG text, a text file named `.jpg` and a truncated JPEG each raise `PhotoRejected`; an oversize byte payload is rejected before decode (patch `Image.open` to fail the test if called); an image above the pixel cap raises `PhotoRejected`; long edge never exceeds 2048 and thumbnail never exceeds 320; `PIL.features.check("webp")` is true; `new_names` never contains user input and is unique over 1000 calls.
+5. Tests, `test_photo_service.py`: add creates files in storage, a row, and one `AuditEvent` with a `create` change; first photo becomes primary and the second does not; ninth photo raises `PhotoLimit` and leaves no stray files; the same image twice raises `DuplicatePhoto` and leaves no stray files; a failure injected after the files are saved (monkeypatch `a.created` to raise) deletes the new files; remove soft-deletes, promotes the next primary, and keeps the files; `reorder` with a wrong id set raises; read-only actor context raises `PermissionDenied` and writes no file; two threads (`transaction=True`, barrier) adding the 8th photo concurrently yield exactly one success.
+6. Tests, `test_purge_photos.py`: rows removed 31 days ago are deleted with their files, rows removed yesterday are kept; an unreferenced file older than the cutoff is deleted and a fresh unreferenced file is kept; `--dry-run` deletes nothing; live photos are never touched.
+
+Verify: `uv run pytest inventory/tests/test_photo_processing.py inventory/tests/test_photo_service.py inventory/tests/test_purge_photos.py` passes.
+
+### S19 Photo serving and gallery UI (W5)
+
+Goal: authenticated image delivery and htmx upload/remove/reorder on the part page. Owns: `inventory/views_photos.py`, `inventory/urls_photos.py`, `inventory/forms_photos.py`, `inventory/templates/inventory/photos/*`, `inventory/static/inventory/placeholder.svg`, `inventory/tests/test_views_photos.py`. Depends on S18 and the S0 stubs; the part page (S8) already contains the `hx-get` gallery container and the literal thumbnail paths, so S19 edits no S8 file.
+
+Steps:
+1. Write `inventory/views_photos.py` `serve(request, pk, variant)` for `/photos/<id>/` and `/photos/<id>/thumb/`: load the live photo (404 if missing or removed), `default_storage.open(name, "rb")`, return `FileResponse` with headers exactly as in 2.7 (`Content-Type: image/webp`, `X-Content-Type-Options: nosniff`, `Cache-Control: private, max-age=86400`, `Vary: Cookie`, `Content-Disposition: inline`); compute `ETag` as `"<sha256>-<variant>"` and answer `If-None-Match` matches with 304 before opening the file (use `django.views.decorators.http.condition(etag_func=...)`). A missing file in storage returns 404.
+2. Write `part_thumb(request, part_id)` for `/photos/part/<part_id>/thumb/`: serve the primary live thumbnail through the same code path, or the static `placeholder.svg` (read with `django.contrib.staticfiles.finders` or `open` from the app's static dir; `Content-Type: image/svg+xml`, `Cache-Control: private, max-age=60`, nosniff) when none exists.
+3. Write `forms_photos.py` `PhotoUploadForm` (`image = forms.ImageField(required=True)` is not used: Pillow validation lives in the service, so use `forms.FileField` and `caption = forms.CharField(max_length=200, required=False)`).
+4. Write the gallery views: `gallery(request, part_id)` (GET fragment `inventory/photos/_gallery.html` listing live photos by position with thumbnail `<img>`s, upload form `hx-post` with `hx-encoding="multipart/form-data"`, per-photo caption edit, "make primary", remove and move up/down controls, all with `data-testid`), and POST endpoints `upload/`, `<id>/remove/`, `<id>/primary/`, `<id>/caption/`, `reorder/` under `/photos/part/<part_id>/`; each calls `inventory.services.photos`, maps `PhotoRejected` (including `PhotoLimit`, `DuplicatePhoto`) to an inline message in the returned fragment with status 422, `OperationalError` to 503, and on success returns the refreshed gallery with `HX-Trigger: photos-changed`. Require POST for state changes; the project's CSRF header from `base.html` applies.
+5. Fill `inventory/urls_photos.py` (names `inventory:photo`, `photo_thumb`, `part_thumb`, `part_gallery`, `photo_upload`, ...). Add `inventory/static/inventory/placeholder.svg` (a plain grey rectangle, no scripts).
+6. Tests (`test_views_photos.py`): anonymous GET of `/photos/<id>/`, `/photos/part/<id>/thumb/` and every POST endpoint redirects to login and writes nothing; serve returns `image/webp` with `nosniff`, the ETag, and 304 on a matching `If-None-Match`; removed photo gives 404; missing file in storage gives 404, not 500; no route under `MEDIA_URL` or `/media/` exists (`client.get("/media/photos/x.webp")` is 404); `part_thumb` returns the placeholder when the part has no photo and the primary thumbnail otherwise; upload of a valid PNG creates a photo and returns the gallery fragment with `HX-Trigger: photos-changed`; upload of a non-image returns 422, creates no row and no file; 9th upload returns 422; reorder and set-primary persist; every state change is one audit event.
+
+Verify: `uv run pytest inventory/tests/test_views_photos.py` passes.
+
+### 4.1 File ownership by wave (no two slices in a wave own the same path)
+
+| Wave | Slice | Paths owned |
+| --- | --- | --- |
+| W1 | S0 | `config/*`, `pyproject.toml`, `uv.lock`, `mise.toml`, `.forgejo/*`, `.gitignore`, `.env.example`, `README.md`, `conftest.py`, `theme/templates/base.html`, `core/templates/core/_nav.html`, `audit/context.py`, `core/csvsafe.py`, app skeletons and `urls_*.py` stubs |
+| W2 | S1 | `inventory/{models,units,attributes,admin}.py`, `inventory/migrations/*`, `projects/{models,admin}.py`, `projects/migrations/*` |
+| W2 | S2 | `audit/{models,recorder,middleware}.py`, `audit/migrations/*`, one `MIDDLEWARE` line in `config/settings/base.py` |
+| W2 | S3 | `accounts/*` (models, tokens, views, admin, urls, templates, migrations) |
+| W2 | S4 | `config/asgi.py`, `mcp_endpoint/{server,auth,registry,asgi}.py`, `mcp_endpoint/tests/{conftest,test_transport,test_auth,test_readonly}.py` |
+| W3 | S5 | `inventory/services/{catalog,locations}.py` and their tests |
+| W3 | S6 | `inventory/services/stock.py`, `inventory/management/commands/verify_stock.py`, stock tests |
+| W3 | S18 | `inventory/photos.py`, `inventory/services/photos.py`, `inventory/management/commands/purge_photos.py`, photo processing, service and purge tests |
+| W4 | S7 | `projects/services/{projects,reservations,availability}.py` and tests |
+| W5 | S8 | `inventory/{views_catalog,forms_catalog,filters,urls_catalog}.py`, `inventory/templates/inventory/catalog/*` |
+| W5 | S9 | `inventory/{views_locations,urls_locations}.py`, `inventory/templates/inventory/locations/*` |
+| W5 | S10 | `projects/{views,forms,urls}.py`, `projects/templates/projects/*` |
+| W5 | S11 | `shopping/*` |
+| W5 | S12 | `inventory/{csvio,views_data,urls_data}.py`, `inventory/templates/inventory/data/*` |
+| W5 | S13 | `inventory/{labels,views_labels,urls_labels}.py`, `inventory/templates/inventory/labels/*`, `inventory/static/inventory/scan.js` |
+| W5 | S14 | `audit/{undo,filters,views,urls}.py`, `audit/templates/audit/*` |
+| W5 | S15 | `core/{views,urls}.py`, `core/templates/core/home.html`, `core/templates/core/partials/*` |
+| W5 | S19 | `inventory/{views_photos,forms_photos,urls_photos}.py`, `inventory/templates/inventory/photos/*`, `inventory/static/inventory/placeholder.svg` |
+| W6 | S16 | `mcp_endpoint/{tools/*,serializers}.py`, one import line in `mcp_endpoint/server.py`, `config/asgi.py` verify wiring, `mcp_endpoint/tests/{test_tools,test_http_real_tools}.py` |
+| W7 | S17 | `tests/e2e/*` |
 
 ## 5. Vision coverage map
 
-Part types, categories, flexible attributes: S1, S5, S8. Units and instances: S1, S6. Nested locations: S1, S9. Projects, BOM, availability, reservations, lifecycle: S1, S7, S10. Shopping list with optional supplier URL and price: S1 (fields), S11. Web forms: S8, S9, S10. CSV: S12. QR labels and scan: S13. MCP read/write: S4, S16. Tokens (per-user, read-only, revocable): S3. Audit trail and undo: S2, S14. Low stock: S1, S15, S16. Web login: S0.
+Part types, categories, flexible attributes: S1, S5, S8. Part photos (owner addition after VISION.md, local disk behind `STORAGES`): S1 (model), S18, S19, S16 (metadata only), S17. Units and instances: S1, S6. Nested locations: S1, S9. Projects, BOM, availability, reservations, lifecycle: S1, S7, S10. Shopping list with optional supplier URL and price: S1 (fields), S11. Web forms: S8, S9, S10. CSV: S12. QR labels and scan: S13. MCP read/write: S4, S16. Tokens (per-user, read-only, revocable): S3. Audit trail and undo: S2, S14. Low stock: S1, S15, S16. Web login: S0.
 
 ## 6. Risks and mitigations
 
@@ -472,6 +568,12 @@ Part types, categories, flexible attributes: S1, S5, S8. Units and instances: S1
 | Undo of derived counters produces false conflicts | Delta reversal for counters, compare-and-set otherwise, conflicts reported not forced |
 | CSV import corrupts data or injects formulas | Two-step preview, all-or-nothing transaction, one undoable event, export cell guard |
 | Production serving of static files and `/mcp` | Not in scope for the build; note in README that `uvicorn config.asgi:application` is required for MCP and that static serving (for example WhiteNoise) is a deployment task |
+| Malicious or oversized upload (decompression bomb, polyglot, SVG script, GPS in EXIF) | Real decode with Pillow, byte/pixel/dimension caps, format allow-list, re-encode to WebP (drops all metadata), server-generated names, authenticated serving with `nosniff`; all covered by S18/S19 tests |
+| Media and DB drift apart (restore one without the other) | Backup note in 2.7 and README; views 404 safely on missing files; `purge_photos` never deletes live rows |
+| Undo of a photo add/remove after files are purged | Generic FileField existence check in `undo` (conflict, not a broken row); purge window equals the undo window (30 days) |
+| Local-disk media does not scale or survive host loss | Accepted for v1; all access through `default_storage`, so S3-compatible storage is a `STORAGES` and serve-view change (presigned redirect) |
+| `collectstatic` forgotten, so e2e or deploy has no CSS (WhiteNoise serves only `STATIC_ROOT` when `DEBUG` is off) | Added to the S0 CI e2e job, `mise e2e`, README deploy notes and the S17 verify command |
+| Pillow or `mcp` has no Python 3.15 wheel | S0 step 1 stops early and names which slices change course |
 | Token leakage | Secret shown once, only hash stored, revocation immediate (checked on every request), prefix-only in logs |
 
 Rollback: every slice is its own commit; migrations are additive. A bad stock release is recoverable by `verify_stock` (detects) and the audit log (undoes). Before S6 or S7 is merged, nothing user-facing depends on them.
@@ -487,12 +589,19 @@ Rollback: every slice is its own commit; migrations are additive. A bad stock re
 - Django REST framework or a separate JSON API: the only machine client is MCP, which calls services directly.
 - SDK OAuth `TokenVerifier`/`AuthSettings`: forces an issuer URL and discovery metadata for a server that does not exist (section 3).
 - Stateful MCP sessions and SSE: need sticky state across workers for no benefit with request/response tools.
+- Photos as SQLite blobs: bloats the single DB file that must be backed up and locked on every write; file storage behind `STORAGES` is swappable and cheap to back up.
+- Serving media with WhiteNoise, `static()` or a `MEDIA_URL` route: unauthenticated or wrongly scoped; photos go through login-protected views only. Also not now: X-Accel-Redirect (kept as a documented later option).
+- Keeping originals and metadata: EXIF/GPS leakage and storage cost for no inventory use; one re-encoded 2048 px WebP plus a thumbnail is enough.
+- Accepting GIF, SVG or HEIC, or trusting client filename and Content-Type: script and decoder risks and no benefit for part photos.
+- `ImageField`/Django's form image validation alone, or `django-imagekit`/`sorl-thumbnail`: they validate or resize but do not strip metadata or enforce our caps, and add a dependency; about 40 lines of Pillow do all of it.
+- Photos per stock instance and photo upload over MCP: no clear v1 benefit (see 2.7).
 - Third-party tree libraries (treebeard, mptt) for locations: a materialized `path` is about 20 lines for a few hundred nodes.
 
 ## 8. Open questions
 
-None block slices S0 to S15. Defaults are chosen; change them before S3/S16 if the owner disagrees.
+None block any slice. Defaults are chosen; change them before the named slice if the owner disagrees.
 
 1. Token expiry (open in VISION). Recommended: tokens never expire by default, optional expiry date at creation (column and enforcement already in S3).
 2. Should Done with a shortfall block or consume partially? Recommended and planned: block with a shortfall list; `allow_partial` is an explicit second step in the UI and a flag in MCP.
 3. Should MCP expose `undo_change`? Recommended and planned: no; undo is a human action in the web audit log, which keeps a compromised token from erasing evidence of its own writes.
+4. Photo defaults (10 MiB upload, 8 photos per part, 2048 px stored, 30-day purge and undo window, WebP output, part types only, not instances). Recommended: keep them; all are settings in S0 except WebP and part-only scope, which would be new slices of work to change.
