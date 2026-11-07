@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+# Forgejo ignores `permissions:`; this documents the intent (read-only) for portability.
+permissions:
+  contents: read
+
+env:
+  # Keep in step with mise.toml.
+  UV_VERSION: "0.13.7"
+  PYTHON_VERSION: "3.15.2"
+
+jobs:
+  # `docker` is the runner label; match it to a label your runner registers.
+  checks:
+    runs-on: docker
+    steps:
+      - uses: https://code.forgejo.org/actions/checkout@v7
+
+      - uses: https://github.com/astral-sh/setup-uv@v10.3.3
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - run: uv sync --frozen
+
+      - run: uv run ruff check
+      - run: uv run ruff format --check
+      - run: uv run python manage.py check
+      - run: uv run python manage.py makemigrations --check --dry-run
+      - run: uv run pytest core
+
+  e2e:
+    runs-on: docker
+    needs: checks
+    steps:
+      - uses: https://code.forgejo.org/actions/checkout@v7
+
+      - uses: https://code.forgejo.org/actions/setup-node@v7
+        with:
+          node-version: lts/*
+
+      - uses: https://github.com/astral-sh/setup-uv@v10.3.3
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - run: uv sync --frozen
+
+      - run: uv run python manage.py tailwind install
+      - run: uv run python manage.py tailwind build
+
+      - run: uv run playwright install --with-deps chromium
+      - run: uv run pytest tests/e2e
