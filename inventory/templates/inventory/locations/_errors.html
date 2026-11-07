@@ -1,0 +1,5 @@
+{% if form.errors %}
+<ul role="alert" data-testid="{{ testid }}" class="mt-2 rounded border border-red-300 bg-red-50 p-2 text-sm text-red-900">
+  {% for field, errors in form.errors.items %}{% for error in errors %}<li>{% if field != "__all__" %}{{ field }}: {% endif %}{{ error }}</li>{% endfor %}{% endfor %}
+</ul>
+{% endif %}

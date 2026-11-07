@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}Locations{% endblock %}
+{% block content %}
+<h1 class="text-2xl font-semibold">Locations</h1>
+
+{% if roots %}
+<ul class="mt-4 space-y-1" data-testid="location-tree">
+  {% for node in roots %}{% include "inventory/locations/_node.html" %}{% endfor %}
+</ul>
+{% else %}
+<p class="mt-4 text-gray-700" data-testid="location-empty">No locations yet. Add the first one below.</p>
+{% endif %}
+
+<form method="post" action="{% url 'inventory:location_create' %}" class="mt-8 max-w-md" data-testid="create-form">
+  {% csrf_token %}
+  <label for="new-location-name" class="block text-sm font-medium">New top-level location</label>
+  <div class="mt-1 flex gap-2">
+    <input id="new-location-name" name="name" required maxlength="100" value="{{ create_form.name.value|default:'' }}"
+           class="min-h-11 flex-1 rounded border border-gray-400 px-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600">
+    <button type="submit" class="min-h-11 rounded bg-amber-700 px-4 font-medium text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-900">Add</button>
+  </div>
+  {% include "inventory/locations/_errors.html" with form=create_form testid="create-errors" %}
+</form>
+{% endblock %}

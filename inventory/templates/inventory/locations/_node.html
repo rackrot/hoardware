@@ -1,0 +1,12 @@
+<li data-testid="location-node" data-location-id="{{ node.loc.pk }}">
+  <a href="{% url 'inventory:location_detail' node.loc.pk %}"
+     class="inline-flex min-h-6 items-center gap-2 rounded px-1 py-1 hover:bg-amber-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600">
+    <span class="font-medium">{{ node.loc.name }}</span>
+    <span class="text-sm text-gray-600" data-testid="location-summary">{{ node.part_count }} part type{{ node.part_count|pluralize }}, {{ node.row_count }} stock row{{ node.row_count|pluralize }}</span>
+  </a>
+  {% if node.children %}
+  <ul class="ml-4 border-l border-gray-300 pl-3">
+    {% for child in node.children %}{% include "inventory/locations/_node.html" with node=child %}{% endfor %}
+  </ul>
+  {% endif %}
+</li>
