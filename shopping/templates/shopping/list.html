@@ -16,14 +16,14 @@
 {% if rows %}
 <table class="mt-4 w-full text-left max-md:block" data-testid="shopping-table">
   <caption class="sr-only">Parts to buy, grouped by category</caption>
-  <thead class="max-md:sr-only"><tr><th scope="col" class="py-2">Part</th><th scope="col">To buy</th><th scope="col">Why</th><th scope="col">Supplier</th><th scope="col" class="text-right">Estimated cost</th></tr></thead>
+  <thead class="max-md:sr-only"><tr><th scope="col" class="py-2">Part</th><th scope="col">To buy</th><th scope="col">Needs and stock</th><th scope="col">Supplier</th><th scope="col" class="text-right">Estimated cost</th></tr></thead>
   {% regroup rows by part.category as groups %}
   {% for group in groups %}
   <tbody class="max-md:block" data-testid="shopping-group">
     <tr class="max-md:block"><th scope="colgroup" colspan="5" class="pt-4 pb-1 text-lg font-semibold max-md:block">{{ group.grouper.name }}</th></tr>
     {% for row in group.list %}
     <tr class="border-t max-md:mb-2 max-md:block max-md:rounded max-md:border max-md:p-3" data-testid="shopping-row">
-      <th scope="row" class="py-2 font-normal max-md:block">{{ row.part.name }}</th>
+      <th scope="row" class="py-2 font-normal max-md:block"><a href="{% url 'inventory:part_detail' row.part.pk %}" class="underline focus:outline focus:outline-2">{{ row.part.name }}</a></th>
       <td class="font-mono max-md:block" data-testid="shopping-to-buy"><span class="md:hidden">To buy: </span>{{ row.to_buy_display }} {{ row.part.unit }}</td>
       <td class="max-md:block" data-testid="shopping-reasons">
         <ul>
@@ -31,17 +31,18 @@
           <li data-testid="shopping-reason">
             {% if reason.project %}
             <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="inline-block align-text-bottom"><path d="M4 4h16v16H4z"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>
-            Project <a href="{% url 'projects:detail' reason.project.pk %}" class="underline focus:outline focus:outline-2">{{ reason.project.name }}</a>:
+            Needs <span class="font-mono">{{ reason.amount_display }}</span> for <a href="{% url 'projects:detail' reason.project.pk %}" class="underline focus:outline focus:outline-2">{{ reason.project.name }}</a>
             {% else %}
             <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="inline-block align-text-bottom"><path d="M12 3 2 21h20z"/><path d="M12 10v5M12 18h.01"/></svg>
-            Below minimum stock:
+            Minimum stock to keep:
             {% endif %}
-            <span class="font-mono">{{ reason.amount_display }}</span>
+            {% if not reason.project %}<span class="font-mono">{{ reason.amount_display }}</span>{% endif %}
           </li>
           {% endfor %}
+          <li data-testid="shopping-stock">In stock <span class="font-mono">{{ row.in_stock_display }}</span> / available <span class="font-mono">{{ row.available_display }}</span></li>
         </ul>
       </td>
-      <td class="max-md:block">{% if row.supplier_url %}<a href="{{ row.supplier_url }}" rel="noopener noreferrer" class="underline focus:outline focus:outline-2" data-testid="shopping-supplier">Supplier</a>{% else %}<span class="text-gray-700">No supplier link</span>{% endif %}</td>
+      <td class="max-md:block">{% if row.supplier_url %}<a href="{{ row.supplier_url }}" rel="noopener noreferrer" class="underline focus:outline focus:outline-2" data-testid="shopping-supplier">Supplier<span class="sr-only"> for {{ row.part.name }}</span> <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="inline-block align-text-bottom"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg></a>{% else %}<span class="text-gray-700">No supplier link</span>{% endif %}</td>
       <td class="font-mono md:text-right max-md:block" data-testid="shopping-cost">{% if row.estimated_cost_micros is not None %}{{ row.estimated_cost_display }}{% else %}<span class="text-gray-700">No price</span>{% endif %}</td>
     </tr>
     {% endfor %}

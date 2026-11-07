@@ -46,6 +46,7 @@ def export(request: HttpRequest) -> HttpResponse:
     _, _, rows = _rows(request)
     response = HttpResponse(content_type="text/csv; charset=utf-8")
     response["Content-Disposition"] = 'attachment; filename="shopping.csv"'
+    response.write("\ufeff")  # BOM so Excel reads UTF-8
     writer = csv.writer(response)
     writer.writerow(_CSV_HEADER)
     for row in rows:
@@ -56,7 +57,7 @@ def export(request: HttpRequest) -> HttpResponse:
                 safe_cell(part.name),
                 part.unit,
                 row.to_buy_display,  # numeric text built here, not user input
-                safe_cell(part.supplier_url) if part.supplier_url else "",
+                safe_cell(row.supplier_url) if row.supplier_url else "",
                 "" if cost is None else cost,
             ]
         )

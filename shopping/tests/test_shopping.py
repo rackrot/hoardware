@@ -7,7 +7,7 @@ import pytest
 from django.urls import reverse
 
 from audit.models import AuditEvent
-from inventory.tests.factories import make_category, make_part
+from inventory.tests.factories import make_category, make_part, make_stock
 from projects.models import Project
 from projects.services import projects as project_service
 from projects.services import reservations
@@ -59,7 +59,9 @@ def test_minimum_stock_adds_the_gap_and_is_omitted_when_met():
     assert result == {low.pk: 8}
     assert met.pk not in result and no_min.pk not in result
     row = services.build()[0]
-    assert [(r.project, r.amount) for r in row.reasons] == [(None, 8)]
+    assert [(r.project, r.amount) for r in row.reasons] == [
+        (None, 10)
+    ]  # the minimum itself; available 2 is subtracted
 
 
 @pytest.mark.django_db
@@ -68,7 +70,11 @@ def test_demand_and_minimum_combine():
     planned((part, 4))  # available 5, demand 4, minimum 3 -> 4 + 3 - 5
     row = services.build()[0]
     assert row.to_buy == 2
-    assert sum(r.amount for r in row.reasons if r.project is None) == 2
+    assert sorted((r.project is None, r.amount) for r in row.reasons) == [
+        (False, 4),
+        (True, 3),
+    ]
+    assert (row.in_stock, row.available) == (5, 5)
 
 
 @pytest.mark.django_db
@@ -179,7 +185,7 @@ def test_csv_export_guards_formulas_and_keeps_numbers_raw(client_logged_in):
     planned((part, 1500))
     response = client_logged_in.get(reverse("shopping:export"))
     assert response["Content-Type"].startswith("text/csv")
-    rows = list(csv.reader(io.StringIO(response.content.decode())))
+    rows = list(csv.reader(io.StringIO(response.content.decode("utf-8-sig"))))
     assert rows[0][0] == "category"
     cat, name, unit, qty, url, cost = rows[1]
     assert (cat, name) == ("'=cmd", "'-evil")
@@ -191,5 +197,69 @@ def test_csv_export_respects_project_filter(client_logged_in):
     a = planned((make_part(name="Only A"), 1), name="A")
     planned((make_part(name="Only B"), 1), name="B")
     response = client_logged_in.get(reverse("shopping:export"), {"project": a.pk})
-    rows = list(csv.reader(io.StringIO(response.content.decode())))
+    rows = list(csv.reader(io.StringIO(response.content.decode("utf-8-sig"))))
     assert [r[1] for r in rows[1:]] == ["Only A"]
+
+
+@pytest.mark.django_db
+def test_order_is_case_insensitive_by_category_then_part():
+    zed, alpha = make_category(name="zed"), make_category(name="Alpha")
+    parts = [
+        make_part(category=zed, name="apple"),
+        make_part(category=alpha, name="banana"),
+        make_part(category=alpha, name="Apple"),
+        make_part(category=alpha, name="cherry"),
+    ]
+    planned(*[(p, 1) for p in parts])
+    assert [r.part.name for r in services.build()] == [
+        "Apple",
+        "banana",
+        "cherry",
+        "apple",
+    ]
+
+
+@pytest.mark.django_db
+def test_tracked_part_counts_instances_as_stock():
+    part = make_part(tracked_individually=True)
+    make_stock(part, quantity=1)  # bypasses services, so sync the cached counters
+    part.on_hand = 1
+    part.save(update_fields=["on_hand"])
+    planned((part, 3))
+    assert to_buy() == {part.pk: 2}
+
+
+@pytest.mark.django_db
+def test_non_http_supplier_url_is_not_offered(client_logged_in):
+    part = make_part(supplier_url="javascript:alert(1)")
+    planned((part, 1))
+    assert services.build()[0].supplier_url is None
+    html = client_logged_in.get(reverse("shopping:list")).content.decode()
+    assert 'data-testid="shopping-supplier"' not in html
+    csv_text = client_logged_in.get(reverse("shopping:export")).content.decode()
+    assert "javascript" not in csv_text
+
+
+@pytest.mark.django_db
+def test_export_starts_with_bom(client_logged_in):
+    planned((make_part(name="Café"), 1))
+    body = client_logged_in.get(reverse("shopping:export")).content
+    assert body.startswith(b"\xef\xbb\xbf")
+    assert "Café" in body.decode("utf-8-sig")
+
+
+@pytest.mark.django_db
+def test_requests_have_bounded_queries(client_logged_in, django_assert_max_num_queries):
+    category = make_category()
+    parts = [
+        make_part(category=category, min_stock=3, supplier_url="https://x.example/")
+        for _ in range(50)
+    ]
+    planned(*[(p, 2) for p in parts], name="Big")
+    for name, rows_marker in (
+        ("list", 'data-testid="shopping-row"'),
+        ("export", "https://x.example/"),
+    ):
+        with django_assert_max_num_queries(8):  # session + user + the two build queries
+            response = client_logged_in.get(reverse(f"shopping:{name}"))
+        assert response.content.decode().count(rows_marker) >= 50

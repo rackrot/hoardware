@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 
 from django.db.models import F, Q
+from django.db.models.functions import Lower
 
 from inventory.models import PartType
 from inventory.units import SCALE, format_quantity
@@ -28,11 +29,23 @@ class Reason:
 class ShoppingRow:
     part: PartType
     to_buy: int  # base units
+    in_stock: int  # on_hand
+    available: int  # on_hand - reserved
     reasons: list[Reason] = field(default_factory=list)
 
     @property
     def supplier_url(self) -> str | None:
-        return self.part.supplier_url
+        """Only http(s) links are offered, whatever is stored."""
+        url = self.part.supplier_url
+        return url if url and url.lower().startswith(("http://", "https://")) else None
+
+    @property
+    def in_stock_display(self) -> str:
+        return format_quantity(self.in_stock, self.part.unit)
+
+    @property
+    def available_display(self) -> str:
+        return format_quantity(self.available, self.part.unit)
 
     @property
     def to_buy_display(self) -> str:
@@ -87,7 +100,7 @@ def build(project: Project | None = None) -> list[ShoppingRow]:
     parts = (
         PartType.objects.select_related("category")
         .filter(wanted)
-        .order_by("category__name", "name", "id")
+        .order_by(Lower("category__name"), Lower("name"), "id")
     )
 
     rows = []
@@ -103,10 +116,7 @@ def build(project: Project | None = None) -> list[ShoppingRow]:
             Reason(projects[pid], amount, part.unit)
             for pid, amount in by_project.items()
         ]
-        top_up = to_buy - max(
-            0, need - available
-        )  # the part of to_buy owed to the minimum
-        if top_up > 0:
-            reasons.append(Reason(None, top_up, part.unit))
-        rows.append(ShoppingRow(part, to_buy, reasons))
+        if minimum > 0:  # to_buy = needs + minimum - available
+            reasons.append(Reason(None, minimum, part.unit))
+        rows.append(ShoppingRow(part, to_buy, part.on_hand, available, reasons))
     return rows
