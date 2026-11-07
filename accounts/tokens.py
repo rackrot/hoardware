@@ -19,7 +19,7 @@ _PREFIX_ALPHABET = string.ascii_letters + string.digits
 
 
 def _hash(raw: str) -> str:
-    return hashlib.sha256(raw.encode()).hexdigest()
+    return hashlib.sha256(raw.encode("utf-8", "surrogatepass")).hexdigest()
 
 
 def create_token(

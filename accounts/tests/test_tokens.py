@@ -94,7 +94,7 @@ def test_last_used_is_throttled_to_once_a_minute(user) -> None:
     )
     tokens.verify(raw)
     assert ApiToken.objects.get(pk=token.pk).last_used_at > first - timedelta(minutes=1)
-    assert ApiToken.objects.get(pk=token.pk).last_used_at >= first
+    assert ApiToken.objects.get(pk=token.pk).last_used_at > first
 
 
 def test_create_view_shows_secret_once_and_it_verifies(
@@ -105,6 +105,7 @@ def test_create_view_shows_secret_once_and_it_verifies(
     )
 
     assert response.status_code == 200
+    assert "no-store" in response["Cache-Control"]
     raw = response.context["new_secret"]
     ctx = tokens.verify(raw)
     assert ctx is not None and ctx.read_only is True
@@ -170,3 +171,11 @@ def test_admin_is_fully_read_only(admin_client: Client, admin_user) -> None:
     )
     token.refresh_from_db()
     assert token.name == "cli"
+
+
+def test_lone_surrogate_secret_is_rejected_not_raised(user) -> None:
+    token, _ = tokens.create_token(user, "t")
+
+    assert (
+        tokens.verify(f"hw_{token.prefix}_" + "\ud800" * tokens.SECRET_LENGTH) is None
+    )
