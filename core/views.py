@@ -13,17 +13,14 @@ RECENT_EVENTS = 10
 
 
 def low_stock_parts() -> list[dict]:
-    """Parts whose free stock (on_hand - reserved) is under their minimum; no minimum, never flagged."""
-    parts = (
-        PartType.objects.filter(min_stock__isnull=False)
-        .annotate(free=F("on_hand") - F("reserved"))
-        .filter(free__lt=F("min_stock"))
-        .order_by(F("free") - F("min_stock"), "name", "id")[:LOW_STOCK_LIMIT]
-    )
+    """Parts with on_hand < min_stock (PLAN 2.x flag); no minimum, never flagged."""
+    parts = PartType.objects.filter(on_hand__lt=F("min_stock")).order_by(
+        F("on_hand") - F("min_stock"), "name", "id"
+    )[:LOW_STOCK_LIMIT]
     return [
         {
             "part": p,
-            "available": format_quantity(p.free, p.unit),
+            "available": format_quantity(p.on_hand, p.unit),
             "min_stock": format_quantity(p.min_stock, p.unit),
         }
         for p in parts
@@ -33,8 +30,9 @@ def low_stock_parts() -> list[dict]:
 def projects_needing_attention() -> list[dict]:
     """Planned/active projects with lines still short, in one query.
 
-    Same shortfall rule as projects.services.availability.check, evaluated for every
-    project at once instead of one query per project.
+    Source of truth: projects.services.availability.check. This repeats its shortfall
+    rule for every project at once instead of one query per project; a randomized test
+    in core/tests compares the two so they cannot drift.
     """
     lines = ProjectLine.objects.filter(
         project__status__in=[Project.Status.ACTIVE, Project.Status.PLANNED]

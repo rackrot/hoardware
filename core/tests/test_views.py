@@ -1,9 +1,13 @@
+import random
+
 from django.test import Client
 from django.urls import reverse
 
 from audit.models import AuditEvent
+from core.views import projects_needing_attention
 from inventory.models import Category, Location, PartType
 from projects.models import Project, ProjectLine
+from projects.services import availability
 
 
 def make_part(name: str, *, on_hand=0, reserved=0, min_stock=None) -> PartType:
@@ -37,18 +41,18 @@ def test_empty_workshop_shows_first_action(client_logged_in: Client) -> None:
     assert response.context["low_stock"] == []
 
 
-def test_low_stock_flags_only_parts_below_minimum_available(
+def test_low_stock_flags_only_parts_with_on_hand_below_minimum(
     client_logged_in: Client,
 ) -> None:
     make_part("below", on_hand=2, min_stock=5)
     make_part("exactly", on_hand=5, min_stock=5)
     make_part("above", on_hand=9, min_stock=5)
     make_part("no-minimum", on_hand=0)
-    make_part("reserved-away", on_hand=10, reserved=8, min_stock=5)
+    make_part("reserved-away", on_hand=10, reserved=8, min_stock=5)  # not flagged
 
     rows = get_home(client_logged_in).context["low_stock"]
 
-    assert {r["part"].name for r in rows} == {"below", "reserved-away"}
+    assert {r["part"].name for r in rows} == {"below"}
 
 
 def test_low_stock_is_capped_and_worst_first(client_logged_in: Client) -> None:
@@ -118,3 +122,37 @@ def test_dashboard_query_count_is_bounded(
 
     assert response.status_code == 200
     assert len(response.context["attention"]) == 8
+
+
+def test_attention_matches_availability_check(db) -> None:
+    for seed in range(25):
+        rng = random.Random(seed)  # noqa: S311 (seeded test data)
+        Project.objects.all().delete()
+        PartType.objects.all().delete()
+        parts = []
+        for i in range(rng.randint(1, 4)):
+            on_hand = rng.randint(0, 10)
+            parts.append(make_part(f"s{seed}p{i}", on_hand=on_hand, reserved=0))
+        projects = []
+        for i in range(rng.randint(1, 4)):
+            status = rng.choice(list(Project.Status.values))
+            project = Project.objects.create(name=f"s{seed}j{i}", status=status)
+            projects.append(project)
+            for part in rng.sample(parts, rng.randint(1, len(parts))):
+                quantity = rng.randint(1, 8)
+                ProjectLine.objects.create(
+                    project=project,
+                    part_type=part,
+                    quantity=quantity,
+                    consumed=rng.randint(0, quantity),
+                )
+        expected = {
+            p.pk: sum(1 for s in availability.check(p) if s.shortfall > 0)
+            for p in projects
+            if p.status in (Project.Status.ACTIVE, Project.Status.PLANNED)
+        }
+        expected = {k: v for k, v in expected.items() if v}
+
+        got = {r["project"].pk: r["short_lines"] for r in projects_needing_attention()}
+
+        assert got == expected, f"seed {seed}"
