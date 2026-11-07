@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+
+# Django
+db.sqlite3
+db.sqlite3-journal
+*.sqlite3
+
+# Environment
+.env
+.env.*
+!.env.example
+
+# Node
+node_modules/
+
+# Playwright
+test-results/
+playwright-report/
+blob-report/
+
+# Editors and OS
+.idea/
+.vscode/
+.DS_Store
+
+# Local settings override (config/settings/local.py)
+config/settings/local.py

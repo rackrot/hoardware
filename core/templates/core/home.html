@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block content %}
+<h1 class="text-3xl font-bold">hoardware</h1>
+<div class="mt-6">
+  <button type="button"
+          data-testid="example-trigger"
+          class="rounded bg-slate-900 px-4 py-2 text-white hover:bg-slate-700"
+          hx-get="{% url 'core:example' %}"
+          hx-target="#example"
+          hx-swap="innerHTML">
+    Load example
+  </button>
+  <div id="example" class="mt-4" aria-live="polite"></div>
+</div>
+{% endblock %}
