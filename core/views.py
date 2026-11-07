@@ -34,6 +34,7 @@ def projects_needing_attention() -> list[dict]:
     rule for every project at once instead of one query per project; a randomized test
     in core/tests compares the two so they cannot drift.
     """
+    # Planned projects are included on purpose: they hold stock and can be short.
     lines = ProjectLine.objects.filter(
         project__status__in=[Project.Status.ACTIVE, Project.Status.PLANNED]
     ).select_related("project", "part_type")
@@ -47,10 +48,13 @@ def projects_needing_attention() -> list[dict]:
                 line.project_id, {"project": line.project, "short_lines": 0}
             )
             entry["short_lines"] += 1
-    return list(short.values())[:ATTENTION_LIMIT]
+    return sorted(
+        short.values(), key=lambda r: (-r["short_lines"], r["project"].name.lower())
+    )
 
 
 def home(request: HttpRequest) -> HttpResponse:
+    attention = projects_needing_attention()
     part_count = PartType.objects.count()
     location_count = Location.objects.count()
     project_count = Project.objects.count()
@@ -59,7 +63,8 @@ def home(request: HttpRequest) -> HttpResponse:
         "core/home.html",
         {
             "low_stock": low_stock_parts(),
-            "attention": projects_needing_attention(),
+            "attention": attention[:ATTENTION_LIMIT],
+            "attention_total": len(attention),
             "events": list(AuditEvent.objects.order_by("-at", "-id")[:RECENT_EVENTS]),
             "part_count": part_count,
             "location_count": location_count,

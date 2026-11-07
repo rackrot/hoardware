@@ -125,34 +125,58 @@ def test_dashboard_query_count_is_bounded(
 
 
 def test_attention_matches_availability_check(db) -> None:
-    for seed in range(25):
+    statuses = list(Project.Status.values)
+    for seed in range(60):
         rng = random.Random(seed)  # noqa: S311 (seeded test data)
         Project.objects.all().delete()
         PartType.objects.all().delete()
-        parts = []
-        for i in range(rng.randint(1, 4)):
-            on_hand = rng.randint(0, 10)
-            parts.append(make_part(f"s{seed}p{i}", on_hand=on_hand, reserved=0))
+        parts = [
+            make_part(f"s{seed}p{i}", on_hand=rng.randint(0, 12)) for i in range(4)
+        ]
+        free_to_hold = {p.pk: p.on_hand for p in parts}
         projects = []
-        for i in range(rng.randint(1, 4)):
-            status = rng.choice(list(Project.Status.values))
-            project = Project.objects.create(name=f"s{seed}j{i}", status=status)
+        for i in range(rng.randint(2, 6)):
+            project = Project.objects.create(
+                name=f"s{seed}j{i}", status=rng.choice(statuses)
+            )
             projects.append(project)
             for part in rng.sample(parts, rng.randint(1, len(parts))):
                 quantity = rng.randint(1, 8)
+                consumed = rng.randint(0, quantity)
+                hold = rng.randint(0, min(quantity - consumed, free_to_hold[part.pk]))
+                free_to_hold[part.pk] -= hold
                 ProjectLine.objects.create(
                     project=project,
                     part_type=part,
                     quantity=quantity,
-                    consumed=rng.randint(0, quantity),
+                    consumed=consumed,
+                    reserved=hold,
                 )
+        for part in parts:  # holds from every project count against availability
+            part.reserved = part.on_hand - free_to_hold[part.pk]
+            part.save()
+        open_statuses = (Project.Status.ACTIVE, Project.Status.PLANNED)
         expected = {
             p.pk: sum(1 for s in availability.check(p) if s.shortfall > 0)
             for p in projects
-            if p.status in (Project.Status.ACTIVE, Project.Status.PLANNED)
+            if p.status in open_statuses
         }
         expected = {k: v for k, v in expected.items() if v}
 
-        got = {r["project"].pk: r["short_lines"] for r in projects_needing_attention()}
+        rows = projects_needing_attention()
 
-        assert got == expected, f"seed {seed}"
+        assert {r["project"].pk: r["short_lines"] for r in rows} == expected, seed
+        order = [(-r["short_lines"], r["project"].name.lower()) for r in rows]
+        assert order == sorted(order)
+
+
+def test_attention_list_is_capped_with_total(client_logged_in: Client) -> None:
+    scarce = make_part("scarce", on_hand=0)
+    for i in range(13):
+        project = Project.objects.create(name=f"P{i:02}", status=Project.Status.PLANNED)
+        ProjectLine.objects.create(project=project, part_type=scarce, quantity=1)
+
+    context = get_home(client_logged_in).context
+
+    assert len(context["attention"]) == 10
+    assert context["attention_total"] == 13

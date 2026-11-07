@@ -56,6 +56,9 @@
       ({{ row.project.get_status_display }}): {{ row.short_lines }} short line{{ row.short_lines|pluralize }}</li>
     {% endfor %}
   </ul>
+  {% if attention_total > attention|length %}
+  <p class="mt-2" data-testid="attention-more">Showing {{ attention|length }} of {{ attention_total }}. <a href="/projects/" class="underline">All projects</a></p>
+  {% endif %}
   {% else %}
   <p class="mt-3" data-testid="attention-empty">Every open project has what it needs.</p>
   {% endif %}
