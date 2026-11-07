@@ -1,0 +1,261 @@
+"""Inventory schema (PLAN 2.2).
+
+Quantities are integers in base units (see units.py). The cached PartType
+counters are maintained only by services; the CHECK constraints are the backstop.
+"""
+
+import base64
+import secrets
+
+from django.core.validators import URLValidator
+from django.db import models
+from django.db.models import Q
+from django.db.models.functions import Lower
+
+from .units import MAX_QUANTITY, MAX_TOTAL
+
+
+def make_code(prefix: str) -> str:
+    """Label code: prefix letter plus 8 crypto-random base32 characters (5 bytes = 40 bits)."""
+    return prefix + base64.b32encode(secrets.token_bytes(5)).decode()
+
+
+def new_part_code() -> str:
+    return make_code("P")
+
+
+def new_location_code() -> str:
+    return make_code("L")
+
+
+def new_stock_code() -> str:
+    return make_code("I")
+
+
+class TimeStampedModel(models.Model):
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        abstract = True
+
+
+class Category(TimeStampedModel):
+    name = models.CharField(max_length=100)
+    description = models.TextField(blank=True)
+
+    class Meta:
+        verbose_name_plural = "categories"
+        ordering = [Lower("name")]
+        constraints = [
+            models.UniqueConstraint(Lower("name"), name="category_name_ci_unique"),
+        ]
+
+    def __str__(self) -> str:
+        return self.name
+
+
+class AttributeDefinition(TimeStampedModel):
+    class Type(models.TextChoices):
+        TEXT = "text"
+        INTEGER = "integer"
+        DECIMAL = "decimal"
+        CHOICE = "choice"
+        BOOL = "bool"
+
+    category = models.ForeignKey(
+        Category, on_delete=models.CASCADE, related_name="attribute_definitions"
+    )
+    key = models.SlugField(
+        max_length=50
+    )  # immutable after create (enforced by the catalog service)
+    label = models.CharField(max_length=100)
+    type = models.CharField(max_length=10, choices=Type)
+    choices = models.JSONField(
+        default=list, blank=True
+    )  # list of strings, only for type=choice
+    required = models.BooleanField(default=False)
+    position = models.IntegerField(default=0)
+
+    class Meta:
+        ordering = ["category", "position", "id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["category", "key"], name="attrdef_category_key_unique"
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.category}: {self.label}"
+
+
+class PartType(TimeStampedModel):
+    class Unit(models.TextChoices):
+        COUNT = "count"
+        GRAM = "g"
+        METER = "m"
+
+    category = models.ForeignKey(
+        Category, on_delete=models.PROTECT, related_name="part_types"
+    )
+    name = models.CharField(max_length=200)
+    unit = models.CharField(max_length=5, choices=Unit)
+    tracked_individually = models.BooleanField(
+        default=False
+    )  # locked once stock exists
+    attributes = models.JSONField(default=dict, blank=True)
+    min_stock = models.BigIntegerField(null=True, blank=True)
+    notes = models.TextField(blank=True)
+    supplier_url = models.URLField(  # noqa: DJ001 (plan: null means no URL)
+        max_length=500,
+        null=True,
+        blank=True,
+        validators=[URLValidator(schemes=["http", "https"])],
+    )
+    # Price per one display unit (1 piece, 1 g or 1 m) in millionths of HOARDWARE_CURRENCY.
+    price_micros = models.BigIntegerField(null=True, blank=True)
+    on_hand = models.BigIntegerField(default=0)
+    reserved = models.BigIntegerField(default=0)
+    code = models.CharField(
+        max_length=9, unique=True, default=new_part_code, editable=False
+    )
+
+    class Meta:
+        ordering = [Lower("name"), "id"]
+        constraints = [
+            models.UniqueConstraint(
+                Lower("name"), "category", name="parttype_category_name_ci_unique"
+            ),
+            models.CheckConstraint(
+                condition=Q(on_hand__gte=0), name="parttype_on_hand_gte_0"
+            ),
+            models.CheckConstraint(
+                condition=Q(reserved__gte=0), name="parttype_reserved_gte_0"
+            ),
+            models.CheckConstraint(
+                condition=Q(reserved__lte=models.F("on_hand")),
+                name="parttype_reserved_lte_on_hand",
+            ),
+            models.CheckConstraint(
+                condition=Q(on_hand__lte=MAX_TOTAL),
+                name="parttype_on_hand_lte_max_total",
+            ),
+            models.CheckConstraint(
+                condition=Q(min_stock__isnull=True) | Q(min_stock__gte=0),
+                name="parttype_min_stock_null_or_gte_0",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return self.name
+
+
+class PartPhoto(models.Model):
+    """Photo of a part type (PLAN 2.7). File names are set by the photo service."""
+
+    part_type = models.ForeignKey(
+        PartType, on_delete=models.CASCADE, related_name="photos"
+    )
+    file = models.FileField()
+    thumb = models.FileField()
+    sha256 = models.CharField(max_length=64)
+    bytes = models.PositiveBigIntegerField()
+    width = models.PositiveIntegerField()
+    height = models.PositiveIntegerField()
+    caption = models.CharField(max_length=200, blank=True)
+    position = models.IntegerField(default=0)
+    is_primary = models.BooleanField(default=False)
+    removed_at = models.DateTimeField(null=True, blank=True)  # soft delete
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["part_type", "position", "id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["part_type"],
+                condition=Q(is_primary=True, removed_at__isnull=True),
+                name="partphoto_one_live_primary",
+            ),
+            models.UniqueConstraint(
+                fields=["part_type", "sha256"],
+                condition=Q(removed_at__isnull=True),
+                name="partphoto_live_sha256_unique",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"photo {self.pk} of part {self.part_type_id}"
+
+
+class Location(TimeStampedModel):
+    parent = models.ForeignKey(
+        "self", null=True, blank=True, on_delete=models.PROTECT, related_name="children"
+    )
+    name = models.CharField(max_length=100)
+    # Materialized "/<id>/<id>/"; set in save() once the id exists. Moves rewrite the subtree in the locations service.
+    path = models.CharField(max_length=255, blank=True, editable=False)
+    code = models.CharField(
+        max_length=9, unique=True, default=new_location_code, editable=False
+    )
+
+    class Meta:
+        ordering = ["path", "id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["parent", "name"], name="location_parent_name_unique"
+            ),
+            models.UniqueConstraint(
+                fields=["name"],
+                condition=Q(parent__isnull=True),
+                name="location_root_name_unique",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return self.name
+
+    def save(self, *args, **kwargs) -> None:
+        super().save(*args, **kwargs)
+        if not self.path:
+            self.path = f"{self.parent.path if self.parent_id else '/'}{self.pk}/"
+            type(self).objects.filter(pk=self.pk).update(path=self.path)
+
+
+class StockItem(TimeStampedModel):
+    part_type = models.ForeignKey(
+        PartType, on_delete=models.PROTECT, related_name="stock_items"
+    )
+    location = models.ForeignKey(
+        Location, on_delete=models.PROTECT, related_name="stock_items"
+    )
+    quantity = models.BigIntegerField()  # remaining amount, base units
+    initial_quantity = models.BigIntegerField(
+        null=True, blank=True
+    )  # instances: the full spool
+    label = models.TextField(blank=True)  # free text: serial or note
+    is_instance = models.BooleanField(
+        default=False, editable=False
+    )  # copied from the part on create
+    code = models.CharField(
+        max_length=9, unique=True, default=new_stock_code, editable=False
+    )
+
+    class Meta:
+        ordering = ["part_type", "location", "id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(quantity__gte=0), name="stockitem_quantity_gte_0"
+            ),
+            models.CheckConstraint(
+                condition=Q(quantity__lte=MAX_QUANTITY),
+                name="stockitem_quantity_lte_max",
+            ),
+            models.UniqueConstraint(
+                fields=["part_type", "location"],
+                condition=Q(is_instance=False),
+                name="stockitem_one_lot_per_part_location",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.part_type} @ {self.location}"

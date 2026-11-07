@@ -1,0 +1,84 @@
+"""Validation of per-category part attributes (PLAN 2.3).
+
+One function shared by forms, CSV import and MCP so all three agree.
+Decimal values are stored as strings, never floats.
+"""
+
+from decimal import Decimal, InvalidOperation
+
+from django.core.exceptions import ValidationError
+
+from .models import AttributeDefinition, Category
+
+_TRUE = {"true", "1", "yes", "y"}
+_FALSE = {"false", "0", "no", "n"}
+
+
+def _is_blank(value: object) -> bool:
+    return value is None or (isinstance(value, str) and not value.strip())
+
+
+def _coerce(definition: AttributeDefinition, value: object) -> object:
+    """Return the stored form of value or raise ValueError with a user-facing reason."""
+    kind = definition.type
+    if kind == AttributeDefinition.Type.TEXT:
+        if not isinstance(value, str):
+            raise ValueError("must be text")
+        return value.strip()
+    if kind == AttributeDefinition.Type.INTEGER:
+        if isinstance(value, bool) or not isinstance(value, int | str):
+            raise ValueError("must be a whole number")
+        try:
+            return int(value.strip() if isinstance(value, str) else value)
+        except ValueError:
+            raise ValueError("must be a whole number") from None
+    if kind == AttributeDefinition.Type.DECIMAL:
+        if isinstance(value, bool) or not isinstance(value, str | int | Decimal):
+            raise ValueError("must be a decimal number")
+        try:
+            number = (
+                value if isinstance(value, Decimal) else Decimal(str(value).strip())
+            )
+        except InvalidOperation:
+            raise ValueError("must be a decimal number") from None
+        if not number.is_finite():
+            raise ValueError("must be a decimal number")
+        return format(number, "f")
+    if kind == AttributeDefinition.Type.CHOICE:
+        if not isinstance(value, str) or value.strip() not in definition.choices:
+            raise ValueError("must be one of the defined choices")
+        return value.strip()
+    if kind == AttributeDefinition.Type.BOOL:
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, str) and value.strip().lower() in _TRUE | _FALSE:
+            return value.strip().lower() in _TRUE
+        raise ValueError("must be true or false")
+    raise ValueError(f"unsupported attribute type {kind!r}")
+
+
+def validate(category: Category, raw: dict) -> dict:
+    """Validate raw against the category's definitions and return the cleaned dict.
+
+    Unknown keys are rejected, required keys enforced, values coerced to their
+    type. Blank values are treated as absent and omitted. Raises ValidationError
+    keyed by attribute key.
+    """
+    definitions = {d.key: d for d in category.attribute_definitions.all()}
+    errors: dict[str, str] = {
+        key: "unknown attribute" for key in raw if key not in definitions
+    }
+    cleaned: dict[str, object] = {}
+    for key, definition in definitions.items():
+        value = raw.get(key)
+        if _is_blank(value):
+            if definition.required:
+                errors[key] = "required"
+            continue
+        try:
+            cleaned[key] = _coerce(definition, value)
+        except ValueError as exc:
+            errors[key] = str(exc)
+    if errors:
+        raise ValidationError(errors)
+    return cleaned
