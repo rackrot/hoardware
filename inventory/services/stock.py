@@ -1,0 +1,241 @@
+"""Stock service: the only code that changes `StockItem.quantity` and `PartType.on_hand`.
+
+Every public function is one short `transaction.atomic()` that takes the SQLite write lock
+at BEGIN (IMMEDIATE mode, PLAN 2.4), re-reads the rows it works on, and changes counters
+with single `UPDATE ... F()` statements. The CHECK constraints are the backstop: an
+`IntegrityError` from a guarded update is mapped to a `StockError`.
+"""
+
+from collections.abc import Callable
+
+from django.db import IntegrityError, transaction
+from django.db.models import F, QuerySet, Sum
+
+from audit.recorder import AuditAction, audit_action
+from inventory.models import Location, PartType, StockItem
+from inventory.units import MAX_QUANTITY, format_quantity
+from projects.models import Project, ProjectLine
+
+HOLDING_STATUSES = [Project.Status.PLANNED, Project.Status.ACTIVE]
+
+
+class StockError(Exception):
+    """A stock change was refused; nothing was written."""
+
+
+class InsufficientStock(StockError):
+    pass
+
+
+class ReservedStock(StockError):
+    pass
+
+
+def available(part: PartType) -> int:
+    """`on_hand - reserved`, read from the database (not from a possibly stale instance)."""
+    on_hand, reserved = PartType.objects.values_list("on_hand", "reserved").get(
+        pk=part.pk
+    )
+    return on_hand - reserved
+
+
+def recompute(part: PartType) -> tuple[int, int]:
+    """`(on_hand, reserved)` derived from the rows, for comparing with the cached counters."""
+    on_hand = StockItem.objects.filter(part_type=part).aggregate(s=Sum("quantity"))["s"]
+    reserved = ProjectLine.objects.filter(
+        part_type=part, project__status__in=HOLDING_STATUSES
+    ).aggregate(s=Sum("reserved"))["s"]
+    return on_hand or 0, reserved or 0
+
+
+def _require_int(value: int, name: str, *, minimum: int) -> None:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise StockError(f"{name} must be an integer in base units")
+    if not minimum <= value <= MAX_QUANTITY:
+        raise StockError(f"{name} must be between {minimum} and {MAX_QUANTITY}")
+
+
+def _guarded_update(
+    queryset: QuerySet, error: Callable[[], StockError], **values: object
+) -> None:
+    """Run one UPDATE; a CHECK violation rolls back to a savepoint and raises `error()`."""
+    try:
+        with transaction.atomic():
+            queryset.update(**values)
+    except IntegrityError:
+        raise error() from None
+
+
+def _add_to_item(item_id: int, delta: int) -> None:
+    def refused() -> StockError:
+        if delta < 0:
+            return InsufficientStock("not enough stock in that lot")
+        return StockError("a stock row cannot hold more than the maximum quantity")
+
+    _guarded_update(
+        StockItem.objects.filter(pk=item_id), refused, quantity=F("quantity") + delta
+    )
+
+
+def _add_to_part(part: PartType, delta: int) -> None:
+    def refused() -> StockError:
+        if delta > 0:
+            return StockError("total stock for this part would exceed the maximum")
+        lines = ProjectLine.objects.filter(
+            part_type=part, reserved__gt=0, project__status__in=HOLDING_STATUSES
+        ).select_related("project")
+        holders = ", ".join(
+            f"{line.project.name} ({format_quantity(line.reserved, part.unit)})"
+            for line in lines
+        )
+        return ReservedStock(
+            f"{part.name}: cannot remove {format_quantity(-delta, part.unit)}; "
+            f"reserved by {holders or 'projects'}"
+        )
+
+    _guarded_update(
+        PartType.objects.filter(pk=part.pk), refused, on_hand=F("on_hand") + delta
+    )
+
+
+def _lot(part_id: int, location_id: int) -> StockItem | None:
+    return StockItem.objects.filter(
+        part_type_id=part_id, location_id=location_id, is_instance=False
+    ).first()
+
+
+def _fresh_part(a: AuditAction, part_id: int) -> PartType:
+    part = PartType.objects.get(pk=part_id)
+    a.track(part)
+    return part
+
+
+def receive(
+    part: PartType,
+    location: Location,
+    quantity: int,
+    *,
+    label: str = "",
+    initial_quantity: int | None = None,
+) -> StockItem:
+    """Add stock. Bulk parts merge into the one lot per location; tracked parts get a new
+    instance row. `label` applies only to a newly created row; `initial_quantity` only to
+    tracked parts."""
+    _require_int(quantity, "quantity", minimum=1)
+    if initial_quantity is not None:
+        _require_int(initial_quantity, "initial_quantity", minimum=0)
+    with transaction.atomic(), audit_action("stock.receive") as a:
+        a.require_write()
+        part = _fresh_part(a, part.pk)
+        a.summary = f"Received {format_quantity(quantity, part.unit)} {part.unit} of {part.name}"
+        if part.tracked_individually:
+            item = StockItem.objects.create(
+                part_type=part,
+                location_id=location.pk,
+                quantity=quantity,
+                initial_quantity=initial_quantity,
+                label=label,
+                is_instance=True,
+            )
+            a.created(item)
+        else:
+            if initial_quantity is not None:
+                raise StockError("initial_quantity only applies to tracked parts")
+            item = _lot(part.pk, location.pk)
+            if item is None:
+                item = StockItem.objects.create(
+                    part_type=part,
+                    location_id=location.pk,
+                    quantity=quantity,
+                    label=label,
+                )
+                a.created(item)
+            else:
+                a.track(item)
+                _add_to_item(item.pk, quantity)
+        _add_to_part(part, quantity)
+        item.refresh_from_db()
+        return item
+
+
+def adjust(item: StockItem, delta: int, *, reason: str = "") -> StockItem:
+    """Change a row's quantity by `delta` (nonzero). Refused if the row would go negative
+    (`InsufficientStock`) or the part's stock would drop below what projects hold
+    (`ReservedStock`)."""
+    if isinstance(delta, bool) or not isinstance(delta, int) or delta == 0:
+        raise StockError("delta must be a nonzero integer in base units")
+    with transaction.atomic(), audit_action("stock.adjust") as a:
+        a.require_write()
+        item = StockItem.objects.get(pk=item.pk)
+        part = _fresh_part(a, item.part_type_id)
+        a.track(item)
+        a.summary = (
+            f"Adjusted {part.name} by {'+' if delta > 0 else '-'}"
+            f"{format_quantity(abs(delta), part.unit)} {part.unit}"
+            + (f": {reason}" if reason else "")
+        )
+        _add_to_item(
+            item.pk, delta
+        )  # first, so a negative lot reports InsufficientStock
+        _add_to_part(part, delta)
+        item.refresh_from_db()
+        return item
+
+
+def set_quantity(item: StockItem, new: int, *, reason: str = "") -> StockItem:
+    """Set a row's quantity (a recount). Same refusals and audit action as `adjust`."""
+    _require_int(new, "quantity", minimum=0)
+    with transaction.atomic(), audit_action("stock.adjust") as a:
+        a.require_write()
+        item = StockItem.objects.get(pk=item.pk)
+        if new == item.quantity:
+            return item
+        return adjust(item, new - item.quantity, reason=reason or "recount")
+
+
+def move(
+    item: StockItem, to_location: Location, quantity: int | None = None
+) -> StockItem:
+    """Move stock to another location without changing `on_hand`.
+
+    An instance moves whole. A lot moves `quantity` (default all) into the destination lot,
+    created if missing; the source row stays at its remainder. Returns the row now holding
+    the moved stock.
+    """
+    with transaction.atomic(), audit_action("stock.move") as a:
+        a.require_write()
+        item = StockItem.objects.select_related("part_type", "location").get(pk=item.pk)
+        part = item.part_type
+        if item.location_id == to_location.pk:
+            return item
+        if item.is_instance:
+            if quantity is not None and quantity != item.quantity:
+                raise StockError("a tracked item moves whole")
+            quantity = item.quantity
+        elif quantity is None:
+            quantity = item.quantity
+        _require_int(quantity, "quantity", minimum=0 if item.is_instance else 1)
+        if quantity > item.quantity:
+            raise InsufficientStock("not enough stock in that lot")
+        to_location = Location.objects.get(pk=to_location.pk)
+        a.summary = (
+            f"Moved {format_quantity(quantity, part.unit)} {part.unit} of {part.name} "
+            f"from {item.location.name} to {to_location.name}"
+        )
+        a.track(item)
+        if item.is_instance:
+            item.location = to_location
+            item.save(update_fields=["location", "updated_at"])
+            return item
+        destination = _lot(part.pk, to_location.pk)
+        if destination is None:
+            destination = StockItem.objects.create(
+                part_type=part, location=to_location, quantity=quantity
+            )
+            a.created(destination)
+        else:
+            a.track(destination)
+            _add_to_item(destination.pk, quantity)
+        _add_to_item(item.pk, -quantity)
+        destination.refresh_from_db()
+        return destination
