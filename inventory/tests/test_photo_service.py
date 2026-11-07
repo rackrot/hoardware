@@ -101,6 +101,23 @@ def test_failure_after_files_saved_deletes_them(monkeypatch) -> None:
     assert not AuditEvent.objects.exists()
 
 
+def test_cleanup_failure_does_not_mask_original_error(monkeypatch) -> None:
+    def boom(self, obj):
+        raise RuntimeError("original")
+
+    class FailingDelete:
+        save = staticmethod(default_storage.save)
+
+        @staticmethod
+        def delete(name):
+            raise OSError("cannot delete")
+
+    monkeypatch.setattr(AuditAction, "created", boom)
+    monkeypatch.setattr(service, "default_storage", FailingDelete)
+    with pytest.raises(RuntimeError, match="original"):
+        service.add_photo(make_part(), upload())
+
+
 def test_remove_soft_deletes_promotes_and_keeps_files() -> None:
     part = make_part()
     first = service.add_photo(part, distinct(1))

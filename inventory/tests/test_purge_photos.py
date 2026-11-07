@@ -5,9 +5,11 @@ import time
 import pytest
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
-from django.core.management import call_command
+from django.core.management import CommandError, call_command
+from django.db import transaction
 from django.utils import timezone
 
+from inventory.management.commands import purge_photos as purge_module
 from inventory.models import PartPhoto
 from inventory.tests.factories import make_part, make_photo
 
@@ -84,3 +86,26 @@ def test_days_option_overrides_default() -> None:
     photo = stored_photo(make_part(), days_removed=5)
     call_command("purge_photos", "--days", "3")
     assert not PartPhoto.objects.filter(pk=photo.pk).exists()
+
+
+@pytest.mark.parametrize("days", ["0", "-5"])
+def test_days_below_one_is_rejected(days) -> None:
+    photo = stored_photo(make_part(), days_removed=400)
+    with pytest.raises(CommandError):
+        call_command("purge_photos", "--days", days)
+    assert PartPhoto.objects.filter(pk=photo.pk).exists()
+
+
+def test_row_undone_during_purge_is_not_deleted(monkeypatch) -> None:
+    photo = stored_photo(make_part(), days_removed=31)
+    real_atomic = transaction.atomic
+
+    def undo_then_atomic(*args, **kwargs):
+        PartPhoto.objects.filter(pk=photo.pk).update(removed_at=None)
+        return real_atomic(*args, **kwargs)
+
+    monkeypatch.setattr(purge_module.transaction, "atomic", undo_then_atomic)
+    call_command("purge_photos")
+
+    assert PartPhoto.objects.filter(pk=photo.pk, removed_at=None).exists()
+    assert default_storage.exists(photo.file.name)

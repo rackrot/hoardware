@@ -3,7 +3,6 @@
 import hashlib
 import io
 import uuid
-import warnings
 from dataclasses import dataclass
 
 from django.conf import settings
@@ -11,6 +10,9 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 
 ACCEPTED_FORMATS = {"JPEG", "PNG", "WEBP"}
 WEBP_QUALITY = 85
+# Backstop only: Pillow raises at 2x this value. The exact cap is the explicit pixel check in
+# process(), done from the header before decoding. Set once here, not per call (global state).
+Image.MAX_IMAGE_PIXELS = settings.HOARDWARE_PHOTO_MAX_PIXELS
 
 
 class PhotoRejected(Exception):
@@ -32,45 +34,51 @@ def new_names() -> tuple[str, str]:
     return f"{base}.webp", f"{base}_thumb.webp"
 
 
-def _encode(img: Image.Image, side: int) -> tuple[bytes, int, int]:
-    # Rebuild from raw pixels so no info/exif/icc from the source can reach the encoder.
-    fresh = Image.frombytes(img.mode, img.size, img.tobytes())
-    fresh.thumbnail((side, side))
+def _webp(img: Image.Image) -> bytes:
     buf = io.BytesIO()
-    fresh.save(buf, "WEBP", quality=WEBP_QUALITY)
-    return buf.getvalue(), fresh.width, fresh.height
+    img.save(buf, "WEBP", quality=WEBP_QUALITY)
+    return buf.getvalue()
 
 
 def process(data: bytes) -> ProcessedPhoto:
     if len(data) > settings.HOARDWARE_PHOTO_MAX_BYTES:
         raise PhotoRejected("Photo is too large.")
-    Image.MAX_IMAGE_PIXELS = settings.HOARDWARE_PHOTO_MAX_PIXELS
+    store = settings.HOARDWARE_PHOTO_STORE_SIDE
     try:
-        # Pillow only warns between 1x and 2x the pixel cap; make every bomb an error.
-        with warnings.catch_warnings():
-            warnings.simplefilter("error", Image.DecompressionBombWarning)
-            with Image.open(io.BytesIO(data)) as img:
-                if img.format not in ACCEPTED_FORMATS:
-                    raise PhotoRejected("Photo must be a JPEG, PNG or WebP image.")
-                if getattr(img, "n_frames", 1) > 1:
-                    raise PhotoRejected("Animated images are not supported.")
-                width, height = img.size
-                if (
-                    max(width, height) > settings.HOARDWARE_PHOTO_MAX_SIDE
-                    or width * height > settings.HOARDWARE_PHOTO_MAX_PIXELS
-                ):
-                    raise PhotoRejected("Photo dimensions are too large.")
-                img.load()
-                oriented = ImageOps.exif_transpose(img)
-                has_alpha = (
-                    "A" in oriented.getbands() or "transparency" in oriented.info
-                )
-                rgb = oriented.convert("RGBA" if has_alpha else "RGB")
+        with Image.open(io.BytesIO(data)) as img:
+            if img.format not in ACCEPTED_FORMATS:
+                raise PhotoRejected("Photo must be a JPEG, PNG or WebP image.")
+            if getattr(img, "n_frames", 1) > 1:
+                raise PhotoRejected("Animated images are not supported.")
+            width, height = img.size
+            if (
+                max(width, height) > settings.HOARDWARE_PHOTO_MAX_SIDE
+                or width * height > settings.HOARDWARE_PHOTO_MAX_PIXELS
+            ):
+                raise PhotoRejected("Photo dimensions are too large.")
+            if img.format == "JPEG":
+                img.draft(None, (store, store))  # decode at a reduced scale
+            img.load()
+            ImageOps.exif_transpose(img, in_place=True)
+            target = (
+                "RGBA" if "A" in img.getbands() or "transparency" in img.info else "RGB"
+            )
+            if img.mode in ("RGB", "RGBA", "L"):
+                # Downscale before converting so the large buffer is never copied.
+                img.thumbnail((store, store))
+                small = img if img.mode == target else img.convert(target)
+            else:  # palette and exotic modes resample badly; convert first
+                converted = img.convert(target)
+                converted.thumbnail((store, store))
+                small = converted
+                del converted
+            # Rebuild from raw pixels so no info/exif/icc from the source reaches the encoder.
+            full_img = Image.frombytes(small.mode, small.size, small.tobytes())
+            del small
     except PhotoRejected:
         raise
     except (
         Image.DecompressionBombError,
-        Image.DecompressionBombWarning,
         UnidentifiedImageError,
         OSError,
         SyntaxError,
@@ -78,6 +86,10 @@ def process(data: bytes) -> ProcessedPhoto:
         EOFError,
     ) as exc:
         raise PhotoRejected("Photo could not be read as an image.") from exc
-    full, out_w, out_h = _encode(rgb, settings.HOARDWARE_PHOTO_STORE_SIDE)
-    thumb, _, _ = _encode(rgb, settings.HOARDWARE_PHOTO_THUMB_SIDE)
+    full = _webp(full_img)
+    out_w, out_h = full_img.size
+    full_img.thumbnail(
+        (settings.HOARDWARE_PHOTO_THUMB_SIDE,) * 2
+    )  # from the downscaled image
+    thumb = _webp(full_img)
     return ProcessedPhoto(full, thumb, out_w, out_h, hashlib.sha256(full).hexdigest())

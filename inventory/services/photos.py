@@ -1,5 +1,7 @@
 """Photo writes (docs/PLAN.md 2.7). Files go to `default_storage`, rows and audit in one transaction."""
 
+import logging
+
 from django.conf import settings
 from django.core.exceptions import PermissionDenied
 from django.core.files.base import ContentFile
@@ -14,6 +16,7 @@ from inventory.models import PartPhoto, PartType
 from inventory.photos import PhotoRejected, new_names, process
 
 CAPTION_MAX = 200
+logger = logging.getLogger(__name__)
 
 
 class PhotoLimit(PhotoRejected):
@@ -65,8 +68,11 @@ def add_photo(part: PartType, upload, caption: str = "") -> PartPhoto:
             a.created(photo)
     except Exception as exc:
         for name in saved:
-            default_storage.delete(name)
-        if isinstance(exc, IntegrityError):
+            try:
+                default_storage.delete(name)
+            except Exception:
+                logger.exception("Could not clean up photo file %s", name)
+        if isinstance(exc, IntegrityError) and "sha256" in str(exc):
             raise DuplicatePhoto("This photo was already added to the part.") from exc
         raise
     return photo
