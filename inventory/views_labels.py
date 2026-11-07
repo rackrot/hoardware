@@ -1,11 +1,11 @@
 """QR labels and scan (PLAN S13). Read-only: nothing here changes state."""
 
 from django.http import Http404, HttpRequest, HttpResponse, HttpResponseRedirect
-from django.shortcuts import render
+from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_GET
 
-from inventory.labels import location_paths, qr_svg, scan_url
+from inventory.labels import is_valid_code, location_paths, qr_svg, scan_url
 from inventory.models import Location, PartType, StockItem
 
 MAX_LABELS = 200
@@ -41,7 +41,7 @@ def _parse_ids(request: HttpRequest) -> list[int]:
     for raw in request.GET.getlist("ids"):
         for token in raw.split(","):
             token = token.strip()
-            if token.isascii() and token.isdigit() and int(token) < 2**63:
+            if token.isascii() and token.isdigit() and len(token) <= 19:
                 seen.setdefault(int(token))
     return list(seen)[:MAX_LABELS]
 
@@ -72,19 +72,26 @@ def _build_labels(request: HttpRequest, kind: str, ids: list[int]) -> list[dict]
     return [_label(request, o, o.part_type.name, paths[o.location_id]) for o in objs]
 
 
-def _choices(kind: str) -> list[dict]:
+def _choices(kind: str) -> tuple[list[dict], bool]:
+    """Up to MAX_LABELS choices, and whether more exist."""
+    rows = _choice_rows(kind)
+    return rows[:MAX_LABELS], len(rows) > MAX_LABELS
+
+
+def _choice_rows(kind: str) -> list[dict]:
     if kind == "location":
-        locs = list(Location.objects.all()[:MAX_LABELS])
+        locs = list(Location.objects.all()[: MAX_LABELS + 1])
         paths = location_paths(locs)
         return [{"pk": o.pk, "name": paths[o.pk]} for o in locs]
     if kind == "part":
         return [
-            {"pk": o.pk, "name": o.name} for o in PartType.objects.all()[:MAX_LABELS]
+            {"pk": o.pk, "name": o.name}
+            for o in PartType.objects.all()[: MAX_LABELS + 1]
         ]
     items = StockItem.objects.select_related("part_type", "location").order_by("-pk")
     return [
         {"pk": o.pk, "name": f"{o.part_type.name} ({o.location.name})"}
-        for o in items[:MAX_LABELS]
+        for o in items[: MAX_LABELS + 1]
     ]
 
 
@@ -95,7 +102,14 @@ def labels(request: HttpRequest) -> HttpResponse:
         return render(request, "inventory/labels/picker.html", {"kinds": list(KINDS)})
     ids = _parse_ids(request)
     if not ids:
-        context = {"kind": kind, "choices": _choices(kind), "kinds": list(KINDS)}
+        choices, truncated = _choices(kind)
+        context = {
+            "kind": kind,
+            "choices": choices,
+            "truncated": truncated,
+            "max_labels": MAX_LABELS,
+            "kinds": list(KINDS),
+        }
         return render(request, "inventory/labels/picker.html", context)
     context = {"labels": _build_labels(request, kind, ids), "kind": kind}
     return render(request, "inventory/labels/sheet.html", context)
@@ -103,4 +117,12 @@ def labels(request: HttpRequest) -> HttpResponse:
 
 @require_GET
 def scan(request: HttpRequest) -> HttpResponse:
-    return render(request, "inventory/labels/scan.html")
+    """Manual entry without JS: a valid code redirects to the resolver, else an inline error."""
+    raw = request.GET.get("code")
+    if raw is None:
+        return render(request, "inventory/labels/scan.html")
+    code = raw.strip().upper()
+    if is_valid_code(code):
+        return redirect("inventory:resolve", code=code)
+    context = {"error": "That is not a Hoardware label code.", "entered": raw[:100]}
+    return render(request, "inventory/labels/scan.html", context)

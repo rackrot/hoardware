@@ -24,6 +24,7 @@
       <li data-testid="picker-empty">Nothing to label yet.</li>
       {% endfor %}
     </ul>
+    {% if truncated %}<p class="mt-2 text-sm" data-testid="picker-truncated">Only the first {{ max_labels }} are listed. Add <code>?kind={{ kind }}&amp;ids=1,2,3</code> to the address to print others (up to {{ max_labels }} at a time).</p>{% endif %}
   </fieldset>
   {% if choices %}
   <button type="submit" class="mt-4 min-h-11 rounded bg-amber-700 px-4 font-medium text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-900">Make labels</button>

@@ -34,6 +34,7 @@
   var video = document.getElementById("preview");
   var stream = null;
   var timer = null;
+  var generation = 0; // bumped on every stop so a late getUserMedia result is discarded
 
   function say(message) {
     status.textContent = message;
@@ -53,6 +54,7 @@
   });
 
   function stopCamera() {
+    generation++;
     if (timer) clearTimeout(timer);
     timer = null;
     if (stream) stream.getTracks().forEach(function (t) { t.stop(); });
@@ -88,8 +90,13 @@
   // Camera is requested only here, on a user click.
   startBtn.addEventListener("click", function () {
     say("Starting camera...");
+    var mine = ++generation;
     navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false })
       .then(function (s) {
+        if (mine !== generation) {
+          s.getTracks().forEach(function (t) { t.stop(); });
+          return Promise.reject(new Error("cancelled"));
+        }
         stream = s;
         video.srcObject = s;
         video.hidden = false;
@@ -99,10 +106,12 @@
         return video.play();
       })
       .then(function () {
+        if (mine !== generation) return;
         say("Point the camera at a label.");
         tick();
       })
       .catch(function () {
+        if (mine !== generation) return;
         stopCamera();
         say("Could not use the camera. Type the code instead.");
       });

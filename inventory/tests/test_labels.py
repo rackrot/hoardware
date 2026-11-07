@@ -1,8 +1,7 @@
 import pytest
 import segno
-from django.urls import NoReverseMatch, reverse
+from django.urls import reverse
 
-from inventory import views_labels
 from inventory.labels import is_valid_code, qr_svg
 from inventory.models import PartType
 from inventory.tests.factories import make_location, make_part, make_stock
@@ -10,24 +9,8 @@ from inventory.tests.factories import make_location, make_part, make_stock
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture(autouse=True)
-def _part_detail_url(monkeypatch) -> None:
-    """The part page belongs to the catalog slice; stub its URL only if it is not routed yet."""
-    real_reverse = reverse
-
-    def fake(name, *args, **kwargs):
-        try:
-            return real_reverse(name, *args, **kwargs)
-        except NoReverseMatch:
-            if name != "inventory:part_detail":
-                raise
-            return f"/catalog/parts/{kwargs['args'][0]}/"
-
-    monkeypatch.setattr(views_labels, "reverse", fake)
-
-
 def part_url(pk: int) -> str:
-    return views_labels.reverse("inventory:part_detail", args=[pk])
+    return reverse("inventory:part_detail", args=[pk])
 
 
 def test_resolver_redirects_by_prefix(client_logged_in) -> None:
@@ -38,6 +21,7 @@ def test_resolver_redirects_by_prefix(client_logged_in) -> None:
     r = client_logged_in.get(f"/s/{part.code}/")
     assert r.status_code == 302
     assert r["Location"] == part_url(part.pk)
+    assert part_url(part.pk) == f"/catalog/parts/{part.pk}/"
 
     r = client_logged_in.get(f"/s/{loc.code}/")
     assert r["Location"] == reverse("inventory:location_detail", args=[loc.pk])
@@ -123,7 +107,7 @@ def test_sheet_caps_ids_and_ignores_missing(client_logged_in) -> None:
             for i in range(205)
         ]
     )
-    ids = ",".join(str(p.pk) for p in parts) + ",999999999,abc,-1,"
+    ids = ",".join(str(p.pk) for p in parts) + ",999999999,abc,-1," + "9" * 5000
     r = client_logged_in.get("/labels/", {"kind": "part", "ids": ids})
     assert r.status_code == 200
     assert r.content.decode().count('data-testid="label"') == 200
@@ -150,3 +134,28 @@ def test_picker_and_unknown_kind(client_logged_in) -> None:
 
 def test_scan_page_renders(client_logged_in) -> None:
     assert client_logged_in.get("/scan/").status_code == 200
+
+
+def test_picker_notes_truncation(client_logged_in) -> None:
+    category = make_part().category
+    PartType.objects.bulk_create(
+        [PartType(category=category, name=f"q{i}", unit="count") for i in range(201)]
+    )
+    r = client_logged_in.get("/labels/", {"kind": "part"})
+    assert r.content.decode().count('name="ids"') == 200
+    assert 'data-testid="picker-truncated"' in r.content.decode()
+
+
+def test_scan_code_param_redirects_only_to_resolver(client_logged_in) -> None:
+    part = make_part()
+    r = client_logged_in.get("/scan/", {"code": f" {part.code.lower()} "})
+    assert r.status_code == 302
+    assert r["Location"] == f"/s/{part.code}/"
+
+
+@pytest.mark.parametrize(
+    "code", ["", "nope", "https://evil.example/", "//evil.example"]
+)
+def test_scan_code_param_rejects_invalid(client_logged_in, code) -> None:
+    r = client_logged_in.get("/scan/", {"code": code})
+    assert r.status_code == 200
