@@ -1,7 +1,11 @@
 """Locations UI (PLAN S9): tree, detail, and forms over the location and stock services.
 
 Views never write models. Service refusals (`InUse`, `InvalidMove`, `StockError`,
-`ValidationError`) come back as inline errors with nothing changed.
+`ValidationError`) come back as inline errors with nothing changed: a 400 page, or for
+htmx a 422 fragment (the global htmx config swaps 422).
+
+Deviation from PLAN S9: the tree shows part-type and stock-row counts per subtree, not a
+summed on-hand, because quantities in different units cannot be added.
 """
 
 from collections import defaultdict
@@ -21,6 +25,7 @@ from inventory.services.catalog import InUse, InvalidMove
 from inventory.units import format_quantity, parse_quantity
 
 MOVE_CANDIDATE_LIMIT = 200
+SEPARATOR = " > "
 
 
 class NameForm(forms.Form):
@@ -38,6 +43,7 @@ class MoveForm(forms.Form):
 class MoveStockForm(forms.Form):
     item = forms.ModelChoiceField(StockItem.objects.all())
     quantity = forms.CharField(required=False)
+    q = forms.CharField(required=False)
 
 
 def _run(form: forms.Form, call: Callable[[], object]) -> bool:
@@ -53,10 +59,24 @@ def _run(form: forms.Form, call: Callable[[], object]) -> bool:
     return False
 
 
+def _labels() -> dict[int, str]:
+    """Full path of names ("Shop > Shelf 2 > Bin A3") for every location id."""
+    names = {loc.pk: loc for loc in Location.objects.all()}
+    labels = {}
+    for loc in names.values():
+        ids = [int(i) for i in loc.path.strip("/").split("/")]
+        labels[loc.pk] = SEPARATOR.join(names[i].name for i in ids if i in names)
+    return labels
+
+
 def _breadcrumb(loc: Location) -> list[Location]:
     ids = [int(i) for i in loc.path.strip("/").split("/")]
     by_id = Location.objects.in_bulk(ids)
     return [by_id[i] for i in ids if i in by_id]
+
+
+def _by_name(node: dict) -> str:
+    return node["loc"].name.casefold()
 
 
 def _tree_nodes() -> list[dict]:
@@ -79,10 +99,12 @@ def _tree_nodes() -> list[dict]:
         for loc in locs
     }
     roots: list[dict] = []
-    for loc in locs:  # ordered by path, so a parent precedes its children
+    for loc in locs:
         siblings = nodes[loc.parent_id]["children"] if loc.parent_id else roots
         siblings.append(nodes[loc.pk])
-    return roots
+    for node in [*nodes.values()]:
+        node["children"].sort(key=_by_name)
+    return sorted(roots, key=_by_name)
 
 
 def _tree_page(request: HttpRequest, create=None, status=200) -> HttpResponse:
@@ -91,35 +113,68 @@ def _tree_page(request: HttpRequest, create=None, status=200) -> HttpResponse:
 
 
 def _detail_page(
-    request: HttpRequest, loc: Location, bound: dict | None = None, status: int = 200
+    request: HttpRequest,
+    loc: Location,
+    bound: dict | None = None,
+    status: int = 200,
+    notice: str = "",
+    q: str | None = None,
 ) -> HttpResponse:
     bound = bound or {}
+    q = (
+        (request.GET.get("q") or request.POST.get("q") or "").strip()
+        if q is None
+        else q
+    )
+    labels = _labels()
     below = Location.objects.filter(path__startswith=loc.path).values("pk")
-    candidates = (
-        StockItem.objects.exclude(location=loc)
-        .select_related("part_type", "location")
-        .order_by("part_type__name", "location__path", "id")[:MOVE_CANDIDATE_LIMIT]
+    candidates = StockItem.objects.exclude(location=loc).select_related("part_type")
+    if q:
+        candidates = candidates.filter(part_type__name__icontains=q)
+    found = list(
+        candidates.order_by("part_type__name", "location__path", "id")[
+            : MOVE_CANDIDATE_LIMIT + 1
+        ]
     )
     context = {
         "loc": loc,
         "breadcrumb": _breadcrumb(loc),
-        "children": loc.children.all(),
+        "breadcrumb_path": labels[loc.pk],
+        "children": sorted(loc.children.all(), key=lambda c: c.name.casefold()),
         "lots": [
             {"item": i, "quantity": format_quantity(i.quantity, i.part_type.unit)}
             for i in loc.stock_items.select_related("part_type").order_by(
                 "part_type__name", "id"
             )
         ],
-        "move_targets": Location.objects.exclude(pk__in=below),
+        "move_targets": sorted(
+            (
+                {"pk": t.pk, "label": labels[t.pk]}
+                for t in Location.objects.exclude(pk__in=below)
+            ),
+            key=lambda t: t["label"].casefold(),
+        ),
         "candidates": [
-            {"item": c, "quantity": format_quantity(c.quantity, c.part_type.unit)}
-            for c in candidates
+            {
+                "item": c,
+                "quantity": format_quantity(c.quantity, c.part_type.unit),
+                "where": labels[c.location_id],
+            }
+            for c in found[:MOVE_CANDIDATE_LIMIT]
         ],
+        "truncated": len(found) > MOVE_CANDIDATE_LIMIT,
+        "limit": MOVE_CANDIDATE_LIMIT,
+        "q": q,
         "forms": bound,
+        "notice": notice,
     }
-    if request.htmx and "move_stock" in bound:
-        # htmx does not swap 4xx responses, so the fragment is always 200.
-        return render(request, "inventory/locations/_stock.html", context)
+    if request.htmx and ("move_stock" in bound or "q" in request.GET):
+        return render(
+            request,
+            "inventory/locations/_stock_fragment.html",
+            context,
+            status=422 if status == 400 else status,
+        )
     return render(request, "inventory/locations/detail.html", context, status=status)
 
 
@@ -191,19 +246,24 @@ def location_move_stock(request: HttpRequest, pk: int) -> HttpResponse:
     """Move a stock row (or part of a lot) from elsewhere into this location."""
     loc = get_object_or_404(Location, pk=pk)
     form = MoveStockForm(request.POST)
+    moved = []
 
     def move() -> None:
         item = form.cleaned_data["item"]
+        if item.location_id == loc.pk:
+            return
         text = form.cleaned_data["quantity"].strip()
         try:
             quantity = parse_quantity(text, item.part_type.unit) if text else None
         except ValueError as exc:
             raise ValidationError(str(exc)) from exc
         stock.move(item, loc, quantity)
+        moved.append(item)
 
     if form.is_valid() and _run(form, move):
+        notice = "Stock moved." if moved else "That stock is already stored here."
         if request.htmx:
-            return _detail_page(request, loc, {"move_stock": None})
-        messages.success(request, "Stock moved.")
+            return _detail_page(request, loc, {"move_stock": None}, notice=notice)
+        (messages.success if moved else messages.info)(request, notice)
         return redirect("inventory:location_detail", pk)
     return _detail_page(request, loc, {"move_stock": form}, status=400)

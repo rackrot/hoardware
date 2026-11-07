@@ -1,4 +1,5 @@
 import pytest
+from django.test import Client
 from django.urls import reverse
 
 from inventory.models import Location, PartType, StockItem
@@ -115,15 +116,15 @@ def test_split_part_shows_separate_rows_and_tree_counts(client_logged_in) -> Non
     bin_b = location_service.create_location("B", shelf)
     stock.receive(part, bin_a, 30)
     stock.receive(part, bin_b, 12)
-    a_page = client_logged_in.get(url("location_detail", bin_a.pk)).content.decode()
-    b_page = client_logged_in.get(url("location_detail", bin_b.pk)).content.decode()
-    assert a_page.count('data-testid="stock-row"') == 1
-    assert "30 count" in a_page
-    assert "12 count" in b_page
+    a_ctx = client_logged_in.get(url("location_detail", bin_a.pk)).context
+    b_ctx = client_logged_in.get(url("location_detail", bin_b.pk)).context
+    assert [lot["item"].quantity for lot in a_ctx["lots"]] == [30]
+    assert [lot["item"].quantity for lot in b_ctx["lots"]] == [12]
     part.refresh_from_db()
     assert part.on_hand == 42
-    tree = client_logged_in.get(url("location_tree")).content.decode()
-    assert "1 part type, 2 stock rows" in tree  # Shelf subtree: one part, two rows
+    roots = client_logged_in.get(url("location_tree")).context["roots"]
+    shelf_node = next(n for n in roots if n["loc"] == shelf)
+    assert (shelf_node["part_count"], shelf_node["row_count"]) == (1, 2)
 
 
 def test_move_stock_here_moves_part_of_a_lot(client_logged_in) -> None:
@@ -154,7 +155,7 @@ def test_move_stock_over_quantity_is_inline_error_and_unchanged(
         {"item": item.pk, "quantity": "9"},
         HTTP_HX_REQUEST="true",
     )
-    assert response.status_code == 200  # htmx swaps only 2xx
+    assert response.status_code == 422  # swapped by the global htmx config
     assert tid(response, "move-stock-errors")
     assert "<html" not in response.content.decode()
     item.refresh_from_db()
@@ -178,3 +179,169 @@ def test_move_stock_bad_quantity_text_is_a_form_error(client_logged_in) -> None:
 
 def test_unknown_location_is_404(client_logged_in) -> None:
     assert client_logged_in.get(url("location_detail", 9999)).status_code == 404
+
+
+def htmx_post(client, target: str, data: dict):
+    return client.post(target, data, HTTP_HX_REQUEST="true")
+
+
+def test_htmx_move_success_returns_fragment_and_persists(client_logged_in) -> None:
+    part = make_part()
+    src = location_service.create_location("Src")
+    dst = location_service.create_location("Dst")
+    item = stock.receive(part, src, 10)
+    response = htmx_post(
+        client_logged_in,
+        url("location_move_stock", dst.pk),
+        {"item": item.pk, "quantity": "10"},
+    )
+    assert response.status_code == 200
+    assert "<html" not in response.content.decode()
+    assert response.context["notice"]
+    assert [lot["item"].quantity for lot in response.context["lots"]] == [10]
+
+
+def test_tracked_instance_moves_whole_and_rejects_partial(client_logged_in) -> None:
+    part = make_part(tracked_individually=True)
+    src = location_service.create_location("Src")
+    dst = location_service.create_location("Dst")
+    item = stock.receive(part, src, 5, label="spool 1")
+    bad = client_logged_in.post(
+        url("location_move_stock", dst.pk), {"item": item.pk, "quantity": "2"}
+    )
+    assert bad.status_code == 400
+    item.refresh_from_db()
+    assert item.location == src
+    ok = client_logged_in.post(url("location_move_stock", dst.pk), {"item": item.pk})
+    assert ok.status_code == 302
+    item.refresh_from_db()
+    assert (item.location, item.quantity) == (dst, 5)
+
+
+def test_reserved_stock_error_is_mapped_not_500(client_logged_in, monkeypatch) -> None:
+    part = make_part()
+    src = location_service.create_location("Src")
+    dst = location_service.create_location("Dst")
+    item = stock.receive(part, src, 5)
+
+    def refuse(*args, **kwargs):
+        raise stock.ReservedStock("held by a project")
+
+    monkeypatch.setattr(stock, "move", refuse)
+    response = htmx_post(
+        client_logged_in, url("location_move_stock", dst.pk), {"item": item.pk}
+    )
+    assert response.status_code == 422
+    assert tid(response, "move-stock-errors")
+
+
+@pytest.mark.parametrize("bad", ["abc", "99999999999999999999999999", "-1", ""])
+def test_move_stock_bad_item_ids_are_form_errors(client_logged_in, bad) -> None:
+    dst = location_service.create_location("Dst")
+    response = client_logged_in.post(url("location_move_stock", dst.pk), {"item": bad})
+    assert response.status_code == 400
+    assert tid(response, "move-stock-errors")
+
+
+def test_huge_location_id_is_404(client_logged_in) -> None:
+    assert client_logged_in.get(url("location_detail", 10**30)).status_code == 404
+
+
+def test_anonymous_move_stock_post_changes_nothing(client) -> None:
+    part = make_part()
+    src = location_service.create_location("Src")
+    dst = location_service.create_location("Dst")
+    item = stock.receive(part, src, 5)
+    response = client.post(url("location_move_stock", dst.pk), {"item": item.pk})
+    assert response.status_code == 302
+    assert "/accounts/login/" in response["Location"]
+    item.refresh_from_db()
+    assert item.location == src
+
+
+def test_csrf_is_enforced(user) -> None:
+    client = Client(enforce_csrf_checks=True)
+    client.force_login(user)
+    loc = location_service.create_location("Shop")
+    response = client.post(url("location_rename", loc.pk), {"name": "Other"})
+    assert response.status_code == 403
+    loc.refresh_from_db()
+    assert loc.name == "Shop"
+
+
+def test_move_to_same_location_is_neutral_and_changes_nothing(
+    client_logged_in,
+) -> None:
+    part = make_part()
+    here = location_service.create_location("Here")
+    item = stock.receive(part, here, 5)
+    response = htmx_post(
+        client_logged_in, url("location_move_stock", here.pk), {"item": item.pk}
+    )
+    assert response.status_code == 200
+    assert response.context["notice"] != "Stock moved."
+    item.refresh_from_db()
+    assert (item.location, item.quantity) == (here, 5)
+    assert StockItem.objects.count() == 1
+
+
+def test_candidates_are_filtered_by_search_and_flag_truncation(
+    client_logged_in, monkeypatch
+) -> None:
+    dst = location_service.create_location("Dst")
+    src = location_service.create_location("Src")
+    for name in ("Resistor", "Capacitor", "Resistor pack"):
+        stock.receive(make_part(name=name), src, 1)
+    response = client_logged_in.get(url("location_detail", dst.pk), {"q": "resis"})
+    names = {c["item"].part_type.name for c in response.context["candidates"]}
+    assert names == {"Resistor", "Resistor pack"}
+    assert not response.context["truncated"]
+    monkeypatch.setattr("inventory.views_locations.MOVE_CANDIDATE_LIMIT", 1)
+    response = client_logged_in.get(url("location_detail", dst.pk))
+    assert len(response.context["candidates"]) == 1
+    assert response.context["truncated"]
+
+
+def test_htmx_search_returns_fragment(client_logged_in) -> None:
+    dst = location_service.create_location("Dst")
+    response = client_logged_in.get(
+        url("location_detail", dst.pk), {"q": "x"}, HTTP_HX_REQUEST="true"
+    )
+    assert response.status_code == 200
+    assert "<html" not in response.content.decode()
+
+
+def test_pickers_use_full_path_and_are_sorted(client_logged_in) -> None:
+    shop = location_service.create_location("Shop")
+    shelf = location_service.create_location("Shelf", shop)
+    location_service.create_location("bin", shelf)
+    garage = location_service.create_location("Garage")
+    location_service.create_location("Shelf", garage)
+    response = client_logged_in.get(url("location_detail", garage.pk))
+    labels = [t["label"] for t in response.context["move_targets"]]
+    assert "Shop > Shelf > bin" in labels
+    assert labels == sorted(labels, key=str.casefold)
+    assert len(set(labels)) == len(labels)
+
+
+def test_tree_and_children_are_alphabetical(client_logged_in) -> None:
+    root = location_service.create_location("Root")
+    for name in ("beta", "Alpha", "gamma"):
+        location_service.create_location(name, root)
+    response = client_logged_in.get(url("location_detail", root.pk))
+    assert [c.name for c in response.context["children"]] == ["Alpha", "beta", "gamma"]
+    tree = client_logged_in.get(url("location_tree")).context["roots"]
+    node = next(n for n in tree if n["loc"] == root)
+    assert [c["loc"].name for c in node["children"]] == ["Alpha", "beta", "gamma"]
+    names = [n["loc"].name.casefold() for n in tree]
+    assert names == sorted(names)
+
+
+def test_detail_create_error_keeps_typed_value(client_logged_in) -> None:
+    root = location_service.create_location("Root")
+    location_service.create_location("Dup", root)
+    response = client_logged_in.post(
+        url("location_create"), {"name": "Dup", "parent": root.pk}
+    )
+    assert response.status_code == 400
+    assert response.context["forms"]["create"].data["name"] == "Dup"

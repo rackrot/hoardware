@@ -2,13 +2,24 @@
 {% block title %}{{ loc.name }}{% endblock %}
 {% block content %}
 <nav aria-label="Location path" data-testid="breadcrumb">
+  <span class="sr-only" data-testid="breadcrumb-path">{{ breadcrumb_path }}</span>
   <ol class="flex flex-wrap items-center gap-1 text-sm">
-    <li><a href="{% url 'inventory:location_tree' %}" class="underline focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600">Locations</a></li>
+    <li class="flex items-center"><a href="{% url 'inventory:location_tree' %}" class="inline-flex min-h-6 items-center underline focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600">Locations</a></li>
+    {% if breadcrumb|length > 1 %}
+    <li class="sm:hidden">
+      <details data-testid="breadcrumb-collapsed">
+        <summary class="inline-flex min-h-6 cursor-pointer items-center focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"><span aria-hidden="true">&gt; ...</span><span class="sr-only">Show parent locations</span></summary>
+        <ul class="ml-2">
+          {% for crumb in breadcrumb %}{% if not forloop.last %}<li><a href="{% url 'inventory:location_detail' crumb.pk %}" class="inline-flex min-h-6 items-center underline focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600">{{ crumb.name }}</a></li>{% endif %}{% endfor %}
+        </ul>
+      </details>
+    </li>
+    {% endif %}
     {% for crumb in breadcrumb %}
-    <li class="{% if not forloop.last %}hidden sm:flex{% else %}flex{% endif %} items-center gap-1 min-w-0">
+    <li class="{% if not forloop.last %}hidden sm:flex{% else %}flex{% endif %} min-w-0 items-center gap-1">
       <span aria-hidden="true">&gt;</span>
       {% if forloop.last %}<span aria-current="page" class="truncate font-medium">{{ crumb.name }}</span>
-      {% else %}<a href="{% url 'inventory:location_detail' crumb.pk %}" class="truncate underline focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600">{{ crumb.name }}</a>{% endif %}
+      {% else %}<a href="{% url 'inventory:location_detail' crumb.pk %}" class="inline-flex min-h-6 items-center truncate underline focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600">{{ crumb.name }}</a>{% endif %}
     </li>
     {% endfor %}
   </ol>
@@ -33,7 +44,7 @@
     <input type="hidden" name="parent" value="{{ loc.pk }}">
     <label for="child-name" class="block text-sm font-medium">Add a location inside {{ loc.name }}</label>
     <div class="mt-1 flex gap-2">
-      <input id="child-name" name="name" required maxlength="100" class="min-h-11 flex-1 rounded border border-gray-400 px-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600">
+      <input id="child-name" name="name" required maxlength="100" value="{{ forms.create.name.value|default:'' }}"{% if forms.create.errors %} aria-invalid="true" aria-describedby="create-errors"{% endif %} class="min-h-11 flex-1 rounded border border-gray-400 px-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600">
       <button type="submit" class="min-h-11 rounded bg-amber-700 px-4 font-medium text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-900">Add</button>
     </div>
     {% include "inventory/locations/_errors.html" with form=forms.create testid="create-errors" %}
@@ -43,7 +54,7 @@
     {% csrf_token %}
     <label for="rename-name" class="block text-sm font-medium">Rename</label>
     <div class="mt-1 flex gap-2">
-      <input id="rename-name" name="name" required maxlength="100" value="{{ loc.name }}" class="min-h-11 flex-1 rounded border border-gray-400 px-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600">
+      <input id="rename-name" name="name" required maxlength="100" value="{% if forms.rename %}{{ forms.rename.name.value|default:'' }}{% else %}{{ loc.name }}{% endif %}"{% if forms.rename.errors %} aria-invalid="true" aria-describedby="rename-errors"{% endif %} class="min-h-11 flex-1 rounded border border-gray-400 px-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600">
       <button type="submit" class="min-h-11 rounded border border-gray-500 px-4 font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600">Rename</button>
     </div>
     {% include "inventory/locations/_errors.html" with form=forms.rename testid="rename-errors" %}
@@ -53,9 +64,9 @@
     {% csrf_token %}
     <label for="move-parent" class="block text-sm font-medium">Move to</label>
     <div class="mt-1 flex gap-2">
-      <select id="move-parent" name="parent" class="min-h-11 flex-1 rounded border border-gray-400 px-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600">
+      <select id="move-parent" name="parent"{% if forms.move.errors %} aria-invalid="true" aria-describedby="move-errors"{% endif %} class="min-h-11 flex-1 rounded border border-gray-400 px-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600">
         <option value="">(top level)</option>
-        {% for target in move_targets %}<option value="{{ target.pk }}"{% if target.pk == loc.parent_id %} selected{% endif %}>{{ target.name }}</option>{% endfor %}
+        {% for target in move_targets %}<option value="{{ target.pk }}"{% if forms.move %}{% if target.pk|stringformat:"s" == forms.move.parent.value|stringformat:"s" %} selected{% endif %}{% elif target.pk == loc.parent_id %} selected{% endif %}>{{ target.label }}</option>{% endfor %}
       </select>
       <button type="submit" class="min-h-11 rounded border border-gray-500 px-4 font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600">Move</button>
     </div>

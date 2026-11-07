@@ -15,7 +15,7 @@
   {% csrf_token %}
   <label for="new-location-name" class="block text-sm font-medium">New top-level location</label>
   <div class="mt-1 flex gap-2">
-    <input id="new-location-name" name="name" required maxlength="100" value="{{ create_form.name.value|default:'' }}"
+    <input id="new-location-name" name="name" required maxlength="100" value="{{ create_form.name.value|default:'' }}"{% if create_form.errors %} aria-invalid="true" aria-describedby="create-errors"{% endif %}
            class="min-h-11 flex-1 rounded border border-gray-400 px-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600">
     <button type="submit" class="min-h-11 rounded bg-amber-700 px-4 font-medium text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-900">Add</button>
   </div>
