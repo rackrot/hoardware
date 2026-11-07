@@ -1,0 +1,66 @@
+<p align="center">
+  <img src="assets/hoardware-logo.svg" alt="hoardware logo" width="160">
+</p>
+
+# hoardware
+
+A Django web app that uses htmx for partial page updates and Tailwind CSS for styling, backed by SQLite.
+
+> [!NOTE]
+> Early scaffold. It has a home page and one htmx example, and nothing else yet.
+
+## What exists
+
+- Django 6.1 project (`config/`) with a `core` app: a home view and an htmx-powered partial.
+- htmx 2.0.11, vendored under `core/static/core/` (no CDN), plus `django-htmx` for `request.htmx`.
+- Tailwind CSS 4 via `django-tailwind`, in the `theme` app.
+- SQLite database; no models yet, no authentication.
+- Tests: pytest unit tests in `core/tests/`, Playwright end-to-end tests in `tests/e2e/`.
+
+## Requirements
+
+[mise](https://mise.jdx.dev) pins Python 3.15.2, uv 0.13.7 and ruff 0.17.4 (see `mise.toml`). Node.js and npm are also needed to build the CSS.
+
+## Quick start
+
+```sh
+mise install
+uv sync
+uv run python manage.py tailwind install
+uv run python manage.py tailwind build
+uv run python manage.py runserver
+```
+
+Open <http://127.0.0.1:8000/>. While editing templates, run `mise run css` in a second terminal to rebuild the CSS on change.
+
+## Configuration
+
+Settings read these environment variables; `.env.example` lists them. Django does not load `.env` itself, so export the variables in your shell.
+
+| Variable | Default | Purpose |
+| :- | :- | :- |
+| `DJANGO_DEBUG` | `true` | Debug mode. |
+| `DJANGO_SECRET_KEY` | insecure dev key | Required when debug is off. |
+| `DJANGO_ALLOWED_HOSTS` | `localhost,127.0.0.1,[::1]` | Comma-separated host names. |
+| `DJANGO_DB_NAME` | `db.sqlite3` | SQLite file, relative to the repo root. |
+
+## Development
+
+| Task | Command |
+| :- | :- |
+| Dev server | `mise run dev` |
+| CSS watcher | `mise run css` |
+| Unit tests | `mise run test` |
+| E2E tests | `mise run e2e` (first run `uv run playwright install chromium`) |
+| Lint and format check | `mise run lint` |
+| Format and autofix | `mise run fmt` |
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
+
+## Project files
+
+[CHANGELOG](CHANGELOG.md) | [Contributing](CONTRIBUTING.md) | [Code of conduct](CODE_OF_CONDUCT.md) | [Security](SECURITY.md) | [Support](SUPPORT.md)
+
+## License
+
+GPL-3.0-or-later. See [LICENSE](LICENSE). Copyright (C) Buck Brady.
