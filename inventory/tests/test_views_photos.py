@@ -145,7 +145,9 @@ def test_unknown_part_and_foreign_photo_are_404(client_logged_in, part, photo):
     other = make_part()
     assert client_logged_in.get("/photos/part/99999/gallery/").status_code == 404
     url = reverse("inventory:photo_remove", args=[other.pk, photo.pk])
-    assert client_logged_in.post(url).status_code == 404
+    assert (
+        client_logged_in.post(url).status_code == 422
+    )  # stale/foreign: message, no change
     photo.refresh_from_db()
     assert photo.removed_at is None
 
@@ -199,20 +201,130 @@ def test_upload_missing_file_and_long_caption_rejected(client_logged_in, part):
     assert PartPhoto.objects.count() == 0
 
 
-def test_oversized_upload_rejected_before_parsing(client_logged_in, part, settings):
+TOKEN = "a" * 32
+
+
+def csrf_client(user):
+    client = Client(enforce_csrf_checks=True)
+    client.force_login(user)
+    client.cookies["csrftoken"] = TOKEN
+    return client
+
+
+def test_oversized_upload_stops_before_any_temp_file(user, part, settings, monkeypatch):
+    from django.core.files.uploadhandler import TemporaryFileUploadHandler
+
+    def boom(*a, **k):
+        raise AssertionError("temp file handler used")
+
+    monkeypatch.setattr(TemporaryFileUploadHandler, "new_file", boom)
     settings.HOARDWARE_PHOTO_MAX_BYTES = 100
     big = SimpleUploadedFile(
         "x.png", b"0" * (100 + 70 * 1024), content_type="image/png"
     )
-    response = client_logged_in.post(f"/photos/part/{part.pk}/upload/", {"image": big})
-    assert response.status_code == 422
-    assert PartPhoto.objects.count() == 0
-    # Slightly over the cap but within multipart overhead is caught by the form.
-    small = SimpleUploadedFile("x.png", b"0" * 200, content_type="image/png")
-    response = client_logged_in.post(
-        f"/photos/part/{part.pk}/upload/", {"image": small}
+    response = csrf_client(user).post(
+        f"/photos/part/{part.pk}/upload/",
+        {"image": big},
+        headers={"X-CSRFToken": TOKEN},
     )
     assert response.status_code == 422
+    assert PartPhoto.objects.count() == 0
+    # Within the multipart allowance but over the cap: the form rejects it.
+    small = SimpleUploadedFile("x.png", b"0" * 200, content_type="image/png")
+    response = csrf_client(user).post(
+        f"/photos/part/{part.pk}/upload/",
+        {"image": small},
+        headers={"X-CSRFToken": TOKEN},
+    )
+    assert response.status_code == 422
+
+
+def test_cap_handler_counts_bytes_without_content_length(settings):
+    from django.core.files.uploadhandler import StopUpload
+
+    from inventory.views_photos import _CappedMemoryHandler
+
+    settings.HOARDWARE_PHOTO_MAX_BYTES = 10
+    handler = _CappedMemoryHandler()
+    handler.new_file("image", "x.png", "image/png", None)
+    handler.receive_data_chunk(b"0" * 10, 0)
+    with pytest.raises(StopUpload):
+        for i in range(
+            1000
+        ):  # chunks keep coming; the limit is hit regardless of headers
+            handler.receive_data_chunk(b"0" * 1024, i)
+    assert handler.exceeded
+
+
+def test_upload_csrf_still_enforced(user, part):
+    url = f"/photos/part/{part.pk}/upload/"
+    client = csrf_client(user)
+    assert client.post(url, {"image": png()}).status_code == 403
+    bad = client.post(url, {"image": png()}, headers={"X-CSRFToken": "b" * 32})
+    assert bad.status_code == 403
+    assert PartPhoto.objects.count() == 0
+    ok = client.post(url, {"image": png()}, headers={"X-CSRFToken": TOKEN})
+    assert ok.status_code == 200
+
+
+def test_part_thumb_revalidates_after_primary_changes(client_logged_in, part, photo):
+    url = f"/photos/part/{part.pk}/thumb/"
+    first = client_logged_in.get(url)
+    assert "no-cache" in first["Cache-Control"]
+    etag = first["ETag"]
+    assert client_logged_in.get(url, headers={"If-None-Match": etag}).status_code == 304
+    assert (
+        client_logged_in.get(url, headers={"If-None-Match": f"W/{etag}"}).status_code
+        == 304
+    )
+    second = add(part, (200, 1, 1))
+    service.set_primary(second)
+    response = client_logged_in.get(url, headers={"If-None-Match": etag})
+    assert response.status_code == 200
+    assert response["ETag"] == f'"{second.sha256}-thumb"'
+    assert (
+        b"".join(response.streaming_content)
+        == default_storage.open(second.thumb.name).read()
+    )
+
+
+def test_part_thumb_placeholder_etag_304(client_logged_in, part):
+    url = f"/photos/part/{part.pk}/thumb/"
+    etag = client_logged_in.get(url)["ETag"]
+    assert client_logged_in.get(url, headers={"If-None-Match": etag}).status_code == 304
+
+
+def test_head_works_on_image_views(client_logged_in, part, photo):
+    assert client_logged_in.head(f"/photos/{photo.pk}/").status_code == 200
+    assert client_logged_in.head(f"/photos/part/{part.pk}/thumb/").status_code == 200
+
+
+def test_storage_failure_is_503_not_500(client_logged_in, part, monkeypatch):
+    def fail(*a, **k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(default_storage, "save", fail)
+    response = client_logged_in.post(
+        f"/photos/part/{part.pk}/upload/", {"image": png()}
+    )
+    assert response.status_code == 503
+    assert PartPhoto.objects.count() == 0
+
+
+def test_stale_action_renders_gallery_with_message(client_logged_in, part, photo):
+    service.remove_photo(photo)
+    for name in ("photo_remove", "photo_primary", "photo_caption"):
+        url = reverse(f"inventory:{name}", args=[part.pk, photo.pk])
+        response = client_logged_in.post(url, {"caption": "x"})
+        assert response.status_code == 422, name
+        assert "photo-gallery" in response.content.decode()
+
+
+def test_reorder_id_list_is_capped(client_logged_in, part, photo, settings):
+    settings.HOARDWARE_PHOTO_MAX_PER_PART = 2
+    order = ",".join(str(i) for i in range(1, 50))
+    url = reverse("inventory:photo_reorder", args=[part.pk])
+    assert client_logged_in.post(url, {"order": order}).status_code == 422
 
 
 def test_duplicate_and_ninth_upload_rejected(client_logged_in, part, settings):
