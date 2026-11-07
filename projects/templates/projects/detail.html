@@ -4,7 +4,7 @@
 <div class="flex flex-wrap items-start justify-between gap-4">
   <div>
     <h1 class="text-2xl font-semibold" data-testid="project-name">{{ project.name }}</h1>
-    <p data-testid="project-status">Status: {{ project.get_status_display }}</p>
+    <p data-testid="project-status">{% include "projects/_status_badge.html" with status=project.status label=project.get_status_display %}</p>
     {% if project.description %}<p class="mt-2 whitespace-pre-line">{{ project.description }}</p>{% endif %}
   </div>
   <div class="flex flex-wrap gap-2">
@@ -29,7 +29,27 @@
 {% endif %}
 
 <div id="notice" role="status" aria-live="polite" data-testid="notice"></div>
-<div id="bom">
+<div id="bom" hx-on::after-swap="document.getElementById('bom-h')?.focus()">
 {% include "projects/_bom.html" %}
 </div>
+  {% if editable %}
+  <form method="post" action="{% url 'projects:line_set' project.pk %}" hx-post="{% url 'projects:line_set' project.pk %}" hx-target="#bom" hx-swap="innerHTML" class="mt-4 flex flex-wrap items-end gap-2" data-testid="line-add-form">{% csrf_token %}
+    <div>
+      <label for="part-search" class="block">Find a part</label>
+      <input id="part-search" type="search" autocomplete="off" name="q" class="min-h-6 border px-2 focus:outline focus:outline-2"
+             hx-get="{% url 'projects:part_search' %}" hx-trigger="input changed delay:300ms" hx-target="#part-select" hx-swap="innerHTML">
+    </div>
+    <div>
+      <label for="part-select" class="block">Part</label>
+      <select id="part-select" name="part" required class="min-h-6 border px-2 focus:outline focus:outline-2"
+              hx-get="{% url 'projects:part_search' %}" hx-trigger="load" hx-swap="innerHTML"></select>
+    </div>
+    <div>
+      <label for="add-qty" class="block">Quantity</label>
+      <input id="add-qty" name="quantity" required inputmode="decimal" size="6" class="min-h-6 border px-2 focus:outline focus:outline-2">
+    </div>
+    <button type="submit" class="min-h-6 border px-3 py-2 focus:outline focus:outline-2" data-testid="line-add">Add or update line</button>
+  </form>
+  {% endif %}
+
 {% endblock %}

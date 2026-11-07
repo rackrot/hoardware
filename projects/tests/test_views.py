@@ -1,6 +1,7 @@
 """Projects UI: behavior through the views, with stock counters checked after each action."""
 
 import pytest
+from django.test import Client
 from django.urls import reverse
 
 from inventory.models import PartType
@@ -254,3 +255,108 @@ def test_part_search_returns_matching_options(client_logged_in):
     parts = list(response.context["parts"])
     assert [p.name for p in parts] == ["Capacitor"]
     assert PartType.objects.count() == 2
+
+
+@pytest.mark.django_db
+def test_done_submitted_twice_consumes_once(client_logged_in):
+    part = stocked(10)
+    project = planned((part, 4))
+    reservations.reserve(project)
+    client_logged_in.post(url("status", project.pk, "done"))
+    response = client_logged_in.post(url("status", project.pk, "done"))
+    assert response.status_code == 302
+    assert counters(part) == (6, 0)
+    assert ProjectLine.objects.get().consumed == 4
+    verify_clean()
+
+
+@pytest.mark.django_db
+def test_allow_partial_only_honored_from_post_body(client_logged_in):
+    part = stocked(3)
+    project = planned((part, 5))
+    client_logged_in.get(url("status", project.pk, "done"), {"allow_partial": "1"})
+    response = client_logged_in.post(
+        url("status", project.pk, "done") + "?allow_partial=1"
+    )
+    assert response.status_code == 409
+    project.refresh_from_db()
+    assert project.status == "planned"
+    assert counters(part) == (3, 0)
+
+
+@pytest.mark.django_db
+def test_confirm_page_for_closed_project_redirects(client_logged_in):
+    project = planned()
+    project_service.set_status(project, "cancelled")
+    for new_status in ("done", "cancelled"):
+        response = client_logged_in.get(url("status", project.pk, new_status))
+        assert response.status_code == 302
+        assert response["Location"] == url("detail", project.pk)
+
+
+@pytest.mark.django_db
+def test_htmx_response_carries_oob_notice_with_role(client_logged_in):
+    part = stocked(10)
+    project = planned((part, 4))
+    ok = client_logged_in.post(url("reserve", project.pk), **HTMX)
+    assert ok.context["oob"]
+    assert ok.context["level"] == "success"
+    assert 'role="status"' in ok.content.decode()
+    bad = client_logged_in.post(
+        url("line_set", project.pk), {"part": part.pk, "quantity": "x"}, **HTMX
+    )
+    assert bad.context["level"] == "error"
+    assert 'role="alert"' in bad.content.decode()
+    plain = client_logged_in.get(url("detail", project.pk))
+    assert not plain.context.get("oob")
+
+
+@pytest.mark.django_db
+def test_csrf_is_enforced(user):
+    strict = Client(enforce_csrf_checks=True)
+    strict.force_login(user)
+    part = stocked(10)
+    project = planned((part, 4))
+    assert strict.post(url("reserve", project.pk)).status_code == 403
+    assert counters(part) == (10, 0)
+
+
+@pytest.mark.django_db
+def test_part_without_a_line_is_refused(client_logged_in):
+    part, other = stocked(10), stocked(10)
+    project = planned((part, 4))
+    response = client_logged_in.post(url("line_remove", project.pk, other.pk), **HTMX)
+    assert response.status_code == 200
+    assert response.context["level"] == "error"
+    response = client_logged_in.post(
+        url("reserve", project.pk), {"part": other.pk, "quantity": "1"}, **HTMX
+    )
+    assert response.context["level"] != "success"
+    assert counters(other) == (10, 0)
+    assert ProjectLine.objects.filter(project=project).count() == 1
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "bad", ["abc", "-1", "1.5", "0", "NaN", "Infinity", "1e999", "9" * 40, " "]
+)
+def test_bad_quantities_never_500(client_logged_in, bad):
+    part = stocked(10)
+    project = planned((part, 4))
+    for name in ("line_set", "reserve", "release"):
+        response = client_logged_in.post(
+            url(name, project.pk), {"part": part.pk, "quantity": bad}, **HTMX
+        )
+        assert response.status_code == 200
+    assert ProjectLine.objects.get().quantity == 4
+    assert counters(part) == (10, 0)
+
+
+@pytest.mark.django_db
+def test_unit_scaled_quantity_is_parsed_with_part_unit(client_logged_in):
+    part = stocked(5000, unit="g")
+    project = planned()
+    client_logged_in.post(
+        url("line_set", project.pk), {"part": part.pk, "quantity": "1.5"}
+    )
+    assert ProjectLine.objects.get().quantity == 1500

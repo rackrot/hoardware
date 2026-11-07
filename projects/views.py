@@ -249,6 +249,9 @@ def status_change(request: HttpRequest, pk: int, new_status: str) -> HttpRespons
     project = get_object_or_404(Project, pk=pk)
     needs_confirm = new_status in CONFIRM_STATUSES
     if request.method == "GET":
+        if project.status not in OPEN_STATUSES:
+            messages.error(request, f"A {project.status} project cannot be changed.")
+            return redirect("projects:detail", pk=project.pk)
         if not needs_confirm:
             return redirect("projects:detail", pk=project.pk)
         context = _confirm_context(project, new_status)

@@ -19,7 +19,7 @@
   {% for project in projects %}
   <tr data-testid="project-row">
     <th scope="row" class="py-2 font-normal"><a href="{% url 'projects:detail' project.pk %}" class="underline focus:outline focus:outline-2">{{ project.name }}</a></th>
-    <td data-testid="project-status">{{ project.get_status_display }}</td>
+    <td data-testid="project-status">{% include "projects/_status_badge.html" with status=project.status label=project.get_status_display %}</td>
     <td>{{ project.created_at|date:"Y-m-d" }}</td>
   </tr>
   {% endfor %}

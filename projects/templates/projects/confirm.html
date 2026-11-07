@@ -18,7 +18,7 @@
 <div class="mt-4 flex flex-wrap gap-4">
   <form method="post" action="{% url 'projects:status' project.pk new_status %}">
     {% csrf_token %}
-    <button type="submit" class="min-h-6 rounded bg-teal-700 px-4 py-2 text-white focus:outline focus:outline-2 focus:outline-offset-2" data-testid="confirm-submit">{% if new_status == "done" %}{% if shortfalls %}Try again in full{% else %}Mark as done{% endif %}{% else %}Cancel project{% endif %}</button>
+    <button type="submit" class="min-h-6 rounded bg-teal-700 px-4 py-2 text-white focus:outline focus:outline-2 focus:outline-offset-2" data-testid="confirm-submit">{% if new_status == "done" %}{% if blocked %}Try again in full{% else %}Mark as done{% endif %}{% else %}Cancel project{% endif %}</button>
   </form>
   {% if shortfalls %}
   <form method="post" action="{% url 'projects:status' project.pk new_status %}">
