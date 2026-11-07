@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Projects - hoardware{% endblock %}
+{% block content %}
+<div class="flex flex-wrap items-center justify-between gap-4">
+  <h1 class="text-2xl font-semibold">Projects</h1>
+  <a href="{% url 'projects:create' %}" class="inline-block min-h-6 rounded bg-teal-700 px-4 py-2 text-white focus:outline focus:outline-2 focus:outline-offset-2" data-testid="project-new">New project</a>
+</div>
+<nav aria-label="Filter by status" class="mt-4 flex flex-wrap gap-2">
+  <a href="{% url 'projects:list' %}" class="inline-block min-h-6 px-3 py-1 underline focus:outline focus:outline-2" {% if not status %}aria-current="true"{% endif %} data-testid="filter-all">All</a>
+  {% for value, label in statuses.choices %}
+  <a href="{% url 'projects:list' %}?status={{ value }}" class="inline-block min-h-6 px-3 py-1 underline focus:outline focus:outline-2" {% if status == value %}aria-current="true"{% endif %} data-testid="filter-{{ value }}">{{ label }}</a>
+  {% endfor %}
+</nav>
+{% if projects %}
+<table class="mt-4 w-full text-left" data-testid="project-list">
+  <caption class="sr-only">Projects</caption>
+  <thead><tr><th scope="col" class="py-2">Name</th><th scope="col">Status</th><th scope="col">Created</th></tr></thead>
+  <tbody>
+  {% for project in projects %}
+  <tr data-testid="project-row">
+    <th scope="row" class="py-2 font-normal"><a href="{% url 'projects:detail' project.pk %}" class="underline focus:outline focus:outline-2">{{ project.name }}</a></th>
+    <td data-testid="project-status">{{ project.get_status_display }}</td>
+    <td>{{ project.created_at|date:"Y-m-d" }}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="mt-4" data-testid="project-empty">No projects yet.</p>
+{% endif %}
+{% endblock %}

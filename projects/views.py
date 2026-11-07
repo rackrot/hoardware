@@ -1,0 +1,275 @@
+"""Projects UI. Views read models and call `projects.services`; they never write models.
+
+Service refusals (`ProjectError`, `ShortfallError`, `InsufficientStock`) become messages,
+never a 500. BOM actions answer an htmx request with the BOM partial plus an aria-live
+notice, and a plain POST with a redirect, so everything works without JavaScript.
+"""
+
+from dataclasses import dataclass
+
+from django.contrib import messages
+from django.core.exceptions import ValidationError
+from django.http import Http404, HttpRequest, HttpResponse
+from django.shortcuts import get_object_or_404, redirect, render
+from django.views.decorators.http import require_GET, require_http_methods, require_POST
+
+from inventory.models import PartType
+from inventory.services.stock import InsufficientStock
+from inventory.units import format_quantity
+from projects.forms import HoldForm, LineForm, NewProjectForm, ProjectForm
+from projects.models import Project, ProjectLine
+from projects.services import availability, reservations
+from projects.services import projects as project_service
+from projects.services.projects import ProjectError, ShortfallError
+
+Status = Project.Status
+OPEN_STATUSES = (Status.PLANNED, Status.ACTIVE)
+CONFIRM_STATUSES = (Status.DONE, Status.CANCELLED)
+SERVICE_ERRORS = (ProjectError, InsufficientStock)  # ShortfallError is a ProjectError
+
+
+@dataclass(frozen=True)
+class BomRow:
+    part: PartType
+    quantity: str
+    consumed: str
+    held: str
+    available: str
+    shortfall: str
+    state: str  # "available", "short" or "elsewhere"; "" once the project is closed
+    can_release: bool
+
+
+def _is_htmx(request: HttpRequest) -> bool:
+    return request.headers.get("HX-Request") == "true"
+
+
+def _bom_rows(project: Project) -> list[BomRow]:
+    lines = ProjectLine.objects.filter(project=project).order_by("id")
+    rows = []
+    for line, status in zip(lines, availability.check(project), strict=True):
+        part, unit = status.part, status.part.unit
+        if project.status not in OPEN_STATUSES:
+            state = ""
+        elif status.shortfall == 0:
+            state = "available"
+        elif part.on_hand >= status.needed:
+            state = "elsewhere"  # enough exists, but other projects hold it
+        else:
+            state = "short"
+        rows.append(
+            BomRow(
+                part=part,
+                quantity=format_quantity(line.quantity, unit),
+                consumed=format_quantity(line.consumed, unit),
+                held=format_quantity(status.held, unit),
+                available=format_quantity(max(status.available, 0), unit),
+                shortfall=format_quantity(status.shortfall, unit),
+                state=state,
+                can_release=status.held > 0,
+            )
+        )
+    return rows
+
+
+def _bom_context(project: Project, **extra) -> dict:
+    rows = _bom_rows(project)
+    summary = {
+        "lines": len(rows),
+        "available": sum(r.state == "available" for r in rows),
+        "short": sum(r.state == "short" for r in rows),
+        "elsewhere": sum(r.state == "elsewhere" for r in rows),
+        "held": sum(r.can_release for r in rows),
+    }
+    return {
+        "project": project,
+        "rows": rows,
+        "summary": summary,
+        "editable": project.status in OPEN_STATUSES,
+        **extra,
+    }
+
+
+def _after_action(
+    request: HttpRequest, project: Project, notice: str, level: str = "success"
+) -> HttpResponse:
+    """htmx: re-render the BOM with the notice in the live region. Plain: flash and redirect."""
+    if _is_htmx(request):
+        context = _bom_context(project, notice=notice, level=level, oob=True)
+        return render(request, "projects/_bom.html", context)
+    messages.add_message(request, getattr(messages, level.upper()), notice)
+    return redirect("projects:detail", pk=project.pk)
+
+
+@require_GET
+def project_list(request: HttpRequest) -> HttpResponse:
+    status = request.GET.get("status", "")
+    projects = Project.objects.all()
+    if status in Project.Status.values:
+        projects = projects.filter(status=status)
+    else:
+        status = ""
+    context = {"projects": projects, "status": status, "statuses": Project.Status}
+    return render(request, "projects/list.html", context)
+
+
+@require_http_methods(["GET", "POST"])
+def project_create(request: HttpRequest) -> HttpResponse:
+    form = NewProjectForm(request.POST or None)
+    if request.method == "POST" and form.is_valid():
+        try:
+            project = project_service.create_project(
+                form.cleaned_data["name"],
+                [],
+                description=form.cleaned_data["description"],
+                status=form.cleaned_data["status"],
+            )
+        except SERVICE_ERRORS as exc:
+            form.add_error(None, str(exc))
+        else:
+            messages.success(request, f"Created {project.name}.")
+            return redirect("projects:detail", pk=project.pk)
+    return render(request, "projects/form.html", {"form": form, "project": None})
+
+
+@require_http_methods(["GET", "POST"])
+def project_edit(request: HttpRequest, pk: int) -> HttpResponse:
+    project = get_object_or_404(Project, pk=pk)
+    initial = {"name": project.name, "description": project.description}
+    form = ProjectForm(request.POST or None, initial=initial)
+    if request.method == "POST" and form.is_valid():
+        try:
+            project_service.update_project(
+                project, form.cleaned_data["name"], form.cleaned_data["description"]
+            )
+        except ValidationError as exc:
+            form.add_error(None, exc.messages)
+        except SERVICE_ERRORS as exc:
+            form.add_error(None, str(exc))
+        else:
+            messages.success(request, "Project saved.")
+            return redirect("projects:detail", pk=project.pk)
+    return render(request, "projects/form.html", {"form": form, "project": project})
+
+
+@require_GET
+def project_detail(request: HttpRequest, pk: int) -> HttpResponse:
+    project = get_object_or_404(Project, pk=pk)
+    return render(request, "projects/detail.html", _bom_context(project))
+
+
+@require_GET
+def part_search(request: HttpRequest) -> HttpResponse:
+    """Option fragments for the BOM part picker."""
+    query = request.GET.get("q", "").strip()
+    parts = PartType.objects.order_by("name", "id")
+    if query:
+        parts = parts.filter(name__icontains=query)
+    return render(request, "projects/_part_options.html", {"parts": parts[:25]})
+
+
+@require_POST
+def line_set(request: HttpRequest, pk: int) -> HttpResponse:
+    project = get_object_or_404(Project, pk=pk)
+    form = LineForm(request.POST)
+    if not form.is_valid():
+        errors = "; ".join(f"{k}: {' '.join(v)}" for k, v in form.errors.items())
+        return _after_action(request, project, errors, "error")
+    part = form.cleaned_data["part"]
+    try:
+        project_service.set_line(project, part, form.cleaned_data["quantity"])
+    except SERVICE_ERRORS as exc:
+        return _after_action(request, project, str(exc), "error")
+    return _after_action(request, project, f"Saved {part.name}.")
+
+
+@require_POST
+def line_remove(request: HttpRequest, pk: int, part_id: int) -> HttpResponse:
+    project = get_object_or_404(Project, pk=pk)
+    part = get_object_or_404(PartType, pk=part_id)
+    try:
+        project_service.remove_line(project, part)
+    except SERVICE_ERRORS as exc:
+        return _after_action(request, project, str(exc), "error")
+    return _after_action(request, project, f"Removed {part.name}.")
+
+
+def _hold_action(request: HttpRequest, pk: int, action, verb: str) -> HttpResponse:
+    project = get_object_or_404(Project, pk=pk)
+    form = HoldForm(request.POST)
+    if not form.is_valid():
+        errors = "; ".join(f"{k}: {' '.join(v)}" for k, v in form.errors.items())
+        return _after_action(request, project, errors, "error")
+    part = form.cleaned_data["part"]
+    quantity = form.cleaned_data["quantity"] if part else None
+    if isinstance(quantity, str):  # blank: let the service decide how much
+        quantity = None
+    try:
+        changed = action(project, part, quantity)
+    except SERVICE_ERRORS as exc:
+        return _after_action(request, project, str(exc), "error")
+    if not changed:
+        return _after_action(request, project, f"Nothing to {verb}.", "info")
+    return _after_action(request, project, f"{verb.capitalize()}d stock.")
+
+
+@require_POST
+def reserve_stock(request: HttpRequest, pk: int) -> HttpResponse:
+    return _hold_action(request, pk, reservations.reserve, "reserve")
+
+
+@require_POST
+def release_stock(request: HttpRequest, pk: int) -> HttpResponse:
+    return _hold_action(request, pk, reservations.release, "release")
+
+
+def _confirm_context(project: Project, new_status: str, **extra) -> dict:
+    shortfalls = []
+    if new_status == Status.DONE:
+        shortfalls = [
+            (s.part, format_quantity(s.shortfall, s.part.unit))
+            for s in availability.check(project)
+            if s.shortfall
+        ]
+    return {
+        "project": project,
+        "new_status": new_status,
+        "shortfalls": shortfalls,
+        **extra,
+    }
+
+
+@require_http_methods(["GET", "POST"])
+def status_change(request: HttpRequest, pk: int, new_status: str) -> HttpResponse:
+    """Planned and Active apply on POST. Done and Cancelled show a confirm page on GET and
+    apply on POST; a short Done re-shows it with the shortfall and an explicit
+    'consume what is available' button (`allow_partial`)."""
+    if new_status not in Project.Status.values:
+        raise Http404
+    project = get_object_or_404(Project, pk=pk)
+    needs_confirm = new_status in CONFIRM_STATUSES
+    if request.method == "GET":
+        if not needs_confirm:
+            return redirect("projects:detail", pk=project.pk)
+        context = _confirm_context(project, new_status)
+        return render(request, "projects/confirm.html", context)
+    try:
+        project_service.set_status(
+            project, new_status, allow_partial=request.POST.get("allow_partial") == "1"
+        )
+    except ShortfallError as exc:
+        context = _confirm_context(
+            project, new_status, shortfalls=_shortfalls(exc), blocked=True
+        )
+        return render(request, "projects/confirm.html", context, status=409)
+    except SERVICE_ERRORS as exc:
+        messages.error(request, str(exc))
+    else:
+        messages.success(request, f"Project is now {new_status}.")
+    return redirect("projects:detail", pk=project.pk)
+
+
+def _shortfalls(exc: ShortfallError) -> list[tuple[PartType, str]]:
+    return [
+        (part, format_quantity(missing, part.unit)) for part, missing in exc.shortfalls
+    ]

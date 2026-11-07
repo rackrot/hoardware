@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}Confirm - {{ project.name }} - hoardware{% endblock %}
+{% block content %}
+<h1 class="text-2xl font-semibold">{% if new_status == "done" %}Mark {{ project.name }} as done?{% else %}Cancel {{ project.name }}?{% endif %}</h1>
+<div role="status" aria-live="polite" data-testid="confirm-notice">
+{% if new_status == "done" %}
+  <p class="mt-2">Done takes the reserved stock out of inventory for good.</p>
+  {% if shortfalls %}
+  <p class="mt-2 font-medium" data-testid="shortfall-heading">{% if blocked %}The project is unchanged: not enough stock to finish.{% else %}Not enough stock for every line.{% endif %}</p>
+  <ul class="mt-2 list-disc pl-6" data-testid="shortfalls">
+    {% for part, missing in shortfalls %}<li data-testid="shortfall-item">{{ part.name }}: short by {{ missing }} {{ part.unit }}</li>{% endfor %}
+  </ul>
+  {% endif %}
+{% else %}
+  <p class="mt-2">Cancelling releases every hold and cannot be undone.</p>
+{% endif %}
+</div>
+<div class="mt-4 flex flex-wrap gap-4">
+  <form method="post" action="{% url 'projects:status' project.pk new_status %}">
+    {% csrf_token %}
+    <button type="submit" class="min-h-6 rounded bg-teal-700 px-4 py-2 text-white focus:outline focus:outline-2 focus:outline-offset-2" data-testid="confirm-submit">{% if new_status == "done" %}{% if shortfalls %}Try again in full{% else %}Mark as done{% endif %}{% else %}Cancel project{% endif %}</button>
+  </form>
+  {% if shortfalls %}
+  <form method="post" action="{% url 'projects:status' project.pk new_status %}">
+    {% csrf_token %}
+    <input type="hidden" name="allow_partial" value="1">
+    <button type="submit" class="min-h-6 rounded border px-4 py-2 focus:outline focus:outline-2 focus:outline-offset-2" data-testid="allow-partial">Consume what is available</button>
+  </form>
+  {% endif %}
+  <a href="{% url 'projects:detail' project.pk %}" class="inline-block min-h-6 px-4 py-2 underline focus:outline focus:outline-2" data-testid="confirm-back">Back to project</a>
+</div>
+{% endblock %}

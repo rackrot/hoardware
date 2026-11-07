@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}{% if project %}Edit {{ project.name }}{% else %}New project{% endif %} - hoardware{% endblock %}
+{% block content %}
+<h1 class="text-2xl font-semibold">{% if project %}Edit project{% else %}New project{% endif %}</h1>
+<form method="post" class="mt-4 max-w-xl space-y-4" data-testid="project-form" novalidate>
+  {% csrf_token %}
+  {% if form.non_field_errors %}<div role="alert" data-testid="form-errors">{{ form.non_field_errors }}</div>{% endif %}
+  {% for field in form %}
+  <div>
+    <label for="{{ field.id_for_label }}" class="block font-medium">{{ field.label }}</label>
+    <div class="[&_input]:w-full [&_textarea]:w-full [&_input]:border [&_textarea]:border [&_input]:p-2 [&_textarea]:p-2">{{ field }}</div>
+    {% if field.errors %}<div role="alert" data-testid="error-{{ field.name }}">{{ field.errors }}</div>{% endif %}
+  </div>
+  {% endfor %}
+  <div class="flex gap-4">
+    <button type="submit" class="min-h-6 rounded bg-teal-700 px-4 py-2 text-white focus:outline focus:outline-2 focus:outline-offset-2" data-testid="project-save">Save</button>
+    <a href="{% if project %}{% url 'projects:detail' project.pk %}{% else %}{% url 'projects:list' %}{% endif %}" class="inline-block min-h-6 px-4 py-2 underline focus:outline focus:outline-2">Cancel</a>
+  </div>
+</form>
+{% endblock %}

@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}{{ project.name }} - hoardware{% endblock %}
+{% block content %}
+<div class="flex flex-wrap items-start justify-between gap-4">
+  <div>
+    <h1 class="text-2xl font-semibold" data-testid="project-name">{{ project.name }}</h1>
+    <p data-testid="project-status">Status: {{ project.get_status_display }}</p>
+    {% if project.description %}<p class="mt-2 whitespace-pre-line">{{ project.description }}</p>{% endif %}
+  </div>
+  <div class="flex flex-wrap gap-2">
+    <a href="{% url 'projects:edit' project.pk %}" class="inline-block min-h-6 px-3 py-2 underline focus:outline focus:outline-2" data-testid="project-edit">Edit details</a>
+    <a href="/shopping/?project={{ project.pk }}" class="inline-block min-h-6 px-3 py-2 underline focus:outline focus:outline-2" data-testid="project-shopping">Shopping list for this project</a>
+  </div>
+</div>
+
+{% if editable %}
+<section aria-labelledby="lifecycle-h" class="mt-4">
+  <h2 id="lifecycle-h" class="font-semibold">Lifecycle</h2>
+  <div class="mt-2 flex flex-wrap gap-2">
+    {% if project.status == "active" %}
+    <form method="post" action="{% url 'projects:status' project.pk 'planned' %}">{% csrf_token %}<button type="submit" class="min-h-6 border px-3 py-2 focus:outline focus:outline-2" data-testid="status-planned">Back to planned</button></form>
+    {% else %}
+    <form method="post" action="{% url 'projects:status' project.pk 'active' %}">{% csrf_token %}<button type="submit" class="min-h-6 border px-3 py-2 focus:outline focus:outline-2" data-testid="status-active">Start (active)</button></form>
+    {% endif %}
+    <a href="{% url 'projects:status' project.pk 'done' %}" class="inline-block min-h-6 border px-3 py-2 focus:outline focus:outline-2" data-testid="status-done">Mark as done...</a>
+    <a href="{% url 'projects:status' project.pk 'cancelled' %}" class="inline-block min-h-6 border px-3 py-2 focus:outline focus:outline-2" data-testid="status-cancelled">Cancel project...</a>
+  </div>
+</section>
+{% endif %}
+
+<div id="notice" role="status" aria-live="polite" data-testid="notice"></div>
+<div id="bom">
+{% include "projects/_bom.html" %}
+</div>
+{% endblock %}

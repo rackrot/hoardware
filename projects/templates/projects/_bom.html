@@ -1,0 +1,83 @@
+<section aria-labelledby="bom-h" class="mt-6">
+  <h2 id="bom-h" class="text-xl font-semibold">Bill of materials</h2>
+  <p class="mt-2" data-testid="summary-bar">
+    <span data-testid="summary-lines">{{ summary.lines }} line{{ summary.lines|pluralize }}</span>
+    {% if editable %}
+    &middot; <span data-testid="summary-available">{{ summary.available }} available</span>
+    &middot; <span data-testid="summary-short">{{ summary.short }} short</span>
+    &middot; <span data-testid="summary-elsewhere">{{ summary.elsewhere }} reserved elsewhere</span>
+    {% endif %}
+  </p>
+  {% if editable and rows %}
+  <div class="mt-2 flex flex-wrap gap-2">
+    <form method="post" action="{% url 'projects:reserve' project.pk %}" hx-post="{% url 'projects:reserve' project.pk %}" hx-target="#bom" hx-swap="innerHTML">{% csrf_token %}<button type="submit" class="min-h-6 border px-3 py-2 focus:outline focus:outline-2" data-testid="reserve-all">Reserve all</button></form>
+    <form method="post" action="{% url 'projects:release' project.pk %}" hx-post="{% url 'projects:release' project.pk %}" hx-target="#bom" hx-swap="innerHTML">{% csrf_token %}<button type="submit" class="min-h-6 border px-3 py-2 focus:outline focus:outline-2" data-testid="release-all">Release all</button></form>
+  </div>
+  {% endif %}
+  {% if rows %}
+  <table class="mt-4 w-full text-left" data-testid="bom-table">
+    <caption class="sr-only">Parts needed for {{ project.name }}</caption>
+    <thead><tr>
+      <th scope="col">Part</th><th scope="col">Needed</th><th scope="col">Reserved</th><th scope="col">Consumed</th><th scope="col">Free stock</th><th scope="col">Status</th>{% if editable %}<th scope="col">Actions</th>{% endif %}
+    </tr></thead>
+    <tbody>
+    {% for row in rows %}
+    <tr data-testid="bom-row" data-part="{{ row.part.pk }}">
+      <th scope="row" class="font-normal">{{ row.part.name }} <span class="text-gray-600">({{ row.part.unit }})</span></th>
+      <td data-testid="line-quantity">
+        {% if editable %}
+        <form method="post" action="{% url 'projects:line_set' project.pk %}" hx-post="{% url 'projects:line_set' project.pk %}" hx-target="#bom" hx-swap="innerHTML" class="flex gap-1">{% csrf_token %}
+          <input type="hidden" name="part" value="{{ row.part.pk }}">
+          <label class="sr-only" for="qty-{{ row.part.pk }}">Quantity of {{ row.part.name }}</label>
+          <input id="qty-{{ row.part.pk }}" name="quantity" value="{{ row.quantity }}" inputmode="decimal" size="6" class="min-h-6 border px-1 focus:outline focus:outline-2">
+          <button type="submit" class="min-h-6 border px-2 focus:outline focus:outline-2" data-testid="line-save">Save</button>
+        </form>
+        {% else %}{{ row.quantity }}{% endif %}
+      </td>
+      <td data-testid="line-held">{{ row.held }}</td>
+      <td data-testid="line-consumed">{{ row.consumed }}</td>
+      <td data-testid="line-available">{{ row.available }}</td>
+      <td data-testid="line-status" data-state="{{ row.state }}">
+        {% if row.state == "available" %}<span aria-hidden="true">&#10003;</span> <span class="rounded bg-green-100 px-2 py-1 text-green-900">Available</span>
+        {% elif row.state == "short" %}<span aria-hidden="true">&#9888;</span> <span class="rounded bg-red-100 px-2 py-1 text-red-900">Short by {{ row.shortfall }}</span>
+        {% elif row.state == "elsewhere" %}<span aria-hidden="true">&#9201;</span> <span class="rounded bg-amber-100 px-2 py-1 text-amber-900">Reserved elsewhere (short by {{ row.shortfall }})</span>
+        {% endif %}
+      </td>
+      {% if editable %}
+      <td>
+        <div class="flex flex-wrap gap-1">
+          <form method="post" action="{% url 'projects:reserve' project.pk %}" hx-post="{% url 'projects:reserve' project.pk %}" hx-target="#bom" hx-swap="innerHTML">{% csrf_token %}<input type="hidden" name="part" value="{{ row.part.pk }}"><button type="submit" class="min-h-6 border px-2 focus:outline focus:outline-2" data-testid="line-reserve" aria-label="Reserve {{ row.part.name }}">Reserve</button></form>
+          {% if row.can_release %}<form method="post" action="{% url 'projects:release' project.pk %}" hx-post="{% url 'projects:release' project.pk %}" hx-target="#bom" hx-swap="innerHTML">{% csrf_token %}<input type="hidden" name="part" value="{{ row.part.pk }}"><button type="submit" class="min-h-6 border px-2 focus:outline focus:outline-2" data-testid="line-release" aria-label="Release {{ row.part.name }}">Release</button></form>{% endif %}
+          <form method="post" action="{% url 'projects:line_remove' project.pk row.part.pk %}" hx-post="{% url 'projects:line_remove' project.pk row.part.pk %}" hx-target="#bom" hx-swap="innerHTML">{% csrf_token %}<button type="submit" class="min-h-6 border px-2 focus:outline focus:outline-2" data-testid="line-remove" aria-label="Remove {{ row.part.name }}">Remove</button></form>
+        </div>
+      </td>
+      {% endif %}
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="mt-4" data-testid="bom-empty">No parts on this project yet.</p>
+  {% endif %}
+
+  {% if editable %}
+  <form method="post" action="{% url 'projects:line_set' project.pk %}" hx-post="{% url 'projects:line_set' project.pk %}" hx-target="#bom" hx-swap="innerHTML" class="mt-4 flex flex-wrap items-end gap-2" data-testid="line-add-form">{% csrf_token %}
+    <div>
+      <label for="part-search" class="block">Find a part</label>
+      <input id="part-search" type="search" autocomplete="off" name="q" class="min-h-6 border px-2 focus:outline focus:outline-2"
+             hx-get="{% url 'projects:part_search' %}" hx-trigger="input changed delay:300ms" hx-target="#part-select" hx-swap="innerHTML">
+    </div>
+    <div>
+      <label for="part-select" class="block">Part</label>
+      <select id="part-select" name="part" required class="min-h-6 border px-2 focus:outline focus:outline-2"
+              hx-get="{% url 'projects:part_search' %}" hx-trigger="load" hx-swap="innerHTML"></select>
+    </div>
+    <div>
+      <label for="add-qty" class="block">Quantity</label>
+      <input id="add-qty" name="quantity" required inputmode="decimal" size="6" class="min-h-6 border px-2 focus:outline focus:outline-2">
+    </div>
+    <button type="submit" class="min-h-6 border px-3 py-2 focus:outline focus:outline-2" data-testid="line-add">Add or update line</button>
+  </form>
+  {% endif %}
+</section>
+{% if oob %}<div id="notice" hx-swap-oob="true" role="status" aria-live="polite" data-testid="notice" data-level="{{ level }}">{{ notice }}</div>{% endif %}
