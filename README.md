@@ -44,7 +44,7 @@ Settings read these environment variables; `.env.example` lists them. Django doe
 | `DJANGO_ALLOWED_HOSTS` | `localhost,127.0.0.1,[::1]` | Comma-separated host names. |
 | `DJANGO_DB_NAME` | `db.sqlite3` | SQLite file, relative to the repo root. |
 | `DJANGO_MEDIA_ROOT` | `media` | Uploaded photos, relative to the repo root (absolute overrides). |
-| `HOARDWARE_BASE_URL` | empty | Public base URL for QR labels. |
+| `HOARDWARE_BASE_URL` | empty | Public base URL printed into QR labels. Set it for real use: when empty, labels use the request host, and with a wildcard `ALLOWED_HOSTS` a forged Host header would end up in printed codes. Phone cameras open the label URL directly (`/s/<code>/`), so the phone must reach this address. |
 | `HOARDWARE_CURRENCY` | `USD` | Currency for part prices. |
 | `HOARDWARE_PHOTO_*` | see `.env.example` | Photo size, count and purge limits. |
 
