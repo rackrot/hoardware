@@ -20,5 +20,8 @@
   {% if part.notes %}<dt class="text-stone-700">Notes</dt><dd class="whitespace-pre-line">{{ part.notes }}</dd>{% endif %}
 </dl>
 
-{% include "inventory/catalog/_stock_section.html" %}
+<div id="stock-status" role="status" aria-live="polite" data-testid="stock-status" class="mt-6">{% include "inventory/catalog/_stock_message.html" %}</div>
+<div id="stock-region" hx-on::after-swap="document.getElementById('stock-heading').focus()">
+  {% include "inventory/catalog/_stock_section.html" %}
+</div>
 {% endblock %}

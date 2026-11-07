@@ -10,6 +10,7 @@ from functools import wraps
 from typing import Any
 
 from django.contrib import messages
+from django.core.exceptions import ObjectDoesNotExist, PermissionDenied
 from django.core.paginator import Paginator
 from django.db import OperationalError
 from django.db.models import Count
@@ -76,6 +77,7 @@ def part_row(part: PartType) -> dict[str, Any]:
 
 
 @vary_on_headers("HX-Request")
+@busy_503
 def part_list(request: HttpRequest) -> HttpResponse:
     parts = PartTypeFilter(
         request.GET, queryset=PartType.objects.select_related("category")
@@ -89,12 +91,24 @@ def part_list(request: HttpRequest) -> HttpResponse:
         "rows": [part_row(p) for p in page.object_list],
         "query": query.urlencode(),
     }
-    template = "_part_results.html" if request.htmx else "part_list.html"
+    fragment = bool(request.htmx) and not request.htmx.history_restore_request
+    context["oob"] = fragment
+    template = "_part_results.html" if fragment else "part_list.html"
     return render(request, T + template, context)
 
 
-def _stock_context(part: PartType, **forms: Any) -> dict[str, Any]:
-    """Everything the stock section shows; unbound forms fill in whatever is not given."""
+def _posted(prefix: str, posted: Any) -> dict[str, str]:
+    """Values typed into a form that was not submitted, kept across an error re-render."""
+    if posted is None:
+        return {}
+    start = prefix + "-"
+    return {k.removeprefix(start): v for k, v in posted.items() if k.startswith(start)}
+
+
+def _stock_context(
+    part: PartType, *, posted: Any = None, **forms: Any
+) -> dict[str, Any]:
+    """Everything the stock section shows; forms not given are unbound, refilled from `posted`."""
     part = PartType.objects.select_related("category").get(pk=part.pk)
     items = [
         {
@@ -126,14 +140,17 @@ def _stock_context(part: PartType, **forms: Any) -> dict[str, Any]:
         ],
         "items": items,
         "holders": holders,
-        "receive_form": forms.get("receive_form")
-        or ReceiveForm(part, prefix="receive"),
-        "adjust_form": forms.get("adjust_form") or AdjustForm(part, prefix="adjust"),
-        "set_form": forms.get("set_form") or SetQuantityForm(part, prefix="set"),
+        **{
+            key: forms.get(key) or cls(part, prefix=kind, initial=_posted(kind, posted))
+            for kind, (key, cls) in STOCK_FORMS.items()
+        },
         "notice": forms.get("notice"),
+        "error": forms.get("error"),
+        "oob": forms.get("oob", False),
     }
 
 
+@busy_503
 def part_detail(request: HttpRequest, pk: int) -> HttpResponse:
     part = get_object_or_404(PartType, pk=pk)
     return render(request, T + "part_detail.html", _stock_context(part))
@@ -194,75 +211,94 @@ def part_edit(request: HttpRequest, pk: int) -> HttpResponse:
 
 # --- stock (htmx forms returning the refreshed stock section) --------------------
 
+STOCK_FORMS = {
+    "receive": ("receive_form", ReceiveForm),
+    "adjust": ("adjust_form", AdjustForm),
+    "set": ("set_form", SetQuantityForm),
+}
+
+
+def _stock_response(
+    request: HttpRequest,
+    part: PartType,
+    status: int = 200,
+    *,
+    posted: Any = None,
+    **extra: Any,
+) -> HttpResponse:
+    """Render the stock section (htmx) or the whole part page, with `status`."""
+    context = _stock_context(part, posted=posted, oob=bool(request.htmx), **extra)
+    template = "_stock_fragment.html" if request.htmx else "part_detail.html"
+    return render(request, T + template, context, status=status)
+
 
 def _stock_write(
     request: HttpRequest,
     pk: int,
-    key: str,
-    form_class: type,
-    prefix: str,
-    write: Callable[[Any], str],
+    kind: str,
+    write: Callable[[PartType, dict], str],
 ) -> HttpResponse:
-    """Run one stock form: on success refresh, on refusal show the error inline."""
+    """Run one stock form: success refreshes, a refusal is a 422 with the inline error.
+
+    A busy database (503) or read-only session (403) also returns the section with that
+    status and a message, so htmx swaps something useful instead of a bare error page.
+    """
     part = get_object_or_404(PartType, pk=pk)
-    form = form_class(part, request.POST, prefix=prefix)
-    notice = None
-    if form.is_valid():
-        try:
-            notice = write(form.cleaned_data)
-        except SERVICE_ERRORS as exc:
-            form.add_service_error(exc)
-        else:
-            form = None
-    context = _stock_context(part, notice=notice, **({key: form} if form else {}))
-    if request.htmx:
-        return render(request, T + "_stock_section.html", context)
-    if form is None:
-        messages.success(request, notice)
-        return redirect("inventory:part_detail", pk=part.pk)
-    return render(request, T + "part_detail.html", context)
+    key, form_class = STOCK_FORMS[kind]
+    form = form_class(part, request.POST, prefix=kind)
+    try:
+        if form.is_valid():
+            try:
+                notice = write(part, form.cleaned_data)
+            except SERVICE_ERRORS as exc:
+                form.add_service_error(exc)
+            else:
+                if request.htmx:
+                    return _stock_response(request, part, notice=notice)
+                messages.success(request, notice)
+                return redirect("inventory:part_detail", pk=part.pk)
+    except OperationalError:
+        error = "The database is busy. Try again in a moment."
+        return _stock_response(request, part, 503, error=error, posted=request.POST)
+    except PermissionDenied as exc:
+        return _stock_response(request, part, 403, error=str(exc), posted=request.POST)
+    return _stock_response(request, part, 422, posted=request.POST, **{key: form})
+
+
+def _receive(part: PartType, data: dict) -> str:
+    item = stock.receive(
+        part,
+        data["location"],
+        data["quantity"],
+        label=data["label"],
+        initial_quantity=data.get("initial_quantity"),
+    )
+    return f"Received {_qty(data['quantity'], part)} at {item.location.name}."
+
+
+def _adjust(part: PartType, data: dict) -> str:
+    stock.adjust(data["item"], data["delta"], reason=data["reason"])
+    return f"Adjusted {part.name} by {_qty(data['delta'], part)}."
+
+
+def _set(part: PartType, data: dict) -> str:
+    stock.set_quantity(data["item"], data["quantity"], reason=data["reason"])
+    return f"Set {part.name} to {_qty(data['quantity'], part)}."
 
 
 @require_POST
-@busy_503
 def part_stock_receive(request: HttpRequest, pk: int) -> HttpResponse:
-    part = get_object_or_404(PartType, pk=pk)
-
-    def write(data: dict) -> str:
-        item = stock.receive(
-            part,
-            data["location"],
-            data["quantity"],
-            label=data["label"],
-            initial_quantity=data.get("initial_quantity"),
-        )
-        return f"Received {_qty(data['quantity'], part)} at {item.location.name}."
-
-    return _stock_write(request, pk, "receive_form", ReceiveForm, "receive", write)
+    return _stock_write(request, pk, "receive", _receive)
 
 
 @require_POST
-@busy_503
 def part_stock_adjust(request: HttpRequest, pk: int) -> HttpResponse:
-    part = get_object_or_404(PartType, pk=pk)
-
-    def write(data: dict) -> str:
-        stock.adjust(data["item"], data["delta"], reason=data["reason"])
-        return f"Adjusted {part.name} by {_qty(data['delta'], part)}."
-
-    return _stock_write(request, pk, "adjust_form", AdjustForm, "adjust", write)
+    return _stock_write(request, pk, "adjust", _adjust)
 
 
 @require_POST
-@busy_503
 def part_stock_set(request: HttpRequest, pk: int) -> HttpResponse:
-    part = get_object_or_404(PartType, pk=pk)
-
-    def write(data: dict) -> str:
-        stock.set_quantity(data["item"], data["quantity"], reason=data["reason"])
-        return f"Set {part.name} to {_qty(data['quantity'], part)}."
-
-    return _stock_write(request, pk, "set_form", SetQuantityForm, "set", write)
+    return _stock_write(request, pk, "set", _set)
 
 
 # --- categories and attribute definitions -------------------------------------------
@@ -323,8 +359,11 @@ def category_delete(request: HttpRequest, pk: int) -> HttpResponse:
     cat = get_object_or_404(Category, pk=pk)
     try:
         catalog.delete_category(cat)
-    except catalog.CatalogError as exc:
-        messages.error(request, str(exc))
+    except ObjectDoesNotExist:
+        messages.error(request, "That category no longer exists.")
+        return redirect("inventory:category_list")
+    except SERVICE_ERRORS as exc:
+        messages.error(request, "; ".join(getattr(exc, "messages", [str(exc)])))
         return redirect("inventory:category_detail", pk=cat.pk)
     messages.success(request, f"Deleted category {cat.name}.")
     return redirect("inventory:category_list")
@@ -369,6 +408,13 @@ def attribute_delete(request: HttpRequest, pk: int) -> HttpResponse:
     defn = get_object_or_404(
         AttributeDefinition.objects.select_related("category"), pk=pk
     )
-    catalog.delete_attribute(defn)
+    try:
+        catalog.delete_attribute(defn)
+    except ObjectDoesNotExist:
+        messages.error(request, "That attribute no longer exists.")
+        return redirect("inventory:category_detail", pk=defn.category_id)
+    except SERVICE_ERRORS as exc:
+        messages.error(request, "; ".join(getattr(exc, "messages", [str(exc)])))
+        return redirect("inventory:category_detail", pk=defn.category_id)
     messages.success(request, f"Deleted attribute {defn.label}.")
     return redirect("inventory:category_detail", pk=defn.category_id)

@@ -330,7 +330,7 @@ def test_receive_rejects_bad_quantity_without_writing(
         {"receive-location": where.pk, "receive-quantity": "1.5"},
     )
 
-    assert response.status_code == 200
+    assert response.status_code == 422
     assert response.context["receive_form"].errors["quantity"]
     assert not StockItem.objects.exists()
 
@@ -365,6 +365,7 @@ def test_adjust_below_zero_shows_error_and_leaves_quantity(
 
     item.refresh_from_db()
     part.refresh_from_db()
+    assert response.status_code == 422
     assert response.context["adjust_form"].non_field_errors()
     assert (item.quantity, part.on_hand) == (5, 5)
 
@@ -449,6 +450,146 @@ def test_busy_database_is_a_503(client_logged_in: Client, monkeypatch) -> None:
     )
 
     assert response.status_code == 503
+    assert b"database is busy" in response.content
+    assert b'id="stock-status"' in response.content
+    assert b"<html" not in response.content
+
+
+@pytest.mark.django_db
+def test_stock_form_error_without_htmx_is_a_422_page(client_logged_in: Client) -> None:
+    part = make_part(unit="count")
+
+    response = client_logged_in.post(
+        reverse("inventory:part_stock_receive", args=[part.pk]),
+        {"receive-location": "", "receive-quantity": "x"},
+    )
+
+    assert response.status_code == 422
+    assert b"<html" in response.content
+
+
+@pytest.mark.django_db
+def test_error_keeps_values_typed_in_the_other_forms(client_logged_in: Client) -> None:
+    part = stocked_part(5)
+    item = part.stock_items.get()
+
+    response = post_stock(
+        client_logged_in,
+        "adjust",
+        part,
+        {
+            "adjust-item": item.pk,
+            "adjust-delta": "-6",
+            "receive-quantity": "42",
+            "set-quantity": "7",
+        },
+    )
+
+    assert response.context["receive_form"]["quantity"].value() == "42"
+    assert response.context["set_form"]["quantity"].value() == "7"
+
+
+@pytest.mark.django_db
+def test_read_only_session_gets_403_section(
+    client_logged_in: Client, monkeypatch
+) -> None:
+    from django.core.exceptions import PermissionDenied
+
+    part = make_part()
+    where = make_location()
+
+    def refused(*args, **kwargs):
+        raise PermissionDenied("This session is read-only.")
+
+    monkeypatch.setattr(stock, "receive", refused)
+
+    response = post_stock(
+        client_logged_in,
+        "receive",
+        part,
+        {"receive-location": where.pk, "receive-quantity": "3"},
+    )
+
+    assert response.status_code == 403
+    assert b"read-only" in response.content
+    assert not StockItem.objects.exists()
+
+
+@pytest.mark.django_db
+def test_location_options_are_full_paths_sorted(client_logged_in: Client) -> None:
+    garage = make_location("Garage")
+    shelf = make_location("Shelf 2", parent=garage)
+    make_location("Box", parent=shelf)
+    attic = make_location("Attic")
+    make_location("Box", parent=attic)
+    part = make_part()
+
+    response = client_logged_in.get(reverse("inventory:part_detail", args=[part.pk]))
+
+    labels = [
+        label
+        for _, label in response.context["receive_form"].fields["location"].choices
+    ][1:]
+    assert labels == [
+        "Attic",
+        "Attic > Box",
+        "Garage",
+        "Garage > Shelf 2",
+        "Garage > Shelf 2 > Box",
+        "Unsorted",
+    ]
+
+
+@pytest.mark.django_db
+def test_location_filter_options_are_full_paths(client_logged_in: Client) -> None:
+    a = make_location("Garage")
+    make_location("Box", parent=a)
+
+    response = client_logged_in.get(reverse("inventory:catalog_list"))
+
+    labels = [
+        label for _, label in response.context["filter"].form.fields["location"].choices
+    ][1:]
+    assert labels == ["Garage", "Garage > Box", "Unsorted"]
+
+
+@pytest.mark.django_db
+def test_huge_search_text_does_not_crash(client_logged_in: Client) -> None:
+    make_part(name="Screw")
+
+    response = client_logged_in.get(
+        reverse("inventory:catalog_list"), {"q": "a" * 50000}
+    )
+
+    assert response.status_code == 200
+
+
+@pytest.mark.django_db
+def test_history_restore_request_gets_the_full_page(client_logged_in: Client) -> None:
+    make_part(name="Screw")
+
+    response = client_logged_in.get(
+        reverse("inventory:catalog_list"),
+        headers={**HX, "HX-History-Restore-Request": "true"},
+    )
+
+    assert b"<html" in response.content
+
+
+@pytest.mark.django_db
+def test_edit_keeps_values_stored_under_deleted_definitions(
+    client_logged_in: Client, cat_with_attrs: Category
+) -> None:
+    part = make_part(cat_with_attrs, "R", attributes={"ohms": 100, "old": "keep"})
+
+    response = client_logged_in.post(
+        reverse("inventory:part_edit", args=[part.pk]),
+        {"name": "R", "unit": "count", "attr_ohms": "220"},
+    )
+
+    part.refresh_from_db()
+    assert response.status_code == 302
+    assert part.attributes == {"ohms": 220, "old": "keep"}
 
 
 @pytest.mark.django_db

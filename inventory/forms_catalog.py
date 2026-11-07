@@ -4,6 +4,7 @@ from decimal import Decimal
 
 from django import forms
 from django.core.exceptions import ValidationError
+from django.forms.models import ModelChoiceIterator
 
 from inventory import attributes as attribute_rules
 from inventory.models import AttributeDefinition, Category, Location, PartType
@@ -13,9 +14,36 @@ from inventory.units import format_quantity, parse_quantity
 
 ATTR_PREFIX = "attr_"
 MICROS = Decimal(1_000_000)
+PATH_SEPARATOR = " > "
 
 # What a service write may raise for bad input; views turn these into form errors.
 SERVICE_ERRORS = (CatalogError, StockError, ValidationError)
+
+
+class _PathChoices(ModelChoiceIterator):
+    """Options labelled with the full path of names, sorted by it, from one extra query."""
+
+    def __iter__(self):
+        names = dict(Location.objects.values_list("pk", "name"))
+        labels = {
+            loc.pk: PATH_SEPARATOR.join(
+                names[int(i)] for i in loc.path.strip("/").split("/") if int(i) in names
+            )
+            for loc in self.queryset
+        }
+        self.field.labels = labels
+        if self.field.empty_label is not None:
+            yield "", self.field.empty_label
+        for loc in sorted(self.queryset, key=lambda loc: labels[loc.pk].casefold()):
+            yield self.choice(loc)
+
+
+class LocationChoiceField(forms.ModelChoiceField):
+    iterator = _PathChoices
+    labels: dict[int, str] = {}
+
+    def label_from_instance(self, obj: Location) -> str:
+        return self.labels.get(obj.pk, obj.name)
 
 
 class QuantityField(forms.CharField):
@@ -209,7 +237,7 @@ class AttributeForm(CatalogForm):
 
 
 class ReceiveForm(CatalogForm):
-    location = forms.ModelChoiceField(queryset=Location.objects.all())
+    location = LocationChoiceField(queryset=Location.objects.all())
     quantity = QuantityField()
     label = forms.CharField(required=False, max_length=200, help_text="Serial or note")
     initial_quantity = QuantityField(required=False, label="Full amount (new spool)")

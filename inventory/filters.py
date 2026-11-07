@@ -4,15 +4,18 @@ import django_filters
 from django import forms
 from django.db.models import F, Q, QuerySet
 
+from inventory.forms_catalog import LocationChoiceField
 from inventory.models import Category, Location, PartType, StockItem
 
 
+class LocationFilter(django_filters.ModelChoiceFilter):
+    field_class = LocationChoiceField
+
+
 class PartTypeFilter(django_filters.FilterSet):
-    q = django_filters.CharFilter(method="filter_q", label="Search")
+    q = django_filters.CharFilter(method="filter_q", label="Search", max_length=100)
     category = django_filters.ModelChoiceFilter(queryset=Category.objects.all())
-    location = django_filters.ModelChoiceFilter(
-        queryset=Location.objects.all(), method="filter_location"
-    )
+    location = LocationFilter(queryset=Location.objects.all(), method="filter_location")
     low_stock = django_filters.BooleanFilter(
         method="filter_low_stock",
         label="Low stock only",

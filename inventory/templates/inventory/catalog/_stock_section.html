@@ -1,8 +1,5 @@
-<section id="stock-section" class="mt-6" aria-labelledby="stock-heading" data-testid="stock-section">
-  <h2 id="stock-heading" class="text-xl font-bold">Stock</h2>
-  <div aria-live="polite" role="status">
-    {% if notice %}<p class="mt-2 font-medium text-green-900" data-testid="stock-notice"><span aria-hidden="true">&#10003;</span> {{ notice }}</p>{% endif %}
-  </div>
+<section class="mt-6" aria-labelledby="stock-heading" data-testid="stock-section">
+  <h2 id="stock-heading" tabindex="-1" class="text-xl font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-700">Stock</h2>
 
   <p class="mt-2 flex flex-wrap items-center gap-x-6 gap-y-1" data-testid="stock-totals">
     <span>On hand: <strong class="font-mono" data-testid="on-hand">{{ row.on_hand }}</strong></span>
@@ -40,7 +37,7 @@
 
   <div class="mt-4 grid gap-6 lg:grid-cols-3">
     <form method="post" action="{% url 'inventory:part_stock_receive' part.pk %}" data-testid="receive-form" novalidate
-          hx-post="{% url 'inventory:part_stock_receive' part.pk %}" hx-target="#stock-section" hx-swap="outerHTML">
+          hx-post="{% url 'inventory:part_stock_receive' part.pk %}" hx-target="#stock-region" hx-swap="innerHTML">
       {% csrf_token %}
       <h3 class="font-medium">Receive</h3>
       {% include "inventory/catalog/_form_errors.html" with form=receive_form %}
@@ -49,7 +46,7 @@
     </form>
     {% if items %}
     <form method="post" action="{% url 'inventory:part_stock_adjust' part.pk %}" data-testid="adjust-form" novalidate
-          hx-post="{% url 'inventory:part_stock_adjust' part.pk %}" hx-target="#stock-section" hx-swap="outerHTML">
+          hx-post="{% url 'inventory:part_stock_adjust' part.pk %}" hx-target="#stock-region" hx-swap="innerHTML">
       {% csrf_token %}
       <h3 class="font-medium">Adjust</h3>
       {% include "inventory/catalog/_form_errors.html" with form=adjust_form %}
@@ -57,7 +54,7 @@
       {% include "inventory/catalog/_submit.html" with testid="adjust-submit" label="Adjust" %}
     </form>
     <form method="post" action="{% url 'inventory:part_stock_set' part.pk %}" data-testid="set-form" novalidate
-          hx-post="{% url 'inventory:part_stock_set' part.pk %}" hx-target="#stock-section" hx-swap="outerHTML">
+          hx-post="{% url 'inventory:part_stock_set' part.pk %}" hx-target="#stock-region" hx-swap="innerHTML">
       {% csrf_token %}
       <h3 class="font-medium">Recount</h3>
       {% include "inventory/catalog/_form_errors.html" with form=set_form %}

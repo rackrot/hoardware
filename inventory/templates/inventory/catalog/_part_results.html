@@ -1,4 +1,4 @@
-<p class="text-sm text-stone-700" data-testid="result-count">{{ page.paginator.count }} part{{ page.paginator.count|pluralize }}</p>
+{% if oob %}<span id="result-count" hx-swap-oob="true">{{ page.paginator.count }} part{{ page.paginator.count|pluralize }}</span>{% endif %}
 {% if rows %}
 <table role="table" class="mt-2 block w-full md:table" data-testid="part-table">
   <thead role="rowgroup" class="hidden bg-stone-100 text-left md:table-header-group">
@@ -14,12 +14,12 @@
   <tbody role="rowgroup" class="block md:table-row-group">
     {% for row in rows %}
     <tr role="row" data-testid="part-row" class="mb-3 grid grid-cols-[4rem_1fr] gap-x-3 rounded border border-stone-300 bg-white p-3 md:mb-0 md:table-row md:rounded-none md:border-0 md:border-b md:p-0">
-      <td role="cell" class="row-span-4 md:table-cell md:p-2"><img src="/photos/part/{{ row.part.pk }}/thumb/" loading="lazy" alt="" width="64" height="64" class="size-16 rounded object-cover"></td>
-      <td role="cell" class="font-medium md:table-cell md:p-2"><a href="{% url 'inventory:part_detail' row.part.pk %}" data-testid="part-link" class="underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-700">{{ row.part.name }}</a></td>
-      <td role="cell" class="text-stone-700 md:table-cell md:p-2">{{ row.part.category.name }}</td>
-      <td role="cell" class="font-mono md:table-cell md:p-2" data-testid="part-on-hand"><span class="md:hidden">On hand: </span>{{ row.on_hand }}</td>
-      <td role="cell" class="font-mono md:table-cell md:p-2" data-testid="part-available"><span class="md:hidden">Available: </span>{{ row.available }}</td>
-      <td role="cell" class="md:table-cell md:p-2">{% if row.low %}{% include "inventory/catalog/_low_stock.html" %}{% endif %}</td>
+      <td role="cell" class="row-span-5 md:table-cell md:p-2"><img src="/photos/part/{{ row.part.pk }}/thumb/" loading="lazy" alt="" width="64" height="64" class="size-16 rounded object-cover"></td>
+      <td role="cell" class="col-start-2 min-w-0 break-words font-medium md:table-cell md:p-2"><a href="{% url 'inventory:part_detail' row.part.pk %}" data-testid="part-link" class="underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-700">{{ row.part.name }}</a></td>
+      <td role="cell" class="col-start-2 min-w-0 break-words text-stone-700 md:table-cell md:p-2">{{ row.part.category.name }}</td>
+      <td role="cell" class="col-start-2 font-mono md:table-cell md:p-2" data-testid="part-on-hand"><span class="md:hidden">On hand: </span>{{ row.on_hand }}</td>
+      <td role="cell" class="col-start-2 font-mono md:table-cell md:p-2" data-testid="part-available"><span class="md:hidden">Available: </span>{{ row.available }}</td>
+      <td role="cell" class="col-start-2 md:table-cell md:p-2">{% if row.low %}{% include "inventory/catalog/_low_stock.html" %}{% endif %}</td>
     </tr>
     {% endfor %}
   </tbody>
