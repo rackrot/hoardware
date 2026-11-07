@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 
+import pytest
 from mcp.server import MCPServer
 from starlette.testclient import TestClient
 
@@ -67,3 +68,50 @@ def test_each_tool_call_closes_old_connections_once(client, monkeypatch):
         call_tool(client, "whoami")
 
     assert len(calls) == 5
+
+
+def test_bad_host_is_421(client):
+    response = rpc(client, "tools/list", headers={"Host": "evil.example"})
+    assert response.status_code == 421
+
+
+def test_bad_origin_is_403(client):
+    response = rpc(client, "tools/list", headers={"Origin": "http://evil.example"})
+    assert response.status_code == 403
+
+
+@pytest.mark.parametrize("path", ["/mcp/", "/mcpfoo", "/mcp/x"])
+def test_near_miss_paths_reach_django(client, path):
+    response = client.post(path, json={})
+    assert (response.status_code, response.text) == (200, "django")
+
+
+def test_registry_cleans_up_when_tool_raises(monkeypatch):
+    calls = []
+    monkeypatch.setattr(registry, "close_old_connections", lambda: calls.append(1))
+    tool = registry.make_tool_decorator(MCPServer("x"))
+
+    @tool(write=False)
+    def boom():
+        raise RuntimeError
+
+    with pytest.raises(RuntimeError):
+        boom()
+    assert calls == [1]
+
+
+def test_async_tools_are_rejected():
+    tool = registry.make_tool_decorator(MCPServer("x"))
+
+    async def nope(): ...
+
+    with pytest.raises(TypeError):
+        tool(write=False)(nope)
+
+
+def test_placeholder_verify_rejects_every_token():
+    from config.asgi import application
+
+    for token in ("token-a", "", "anything"):
+        response = rpc(TestClient(application), "tools/list", bearer=token)
+        assert response.status_code == 401

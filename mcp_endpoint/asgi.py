@@ -11,6 +11,9 @@ from mcp_endpoint.server import server
 # json_response=False, stateless_http=False, event_store=None, retry_interval=None,
 # max_request_body_size=4194304, session_idle_timeout=1800, max_sessions=10000,
 # transport_security=None, host='127.0.0.1'). The plan's argument names match.
+# ALLOWED_HOSTS wildcard entries ('*', '.example.com') are copied literally into the
+# allowed hosts/origins, so they do not match and the SDK answers 421 on /mcp: list
+# exact hostnames. The MCP URL must be exactly /mcp (no trailing slash).
 
 
 def settings_from_django() -> TransportSecuritySettings:

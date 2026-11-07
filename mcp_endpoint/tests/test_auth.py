@@ -1,3 +1,5 @@
+import asyncio
+
 import pytest
 
 from mcp_endpoint import auth
@@ -34,3 +36,17 @@ def test_verify_cleans_up_connections_even_when_it_raises(monkeypatch):
     with pytest.raises(RuntimeError):
         auth.BearerAuth(None, boom)._verify_and_cleanup("x")
     assert calls == [1]
+
+
+def test_actor_is_reset_after_app_raises():
+    from audit.context import SYSTEM_ACTOR, actor
+    from mcp_endpoint.tests.conftest import ACTORS
+
+    async def app(scope, receive, send):
+        raise RuntimeError
+
+    mw = auth.BearerAuth(app, ACTORS.get)
+    scope = {"type": "http", "headers": [(b"authorization", b"Bearer token-a")]}
+    with pytest.raises(RuntimeError):
+        asyncio.run(mw(scope, None, None))
+    assert actor() is SYSTEM_ACTOR

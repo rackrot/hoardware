@@ -56,9 +56,13 @@ def client(test_server):
 
 
 def rpc(
-    client, method: str, params: dict | None = None, bearer: str | None = "token-a"
+    client,
+    method: str,
+    params: dict | None = None,
+    bearer: str | None = "token-a",
+    headers: dict | None = None,
 ):
-    headers = dict(HEADERS)
+    headers = {**HEADERS, **(headers or {})}
     if bearer:
         headers["Authorization"] = f"Bearer {bearer}"
     body = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}}
