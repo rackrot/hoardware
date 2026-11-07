@@ -31,3 +31,6 @@ blob-report/
 
 # Local settings override (config/settings/local.py)
 config/settings/local.py
+
+# collectstatic output
+staticfiles/

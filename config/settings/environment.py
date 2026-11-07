@@ -22,6 +22,11 @@ def env_list(name: str, default: list[str]) -> list[str]:
 
 DEBUG = env_bool("DJANGO_DEBUG", DEBUG)  # noqa: F821
 
+# In development WhiteNoise reads straight from app static dirs, so no collectstatic is needed.
+# Outside DEBUG it serves only what collectstatic put in STATIC_ROOT.
+WHITENOISE_USE_FINDERS = DEBUG
+WHITENOISE_AUTOREFRESH = DEBUG
+
 # The fallback key only exists so a fresh checkout runs; never use it outside development.
 SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", "")
 if not SECRET_KEY:

@@ -12,6 +12,8 @@ DB_NAME = "db.sqlite3"
 
 INSTALLED_APPS = [
     "django.contrib.contenttypes",
+    # Must come before staticfiles so runserver serves static files through WhiteNoise.
+    "whitenoise.runserver_nostatic",
     "django.contrib.staticfiles",
     "tailwind",
     "theme",
@@ -21,6 +23,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
+    "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
@@ -60,5 +63,10 @@ USE_I18N = True
 USE_TZ = True
 
 STATIC_URL = "static/"
+STATIC_ROOT = BASE_DIR / "staticfiles"
+STORAGES = {
+    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+    "staticfiles": {"BACKEND": "whitenoise.storage.CompressedStaticFilesStorage"},
+}
 
 TAILWIND_APP_NAME = "theme"
