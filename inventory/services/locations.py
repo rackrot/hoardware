@@ -20,6 +20,12 @@ def _fresh(loc: Location) -> Location:
     return Location.objects.get(pk=loc.pk)
 
 
+def _check_depth(parent: Location | None) -> None:
+    """The new row's id is unknown until insert; reserve room for 20 digits and a slash."""
+    if len(parent.path if parent else "/") + 21 > _MAX_PATH:
+        raise InvalidMove("Locations are nested too deeply.")
+
+
 def _save(loc: Location) -> None:
     loc.full_clean()
     loc.save()
@@ -29,7 +35,9 @@ def _save(loc: Location) -> None:
 def create_location(name: str, parent: Location | None = None) -> Location:
     with audit_action("location.create", name) as a:
         a.require_write()
-        loc = Location(name=name, parent=_fresh(parent) if parent else None)
+        parent = _fresh(parent) if parent else None
+        _check_depth(parent)
+        loc = Location(name=name, parent=parent)
         _save(loc)
         a.created(loc)
         return loc
@@ -96,6 +104,7 @@ def ensure_path(names: list[str]) -> Location:
         for name in names:
             loc = Location.objects.filter(parent=parent, name=name).first()
             if loc is None:
+                _check_depth(parent)
                 loc = Location(name=name, parent=parent)
                 _save(loc)
                 a.created(loc)

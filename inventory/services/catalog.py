@@ -106,6 +106,8 @@ def add_attribute(
     with audit_action("attribute.add", f"{category.name}: {key}") as a:
         a.require_write()
         category = _fresh(category)
+        if category.attribute_definitions.filter(key=key).exists():
+            raise ValidationError({"key": "Attribute with this key already exists."})
         # Values left behind by a deleted definition would come back with this one and may
         # not fit the new type, so the key stays retired until they are gone.
         if _parts_with_value(category, key).exists():
@@ -144,9 +146,10 @@ def update_attribute(
         if type is not None:
             defn.type = type
         if choices is not None or type is not None:
-            defn.choices = _clean_choices(
-                defn.type, defn.choices if choices is None else choices
-            )
+            base = defn.choices if choices is None else choices
+            if choices is None and defn.type != AttributeDefinition.Type.CHOICE:
+                base = []
+            defn.choices = _clean_choices(defn.type, base)
         if choices is not None and defn.type == AttributeDefinition.Type.CHOICE:
             stored = {part.attributes[defn.key] for part in parts.only("attributes")}
             if stored - set(defn.choices):
@@ -161,7 +164,11 @@ def update_attribute(
 
 @transaction.atomic
 def delete_attribute(defn: AttributeDefinition) -> None:
-    """Stored values stay in `PartType.attributes`, hidden until the key is retired."""
+    """Stored values stay in `PartType.attributes`, hidden.
+
+    The retired key stays blocked for `add_attribute` while any part still stores a hidden
+    value for it (accepted v1 limit).
+    """
     with audit_action("attribute.delete", f"{defn.category.name}: {defn.key}") as a:
         a.require_write()
         defn = _fresh(defn)
@@ -218,11 +225,11 @@ def create_part_type(
 def update_part_type(part: PartType, **fields: Any) -> PartType:
     """Update the given fields. `attributes` replaces the visible keys only: values stored
     under a deleted definition are kept, and sending such a key is rejected as unknown."""
-    unknown = fields.keys() - _PART_FIELDS
-    if unknown:
-        raise TypeError(f"unknown part fields: {sorted(unknown)}")
     with audit_action("part.update", part.name) as a:
         a.require_write()
+        unknown = fields.keys() - _PART_FIELDS
+        if unknown:
+            raise TypeError(f"unknown part fields: {sorted(unknown)}")
         part = _fresh(part)
         a.track(part)
         changes_lock = any(

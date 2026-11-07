@@ -135,3 +135,42 @@ def test_read_only_actor_refused_by_every_function() -> None:
     assert AuditEvent.objects.count() == n
     root.refresh_from_db()
     assert Location.objects.count() == rows
+
+
+def deep_chain(depth: int) -> Location:
+    loc = None
+    for i in range(depth):
+        loc = locations.create_location(f"d{i}", loc)
+    return loc
+
+
+def test_depth_guard_on_create_ensure_path_and_move() -> None:
+    leaf = deep_chain(1)
+    while len(leaf.path) + 21 <= 255:
+        leaf = locations.create_location("n", leaf)
+    before = Location.objects.count()
+    with pytest.raises(catalog.InvalidMove):
+        locations.create_location("too deep", leaf)
+    with pytest.raises(catalog.InvalidMove):
+        locations.ensure_path(["a", "b"] + ["c"] * 120)
+    assert Location.objects.count() == before  # the whole call rolled back
+
+    # moving a subtree under the deep leaf would overflow the path
+    shallow = locations.create_location("top")
+    kid = shallow
+    for _ in range(15):
+        kid = locations.create_location("kid", kid)
+    with pytest.raises(catalog.InvalidMove):
+        locations.move_location(shallow, leaf)
+    shallow.refresh_from_db()
+    assert shallow.parent_id is None
+
+
+def test_move_onto_same_named_root_refused() -> None:
+    root = locations.create_location("Shop")
+    child = locations.create_location("Garage", root)
+    locations.create_location("Garage")
+    with pytest.raises(ValidationError):
+        locations.move_location(child, None)
+    child.refresh_from_db()
+    assert child.parent_id == root.pk

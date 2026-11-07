@@ -1,17 +1,18 @@
 import pytest
 from django.core.exceptions import PermissionDenied, ValidationError
+from django.utils import timezone
 
 from audit.context import ActorContext, use_actor
-from audit.models import AuditEvent
+from audit.models import AuditChange, AuditEvent
 from inventory.models import AttributeDefinition, PartType
 from inventory.services import catalog
 from inventory.tests.factories import (
     make_category,
-    make_location,
     make_part,
     make_photo,
     make_stock,
 )
+from projects.models import Project, ProjectLine
 
 pytestmark = pytest.mark.django_db
 
@@ -148,8 +149,6 @@ def test_category_delete_refused_while_it_has_part_types() -> None:
 
 
 def test_part_delete_refused_when_in_use() -> None:
-    from projects.models import Project, ProjectLine
-
     stocked = make_part()
     make_stock(stocked, quantity=0)
     with pytest.raises(catalog.InUse):
@@ -166,8 +165,6 @@ def test_part_delete_refused_when_in_use() -> None:
     with pytest.raises(catalog.InUse):
         catalog.delete_part_type(photographed)
     assert PartType.objects.filter(pk=photographed.pk).exists()
-
-    from django.utils import timezone
 
     photo.removed_at = timezone.now()
     photo.save()
@@ -198,4 +195,42 @@ def test_read_only_actor_refused_by_every_function() -> None:
             with pytest.raises(PermissionDenied):
                 call()
     assert not events()
-    assert make_location().pk  # fixtures still usable; nothing was written above
+
+
+def test_read_only_actor_gets_permission_denied_before_field_errors() -> None:
+    part = make_part()
+    with use_actor(READ_ONLY), pytest.raises(PermissionDenied):
+        catalog.update_part_type(part, bogus=1)
+    with pytest.raises(TypeError):
+        catalog.update_part_type(part, bogus=1)
+
+
+def test_attribute_type_change_resets_choices() -> None:
+    cat = make_category()
+    defn = catalog.add_attribute(cat, "kind", "Kind", Type.CHOICE, ["a", "b"])
+    defn = catalog.update_attribute(defn, type=Type.TEXT)
+    assert (defn.type, defn.choices) == (Type.TEXT, [])
+    with pytest.raises(ValidationError):
+        catalog.update_attribute(defn, type=Type.CHOICE)
+    defn = catalog.update_attribute(defn, type=Type.CHOICE, choices=["x"])
+    assert (defn.type, defn.choices) == (Type.CHOICE, ["x"])
+
+
+def test_add_attribute_duplicate_live_key_is_a_validation_error() -> None:
+    cat = make_category()
+    catalog.add_attribute(cat, "k", "K", Type.TEXT)
+    with pytest.raises(ValidationError) as exc:
+        catalog.add_attribute(cat, "k", "K2", Type.TEXT)
+    assert "key" in exc.value.message_dict
+
+
+def test_category_delete_event_records_deleted_definitions() -> None:
+    cat = make_category("Gone")
+    defn = catalog.add_attribute(cat, "k", "K", Type.TEXT)
+    catalog.delete_category(cat)
+    event = AuditEvent.objects.get(action="category.delete")
+    deletes = {c.model: c for c in event.changes.filter(op=AuditChange.Op.DELETE)}
+    assert deletes["inventory.AttributeDefinition"].object_id == str(defn.pk)
+    assert deletes["inventory.AttributeDefinition"].before["key"] == "k"
+    assert deletes["inventory.Category"].before["name"] == "Gone"
+    assert all(c.after is None for c in deletes.values())
