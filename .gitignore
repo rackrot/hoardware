@@ -34,3 +34,7 @@ config/settings/local.py
 
 # collectstatic output
 staticfiles/
+
+# Runtime state
+var/
+media/

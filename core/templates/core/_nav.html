@@ -1,0 +1,22 @@
+<nav class="border-b border-gray-200 bg-white" aria-label="Main">
+  <ul class="container mx-auto flex flex-wrap items-center gap-4 px-8 py-3">
+    <li><a href="/" data-testid="nav-home">Home</a></li>
+    <li><a href="/catalog/" data-testid="nav-catalog">Catalog</a></li>
+    <li><a href="/locations/" data-testid="nav-locations">Locations</a></li>
+    <li><a href="/projects/" data-testid="nav-projects">Projects</a></li>
+    <li><a href="/shopping/" data-testid="nav-shopping">Shopping</a></li>
+    <li><a href="/labels/" data-testid="nav-labels">Labels</a></li>
+    <li><a href="/scan/" data-testid="nav-scan">Scan</a></li>
+    <li><a href="/data/" data-testid="nav-data">Data</a></li>
+    <li><a href="/audit/" data-testid="nav-audit">Audit</a></li>
+    <li><a href="/accounts/tokens/" data-testid="nav-tokens">Tokens</a></li>
+    {% if user.is_authenticated %}
+    <li class="ml-auto">
+      <form method="post" action="/accounts/logout/">
+        {% csrf_token %}
+        <button type="submit" data-testid="nav-logout">Log out</button>
+      </form>
+    </li>
+    {% endif %}
+  </ul>
+</nav>

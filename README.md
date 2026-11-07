@@ -43,6 +43,17 @@ Settings read these environment variables; `.env.example` lists them. Django doe
 | `DJANGO_SECRET_KEY` | insecure dev key | Required when debug is off. |
 | `DJANGO_ALLOWED_HOSTS` | `localhost,127.0.0.1,[::1]` | Comma-separated host names. |
 | `DJANGO_DB_NAME` | `db.sqlite3` | SQLite file, relative to the repo root. |
+| `DJANGO_MEDIA_ROOT` | `media` | Uploaded photos, relative to the repo root (absolute overrides). |
+| `HOARDWARE_BASE_URL` | empty | Public base URL for QR labels. |
+| `HOARDWARE_CURRENCY` | `USD` | Currency for part prices. |
+| `HOARDWARE_PHOTO_*` | see `.env.example` | Photo size, count and purge limits. |
+
+## Deploy notes
+
+- Run `uv run python manage.py collectstatic --noinput` on every deploy; WhiteNoise serves only `STATIC_ROOT`.
+- Serve with `uv run uvicorn config.asgi:application` (required for `/mcp`; `runserver` is WSGI only).
+- Back up `DJANGO_MEDIA_ROOT` together with the SQLite database and restore both from the same moment.
+- Set `DJANGO_MEDIA_ROOT` and `DJANGO_DB_NAME` to persistent paths.
 
 ## Development
 

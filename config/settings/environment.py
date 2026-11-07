@@ -1,5 +1,6 @@
 """Environment-driven overrides: secrets and deployment switches."""
 
+import importlib.util
 import os
 
 
@@ -40,3 +41,32 @@ DATABASES["default"]["NAME"] = BASE_DIR / os.environ.get(  # noqa: F821
     "DJANGO_DB_NAME",
     DB_NAME,  # noqa: F821
 )
+
+HOARDWARE_BASE_URL = os.environ.get("HOARDWARE_BASE_URL", HOARDWARE_BASE_URL)  # noqa: F821
+HOARDWARE_CURRENCY = os.environ.get("HOARDWARE_CURRENCY", HOARDWARE_CURRENCY)  # noqa: F821
+
+# Uploaded photos live here (outside STATIC_ROOT). There is deliberately no MEDIA_URL
+# and no media route: photos are served only by authenticated views.
+MEDIA_ROOT = BASE_DIR / os.environ.get("DJANGO_MEDIA_ROOT", "media")  # noqa: F821
+
+# Photo limits (docs/PLAN.md 2.7), each overridable from an env var of the same name.
+HOARDWARE_PHOTO_MAX_BYTES = int(
+    os.environ.get("HOARDWARE_PHOTO_MAX_BYTES", 10 * 1024 * 1024)
+)
+HOARDWARE_PHOTO_MAX_SIDE = int(os.environ.get("HOARDWARE_PHOTO_MAX_SIDE", 8000))
+HOARDWARE_PHOTO_MAX_PIXELS = int(
+    os.environ.get("HOARDWARE_PHOTO_MAX_PIXELS", 50_000_000)
+)
+HOARDWARE_PHOTO_MAX_PER_PART = int(os.environ.get("HOARDWARE_PHOTO_MAX_PER_PART", 8))
+HOARDWARE_PHOTO_STORE_SIDE = int(os.environ.get("HOARDWARE_PHOTO_STORE_SIDE", 2048))
+HOARDWARE_PHOTO_THUMB_SIDE = int(os.environ.get("HOARDWARE_PHOTO_THUMB_SIDE", 320))
+HOARDWARE_PHOTO_PURGE_DAYS = int(os.environ.get("HOARDWARE_PHOTO_PURGE_DAYS", 30))
+
+# Debug toolbar is a dev-only dependency; enable it only when installed.
+if DEBUG and importlib.util.find_spec("debug_toolbar"):
+    INSTALLED_APPS.append("debug_toolbar")  # noqa: F821
+    MIDDLEWARE.insert(  # noqa: F821
+        MIDDLEWARE.index("whitenoise.middleware.WhiteNoiseMiddleware") + 1,  # noqa: F821
+        "debug_toolbar.middleware.DebugToolbarMiddleware",
+    )
+    INTERNAL_IPS = ["127.0.0.1"]

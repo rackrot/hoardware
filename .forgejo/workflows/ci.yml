@@ -31,7 +31,7 @@ jobs:
       - run: uv run ruff format --check
       - run: uv run python manage.py check
       - run: uv run python manage.py makemigrations --check --dry-run
-      - run: uv run pytest core
+      - run: uv run pytest -m "not e2e"
 
   e2e:
     runs-on: docker
@@ -52,6 +52,7 @@ jobs:
 
       - run: uv run python manage.py tailwind install
       - run: uv run python manage.py tailwind build
+      - run: uv run python manage.py collectstatic --noinput
 
       - run: uv run playwright install --with-deps chromium
       - run: uv run pytest tests/e2e

@@ -11,13 +11,17 @@ run = "uv run python manage.py runserver"
 description = "Install Tailwind dependencies and watch CSS"
 run = ["uv run python manage.py tailwind install", "uv run python manage.py tailwind dev"]
 
+[tasks.serve]
+description = "Serve over ASGI (required for /mcp)"
+run = "uv run uvicorn config.asgi:application --reload"
+
 [tasks.test]
 description = "Run the unit tests"
-run = "uv run pytest core"
+run = "uv run pytest -m \"not e2e\""
 
 [tasks.e2e]
 description = "Build CSS and run the Playwright tests"
-run = ["uv run python manage.py tailwind build", "uv run pytest tests/e2e"]
+run = ["uv run python manage.py tailwind build", "uv run python manage.py collectstatic --noinput", "uv run pytest tests/e2e"]
 
 [tasks.lint]
 description = "Lint and check formatting"
