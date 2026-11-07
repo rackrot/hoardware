@@ -10,8 +10,8 @@
   <p data-testid="import-applied">Imported: {{ counts.create }} created, {{ counts.update }} updated, {{ counts.unchanged }} unchanged, {{ counts.skip }} skipped.</p>
   {% elif can_confirm %}
   <p>Nothing is saved yet. This import would create {{ counts.create }}, update {{ counts.update }}, leave {{ counts.unchanged }} unchanged and skip {{ counts.skip }}.
-  {% if plan.new_categories %}It creates {{ plan.new_categories|length }} new categor{{ plan.new_categories|length|pluralize:"y,ies" }}.{% endif %}
-  {% if plan.new_attributes %}It creates {{ plan.new_attributes|length }} new attribute{{ plan.new_attributes|length|pluralize }}.{% endif %}</p>
+  {% if plan.new_categories %}It creates {{ plan.new_categories|length }} new categor{{ plan.new_categories|length|pluralize:"y,ies" }}, with text attributes.{% endif %}
+  {% if plan.new_attributes %}It creates {{ plan.new_attributes|length }} new text attribute{{ plan.new_attributes|length|pluralize }}.{% endif %}</p>
   {% else %}
   <p data-testid="import-nothing">Nothing to import: every row already matches the database or is skipped.</p>
   {% endif %}

@@ -23,8 +23,8 @@
   <h2 id="import-heading" class="text-lg font-semibold">Import</h2>
   <p class="mt-2 text-sm">Upload a UTF-8 CSV (up to {{ max_mb }} MB and {{ max_rows }} rows). You see a preview first and nothing is saved until you confirm. An import is all or nothing and is recorded as one audit event.</p>
   <ul class="mt-2 list-disc pl-6 text-sm">
-    <li>parts.csv: <code>category, name, unit, tracked_individually, min_stock, supplier_url, price, notes</code> and optional <code>attr:&lt;key&gt;</code> columns. Parts are matched by category and name; unknown categories and attributes are created.</li>
-    <li>stock.csv: <code>category, part, location_path, quantity, label, code</code>. A row with a known <code>code</code> sets that stock row to the stated quantity. A row without one adds the quantity to the part at that location, so importing the same file twice adds twice. Missing locations are created; separate path levels with <code>&gt;</code>.</li>
+    <li>parts.csv: <code>category, name, unit, tracked_individually, min_stock, supplier_url, price, notes</code> and optional <code>attr:&lt;key&gt;</code> columns. Parts are matched by category and name; unknown categories and attributes are created, and their attributes are created as text attributes.</li>
+    <li>stock.csv: <code>category, part, location_path, quantity, label, code</code>. A row with a known <code>code</code> sets that stock row to the stated quantity. A row without a code (or with a code that is not in the database) creates a new stock row, but is refused if the part already has stock at that location: use the code column from an export, or adjust stock in the UI. Missing locations are created; separate path levels with <code>&gt;</code>.</li>
   </ul>
   <form method="post" action="{% url 'inventory:data_import' %}" enctype="multipart/form-data" class="mt-4 flex flex-wrap items-end gap-4">
     {% csrf_token %}

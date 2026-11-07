@@ -166,18 +166,36 @@ def test_known_code_sets_quantity_and_unknown_code_adds(shop):
     shop["bolt"].refresh_from_db()
     assert shop["bolt"].on_hand == 55
 
-    # No code: adds to the existing lot instead of replacing it.
-    run(
-        "stock",
-        to_bytes(
-            [
-                csvio.STOCK_COLUMNS,
-                ["Fasteners", "bolt m3", "Shop > Shelf 2 > Bin A3", "5", "", ""],
-            ]
-        ),
+    call_command("verify_stock")
+
+
+def test_codeless_rows_may_only_create_new_lots(shop):
+    merge = to_bytes(
+        [
+            csvio.STOCK_COLUMNS,
+            ["Fasteners", "bolt m3", "Shop > Shelf 2 > Bin A3", "5", "", ""],
+        ]
     )
-    item.refresh_from_db()
-    assert item.quantity == 60
+    plan = csvio.plan_import(merge, "stock")
+    assert plan.errors[0].line == 2 and "code column" in plan.errors[0].text
+    with pytest.raises(csvio.ImportConflict):
+        run("stock", merge)
+    unknown_code = merge.replace(b",,\r\n", b",,NOSUCHCODE\r\n")
+    assert csvio.plan_import(unknown_code, "stock").errors
+
+    # A new location is fine, but a second codeless row for the same new lot is not.
+    fresh = ["Fasteners", "Bolt M3", "Shop > Shelf 9", "5", "", ""]
+    assert csvio.plan_import(to_bytes([csvio.STOCK_COLUMNS, fresh]), "stock").ok
+    twice = csvio.plan_import(to_bytes([csvio.STOCK_COLUMNS, fresh, fresh]), "stock")
+    assert [e.line for e in twice.errors] == [3]
+    run("stock", to_bytes([csvio.STOCK_COLUMNS, fresh]))
+    assert StockItem.objects.get(location__name="Shelf 9").quantity == 5
+    assert (
+        StockItem.objects.get(part_type=shop["bolt"], location=shop["bin"]).quantity
+        == 40
+    )
+    # Running the same codeless file again would double it, so it is refused now.
+    assert csvio.plan_import(to_bytes([csvio.STOCK_COLUMNS, fresh]), "stock").errors
     call_command("verify_stock")
 
 
@@ -454,13 +472,17 @@ def test_tracked_parts_get_one_instance_per_row(shop):
     call_command("verify_stock")
 
 
-def test_service_refusal_during_apply_rolls_everything_back(shop):
-    bolt = shop["bolt"]
+def reserve(part, amount):
     project = Project.objects.create(name="Build")
     ProjectLine.objects.create(
-        project=project, part_type=bolt, quantity=30, reserved=30
+        project=project, part_type=part, quantity=amount, reserved=amount
     )
-    PartType.objects.filter(pk=bolt.pk).update(reserved=30)
+    PartType.objects.filter(pk=part.pk).update(reserved=amount)
+
+
+def test_reducing_below_reserved_is_reported_at_preview_and_writes_nothing(shop):
+    bolt = shop["bolt"]
+    reserve(bolt, 30)
     rows = parsed(csvio.export_stock())
     for row in rows[1:]:
         if row[1] == "Bolt M3":
@@ -468,14 +490,30 @@ def test_service_refusal_during_apply_rolls_everything_back(shop):
         elif row[1] == "Wire":
             row[3] = "99"
     data = to_bytes(rows)
+    plan = csvio.plan_import(data, "stock")
+    assert "reserved" in plan.errors[0].text
     events = AuditEvent.objects.count()
     with pytest.raises(csvio.ImportConflict) as exc:
         run("stock", data)
-    assert "Build" in exc.value.errors[0].text
     assert exc.value.errors[0].line >= 2
     assert StockItem.objects.get(part_type=shop["wire"]).quantity == 12_500
     assert AuditEvent.objects.count() == events
     call_command("verify_stock")
+
+
+def test_reserved_check_counts_the_parts_other_lots(shop):
+    bolt = shop["bolt"]
+    stock.receive(bolt, locations.ensure_path(["Shop", "Shelf 1"]), 20)  # 60 in total
+    reserve(bolt, 30)
+    rows = parsed(csvio.export_stock())
+    for row in rows[1:]:
+        if row[1] == "Bolt M3" and row[2].endswith("Bin A3"):
+            row[3] = "10"  # 10 + 20 = 30: exactly the reserved amount
+    assert csvio.plan_import(to_bytes(rows), "stock").ok
+    for row in rows[1:]:
+        if row[1] == "Bolt M3" and row[2].endswith("Bin A3"):
+            row[3] = "9"
+    assert csvio.plan_import(to_bytes(rows), "stock").errors
 
 
 def test_stale_preview_is_refused_at_apply_time(shop):
@@ -524,3 +562,62 @@ def test_exports_cover_locations_and_project_lines(shop):
 def test_part_export_has_no_photo_columns(shop):
     make_photo(shop["bolt"])
     assert not [c for c in parsed(csvio.export_parts())[0] if "photo" in c.lower()]
+
+
+WEIRD = ["'=weird", "'-5", "'+x", " =1+1", "\n=1+1", "''@x", "' =1+1", "=1+1", "'plain"]
+
+
+def test_escaping_is_invertible_for_names_notes_and_text_attributes(db):
+    cat = catalog.create_category("Odd")
+    catalog.add_attribute(cat, "tag", "Tag", "text")
+    for value in WEIRD:
+        catalog.create_part_type(
+            cat, value, "count", {"tag": value.strip()}, notes=value
+        )
+    rows = list(csvio.export_parts())
+    for row in rows[1:]:
+        assert not row[1].startswith(("=", "+", "-", "@"))  # nothing is a live formula
+    data = exported(iter(rows))
+    plan = csvio.plan_import(data, "parts")
+    assert plan.ok and plan.changes == 0, plan.rows
+    before = snapshot_parts()
+    run("parts", data)
+    assert snapshot_parts() == before
+
+
+def test_escaped_parts_survive_an_empty_database_round_trip(db):
+    cat = catalog.create_category("Odd")
+    for value in WEIRD:
+        catalog.create_part_type(cat, value, "count", {}, notes=value)
+    data = exported(csvio.export_parts())
+    before = snapshot_parts()
+    wipe()
+    run("parts", data)
+    assert snapshot_parts() == before
+
+
+def test_hand_written_apostrophe_formula_is_unescaped(db):
+    run("parts", parts_file("Odd,'=x,count,,,,,'=y"))
+    part = PartType.objects.get()
+    assert part.name == "=x" and part.notes == "=y"
+
+
+def test_changing_rows_are_capped_but_unchanged_rows_are_not(db, monkeypatch):
+    assert csvio.MAX_CHANGES == 2000
+    monkeypatch.setattr(csvio, "MAX_CHANGES", 2)
+    three = parts_file("A,P1,count,,,,,", "A,P2,count,,,,,", "A,P3,count,,,,,")
+    plan = csvio.plan_import(three, "parts")
+    assert not plan.ok and plan.errors[0].line == 0
+    assert (
+        "too many changes" in plan.errors[0].text
+        and "(3, max 2)" in plan.errors[0].text
+    )
+    with pytest.raises(csvio.ImportConflict):
+        csvio.apply_import(three, "parts", expected_sha256=plan.sha256)
+    assert not PartType.objects.exists()
+
+    two = parts_file("A,P1,count,,,,,", "A,P2,count,,,,,")
+    run("parts", two)
+    # P1 and P2 are unchanged now, so a third row is only one change: under the cap.
+    ok = parts_file("A,P1,count,,,,,", "A,P2,count,,,,,", "A,P3,count,,,,,")
+    assert csvio.plan_import(ok, "parts").ok

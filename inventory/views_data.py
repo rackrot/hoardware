@@ -2,7 +2,8 @@
 
 An upload is validated and previewed without writing anything. A valid file is parked under
 `settings.HOARDWARE_IMPORT_DIR` as `<uuid4>.csv`; the session remembers its id, sha256,
-owner and expiry. Confirming consumes that entry first, so a second confirm does nothing,
+owner and expiry. Confirming consumes that entry and claims the file by an atomic rename,
+so a second (even concurrent) confirm does nothing,
 then re-checks everything and applies the file in one transaction (`csvio.apply_import`).
 """
 
@@ -36,7 +37,7 @@ NOT_PENDING = (
     "or replaced by a newer upload. Upload the file again."
 )
 _FILE_NAME = re.compile(
-    r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}\.csv"
+    r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}\.(csv|applying)"
 )
 
 EXPORTS = {
@@ -103,9 +104,9 @@ def _import_dir() -> Path:
     return directory
 
 
-def _preview_path(preview_id: str) -> Path:
+def _preview_path(preview_id: str, suffix: str = "csv") -> Path:
     # Round-tripping through UUID leaves only hex digits and dashes: no path separators.
-    return _import_dir() / f"{uuid.UUID(preview_id)}.csv"
+    return _import_dir() / f"{uuid.UUID(preview_id)}.{suffix}"
 
 
 def _discard(preview_id: str) -> None:
@@ -207,16 +208,37 @@ def _import_preview(request):
     return _report(request, plan, status=200, preview_id=preview_id)
 
 
+def _claim(preview_id: str) -> bytes | None:
+    """Take the preview file for this request alone, or None if someone else already did.
+
+    The rename is atomic, so of two confirms racing on the same session only one gets the
+    file; the other sees FileNotFoundError.
+    """
+    pending_path = _preview_path(preview_id)
+    claimed = _preview_path(preview_id, "applying")
+    try:
+        os.rename(pending_path, claimed)
+    except FileNotFoundError:
+        return None
+    try:
+        return claimed.read_bytes()
+    finally:
+        claimed.unlink(missing_ok=True)
+
+
 def _load_pending(request, pending: dict) -> tuple[bytes | None, str]:
     """The previewed bytes if the session entry is still valid, else `(None, reason)`."""
     if pending.get("user_id") != request.user.pk:
         return None, NOT_PENDING
     if pending.get("expires", 0) < time.time():
+        _discard(str(pending.get("id", "")))
         return None, "The preview expired. Upload the file again."
     try:
-        data = _preview_path(str(pending["id"])).read_bytes()
+        data = _claim(str(pending["id"]))
     except KeyError, ValueError, OSError:
         return None, "The preview file is gone. Upload the file again."
+    if data is None:
+        return None, NOT_PENDING
     return data, ""
 
 
@@ -227,25 +249,22 @@ def import_confirm(request):
         return _index(request, status=422, message=NOT_PENDING)
     # Consume first: whatever happens next, the same preview cannot be confirmed again.
     del request.session[SESSION_KEY]
+    data, reason = _load_pending(request, pending)
+    if data is None:
+        return _index(request, status=422, message=reason)
     try:
-        data, reason = _load_pending(request, pending)
-        if data is None:
-            return _index(request, status=422, message=reason)
-        try:
-            plan = csvio.apply_import(
-                data, pending["kind"], expected_sha256=pending["sha256"]
-            )
-        except csvio.ImportConflict as exc:
-            failed = csvio.ImportPlan(pending["kind"], pending["sha256"], exc.errors)
-            return _report(request, failed, status=422)
-        except PermissionDenied:
-            return _index(request, status=403, message="This session is read-only.")
-        except OperationalError:
-            return _index(
-                request,
-                status=503,
-                message="The database is busy; nothing was imported. Upload the file again.",
-            )
-        return _report(request, plan, status=200, applied=True)
-    finally:
-        _discard(str(pending.get("id", "")))
+        plan = csvio.apply_import(
+            data, pending["kind"], expected_sha256=pending["sha256"]
+        )
+    except csvio.ImportConflict as exc:
+        failed = csvio.ImportPlan(pending["kind"], pending["sha256"], exc.errors)
+        return _report(request, failed, status=422)
+    except PermissionDenied:
+        return _index(request, status=403, message="This session is read-only.")
+    except OperationalError:
+        return _index(
+            request,
+            status=503,
+            message="The database is busy; nothing was imported. Upload the file again.",
+        )
+    return _report(request, plan, status=200, applied=True)

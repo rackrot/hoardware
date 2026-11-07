@@ -303,7 +303,7 @@ def test_oversized_upload_is_stopped_before_parsing(user, import_dir, monkeypatc
     assert stored_files(import_dir) == [] and not PartType.objects.exists()
 
 
-def test_csrf_is_enforced_with_a_form_field_token(user):
+def test_csrf_is_enforced_with_a_form_field_token(user, import_dir):
     client = csrf_client(user)
     url = reverse("inventory:data_import")
     payload = {"kind": "parts"}
@@ -320,6 +320,7 @@ def test_csrf_is_enforced_with_a_form_field_token(user):
         },
     )
     assert bad.status_code == 403
+    assert stored_files(import_dir) == []
     ok = client.post(
         url,
         {
@@ -334,6 +335,7 @@ def test_csrf_is_enforced_with_a_form_field_token(user):
         {"preview": client.session[views_data.SESSION_KEY]["id"]},
     )
     assert forged.status_code == 403
+    assert len(stored_files(import_dir)) == 1  # the preview is still pending, untouched
     assert not PartType.objects.exists()
 
 
@@ -358,3 +360,51 @@ def test_parts_round_trip_through_the_views_keeps_photos(client_logged_in):
 def test_data_page_renders_for_a_logged_in_user(client_logged_in):
     assert client_logged_in.get(reverse("inventory:data_index")).status_code == 200
     assert client_logged_in.post(reverse("inventory:data_index")).status_code == 405
+
+
+def test_confirm_racing_the_same_preview_applies_exactly_once(
+    client_logged_in, import_dir, monkeypatch
+):
+    from django.core.management import call_command
+
+    cat = catalog.create_category("Fasteners")
+    catalog.create_part_type(cat, "Bolt", "count", {})
+    upload(
+        client_logged_in,
+        "category,part,location_path,quantity,label,code\nFasteners,Bolt,Shop > Bin,5,,\n",
+        kind="stock",
+    )
+    pending = client_logged_in.session[views_data.SESSION_KEY]
+    events = AuditEvent.objects.count()
+    second = Client()
+    second.cookies = client_logged_in.cookies  # same session cookie
+    responses = []
+    real = csvio.apply_import
+
+    def racing(*args, **kwargs):
+        # A second confirm arrives while the first is inside apply_import.
+        responses.append(
+            second.post(
+                reverse("inventory:data_import_confirm"), {"preview": pending["id"]}
+            )
+        )
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(csvio, "apply_import", racing)
+    first = confirm(client_logged_in, preview_id=pending["id"])
+    assert first.status_code == 200
+    assert [r.status_code for r in responses] == [422]
+    assert AuditEvent.objects.count() == events + 1
+    assert StockItem.objects.get().quantity == 5
+    assert stored_files(import_dir) == []
+    call_command("verify_stock")
+
+
+def test_expired_purge_also_removes_stale_claimed_files(client_logged_in, import_dir):
+    import_dir.mkdir(parents=True)
+    claimed = import_dir / f"{uuid.uuid4()}.applying"
+    claimed.write_text("x")
+    old = time.time() - 2 * 3600
+    os.utime(claimed, (old, old))
+    upload(client_logged_in, PARTS)
+    assert not claimed.exists()

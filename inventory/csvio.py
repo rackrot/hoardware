@@ -1,6 +1,7 @@
 """CSV import and export (PLAN S12).
 
-Export: every text cell goes through `core.csvsafe.safe_cell`; numbers are formatted by
+Export: every text cell goes through `core.csvsafe.safe_cell` (via `_escape`, which keeps
+the escaping invertible); numbers are formatted by
 `inventory.units` and written as they are. Import: cells are data only (nothing is ever
 evaluated), the file is validated as a whole by `plan_import` (no writes), and
 `apply_import` re-plans inside one transaction and one audit action, then writes through
@@ -23,7 +24,7 @@ from django.db.models.functions import Lower
 
 from audit.context import actor, use_actor
 from audit.recorder import audit_action
-from core.csvsafe import safe_cell
+from core.csvsafe import _LEADING_BLANKS, _TRIGGERS, safe_cell
 from inventory import attributes as attribute_rules
 from inventory.models import (
     AttributeDefinition,
@@ -38,6 +39,7 @@ from projects.models import ProjectLine
 
 MAX_BYTES = 5 * 1024 * 1024
 MAX_ROWS = 20_000
+MAX_CHANGES = 2000  # rows that create or update; bounds the one write transaction
 MAX_COLUMNS = 100
 MAX_CELL_CHARS = 10_000
 MAX_ERRORS = 200  # per-row errors collected before the plan stops looking
@@ -68,7 +70,6 @@ _ATTR_PREFIX = "attr:"
 _SLUG = re.compile(r"[-a-zA-Z0-9_]{1,50}")
 _PRICE = re.compile(r"(\d{1,10})(?:\.(\d{1,6}))?")
 _NUMBER = re.compile(r"-?\d+(\.\d+)?")
-_TRIGGERS = "=+-@\t\r"
 _ASCII_LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
 _MICROS = 10**6
 
@@ -156,9 +157,23 @@ def _ci(text: str) -> str:
     return text.translate(_ASCII_LOWER)
 
 
+def _is_escaped(text: str) -> bool:
+    """True if a leading apostrophe on `text` is an escape (formula trigger follows)."""
+    return text.startswith("'") and text.lstrip("'").lstrip(_LEADING_BLANKS).startswith(
+        _TRIGGERS
+    )
+
+
+def _escape(value: str) -> str:
+    """`safe_cell`, made invertible: text that already looks like an escaped cell gets one
+    more apostrophe, so `_clean` on import removes exactly the one that was added."""
+    text = safe_cell(value)
+    return f"'{value}" if text == value and _is_escaped(value) else text
+
+
 def _number_or_text(value: str) -> str:
     """A plain number is written as is (a leading minus is not a formula); text is escaped."""
-    return value if _NUMBER.fullmatch(value) else safe_cell(value)
+    return value if _NUMBER.fullmatch(value) else _escape(value)
 
 
 def format_price(micros: int) -> str:
@@ -187,7 +202,7 @@ def _attribute_cell(defn: AttributeDefinition | None, value: object) -> str:
         AttributeDefinition.Type.DECIMAL,
     ):
         return _number_or_text(text)
-    return safe_cell(text)
+    return _escape(text)
 
 
 def export_parts() -> Iterator[list[str]]:
@@ -203,16 +218,16 @@ def export_parts() -> Iterator[list[str]]:
     for part in parts.iterator(chunk_size=500):
         defs = by_category.get(part.category_id, {})
         yield [
-            safe_cell(part.category.name),
-            safe_cell(part.name),
+            _escape(part.category.name),
+            _escape(part.name),
             part.unit,
             "true" if part.tracked_individually else "false",
             ""
             if part.min_stock is None
             else format_quantity(part.min_stock, part.unit),
-            safe_cell(part.supplier_url or ""),
+            _escape(part.supplier_url or ""),
             "" if part.price_micros is None else format_price(part.price_micros),
-            safe_cell(part.notes),
+            _escape(part.notes),
             *(_attribute_cell(defs.get(k), part.attributes.get(k)) for k in keys),
         ]
 
@@ -240,11 +255,11 @@ def export_stock() -> Iterator[list[str]]:
     for item in items.iterator(chunk_size=500):
         part = item.part_type
         yield [
-            safe_cell(part.category.name),
-            safe_cell(part.name),
-            safe_cell(_format_path(names_of(item.location))),
+            _escape(part.category.name),
+            _escape(part.name),
+            _escape(_format_path(names_of(item.location))),
             format_quantity(item.quantity, part.unit),
-            safe_cell(item.label),
+            _escape(item.label),
             item.code,
         ]
 
@@ -253,7 +268,7 @@ def export_locations() -> Iterator[list[str]]:
     yield ["location_path", "code"]
     names_of = _path_names()
     for loc in Location.objects.order_by("path", "id").iterator(chunk_size=500):
-        yield [safe_cell(_format_path(names_of(loc))), loc.code]
+        yield [_escape(_format_path(names_of(loc))), loc.code]
 
 
 def export_project_lines() -> Iterator[list[str]]:
@@ -264,10 +279,10 @@ def export_project_lines() -> Iterator[list[str]]:
     for line in lines.iterator(chunk_size=500):
         part = line.part_type
         yield [
-            safe_cell(line.project.name),
+            _escape(line.project.name),
             line.project.status,
-            safe_cell(part.category.name),
-            safe_cell(part.name),
+            _escape(part.category.name),
+            _escape(part.name),
             format_quantity(line.quantity, part.unit),
             format_quantity(line.reserved, part.unit),
             format_quantity(line.consumed, part.unit),
@@ -369,10 +384,9 @@ class _Row:
     @staticmethod
     def _clean(cell: str) -> str:
         text = cell.strip()
-        # Undo the apostrophe safe_cell adds in front of =, +, -, @ so exports round trip.
-        if len(text) > 1 and text[0] == "'" and text[1] in _TRIGGERS:
-            return text[1:]
-        return text
+        # Undo the apostrophe `_escape` added so exports round trip. No re-strip: the
+        # unescaped text may legitimately start with blanks.
+        return text[1:] if _is_escaped(text) else text
 
     def get(self, column: str) -> str | None:
         return self.values.get(column)
@@ -551,14 +565,35 @@ def _split_path(text: str) -> list[str]:
     return names
 
 
+@dataclass
+class _StockState:
+    """Stock rows a stock.csv plan is checked against, updated as rows are planned."""
+
+    items: dict[str, StockItem]  # rows named by a code in the file
+    names_of: Callable[[Location], list[str]]
+    lots: set[tuple[int, tuple[str, ...]]]  # (part id, folded path) with a bulk lot
+    on_hand: dict[int, int]  # running on_hand per part
+    seen_codes: dict[str, int] = field(default_factory=dict)
+
+    @classmethod
+    def load(cls, db: _Catalog, codes: set[str]) -> _StockState:
+        names_of = _path_names()
+        lots = {
+            (item.part_type_id, tuple(_ci(n) for n in names_of(item.location)))
+            for item in StockItem.objects.filter(is_instance=False).select_related(
+                "location"
+            )
+        }
+        items = {
+            i.code: i
+            for i in StockItem.objects.filter(code__in=codes).select_related("location")
+        }
+        on_hand = {p.pk: p.on_hand for p in db.parts.values()}
+        return cls(items, names_of, lots, on_hand)
+
+
 def _plan_stock(
-    plan: ImportPlan,
-    row: _Row,
-    line: int,
-    db: _Catalog,
-    items: dict[str, StockItem],
-    names_of: Callable[[Location], list[str]],
-    seen_codes: dict[str, int],
+    plan: ImportPlan, row: _Row, line: int, db: _Catalog, state: _StockState
 ) -> tuple[str, str]:
     for column in REQUIRED["stock"]:
         if not row.get(column):
@@ -584,16 +619,29 @@ def _plan_stock(
     if len(code) > 20:
         problems.append("code is too long")
     if code:
-        if code in seen_codes:
-            problems.append(f"code {code} already used on line {seen_codes[code]}")
-        seen_codes[code] = line
+        if code in state.seen_codes:
+            problems.append(
+                f"code {code} already used on line {state.seen_codes[code]}"
+            )
+        state.seen_codes[code] = line
     if problems:
         raise ValueError("; ".join(problems))
 
-    item = items.get(code)
+    item = state.items.get(code)
     if item is None:
         if quantity == 0:
             return "skip", "Quantity 0 and no existing row: nothing to add"
+        lot = (part.pk, tuple(_ci(n) for n in path))
+        if not part.tracked_individually:
+            # A codeless row would be added onto the lot, and re-importing the file would
+            # add it again, so only a brand new lot is allowed.
+            if lot in state.lots:
+                raise ValueError(
+                    "this part already has stock at that location (or earlier in this "
+                    "file): add the code column from an export, or adjust stock in the UI"
+                )
+            state.lots.add(lot)
+        state.on_hand[part.pk] += quantity
         plan.ops.append(
             StockOp(line, part.pk, quantity, None, path, row.get("label") or "")
         )
@@ -601,10 +649,18 @@ def _plan_stock(
         return "create", f"Add {format_quantity(quantity, part.unit)} {part.unit}{note}"
     if item.part_type_id != part.pk:
         raise ValueError(f"code {code} belongs to a different part")
-    if [_ci(n) for n in names_of(item.location)] != [_ci(n) for n in path]:
+    if [_ci(n) for n in state.names_of(item.location)] != [_ci(n) for n in path]:
         raise ValueError(f"code {code} is stored in a different location")
     if item.quantity == quantity:
         return "unchanged", f"{format_quantity(quantity, part.unit)} already recorded"
+    remaining = state.on_hand[part.pk] - item.quantity + quantity
+    if quantity < item.quantity and remaining < part.reserved:
+        raise ValueError(
+            f"would leave {format_quantity(remaining, part.unit)} {part.unit} of "
+            f"{part.name}, below the {format_quantity(part.reserved, part.unit)} "
+            "reserved by projects"
+        )
+    state.on_hand[part.pk] = remaining
     plan.ops.append(StockOp(line, part.pk, quantity, item.pk, path, ""))
     return (
         "update",
@@ -626,15 +682,10 @@ def plan_import(data: bytes, kind: str) -> ImportPlan:
 
     db = _Catalog.load()
     seen: dict = {}
-    items: dict[str, StockItem] = {}
-    names_of: Callable[[Location], list[str]] = lambda loc: []  # noqa: E731
+    state: _StockState | None = None
     if kind == "stock":
         codes = {_Row(columns, cells).get("code") or "" for _, cells in rows} - {""}
-        items = {
-            i.code: i
-            for i in StockItem.objects.filter(code__in=codes).select_related("location")
-        }
-        names_of = _path_names()
+        state = _StockState.load(db, codes)
 
     for line, cells in rows:
         row = _Row(columns, cells)
@@ -644,13 +695,24 @@ def plan_import(data: bytes, kind: str) -> ImportPlan:
             if kind == "parts":
                 status, text = _plan_part(plan, row, line, db, seen)
             else:
-                status, text = _plan_stock(plan, row, line, db, items, names_of, seen)
+                status, text = _plan_stock(plan, row, line, db, state)
         except ValueError as exc:
             status, text = "error", str(exc)
         plan.rows.append(RowResult(line, status, text))
         if len(plan.errors) >= MAX_ERRORS:
             plan.truncated = True
             break
+    if not plan.errors and plan.changes > MAX_CHANGES:
+        changes = plan.changes
+        plan = ImportPlan(kind, plan.sha256)
+        plan.rows.append(
+            RowResult(
+                0,
+                "error",
+                f"too many changes in one file ({changes}, max {MAX_CHANGES}): "
+                "split the file",
+            )
+        )
     return plan
 
 
