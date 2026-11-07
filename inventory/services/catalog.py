@@ -1,0 +1,260 @@
+"""Audited writes for categories, attribute definitions and part types (PLAN S5).
+
+Every function runs in its own transaction, refuses a read-only actor first, re-reads the
+rows it changes inside the transaction and tracks them before mutating.
+"""
+
+from typing import Any
+
+from django.core.exceptions import ValidationError
+from django.db import models, transaction
+
+from audit.recorder import audit_action
+from inventory import attributes as attribute_rules
+from inventory.models import AttributeDefinition, Category, PartType
+
+
+class CatalogError(Exception):
+    """A catalog write was refused because of existing data."""
+
+
+class LockedField(CatalogError):
+    """The field can no longer change because stored data depends on it."""
+
+
+class InUse(CatalogError):
+    """The row cannot be deleted because other rows reference it."""
+
+
+class InvalidMove(CatalogError):
+    """A location move would break the tree."""
+
+
+def _fresh[M: models.Model](obj: M) -> M:
+    return type(obj)._base_manager.get(pk=obj.pk)
+
+
+def _save(obj: models.Model) -> None:
+    obj.full_clean()
+    obj.save()
+
+
+def _parts_with_value(category: Category, key: str) -> models.QuerySet[PartType]:
+    return PartType.objects.filter(category=category, attributes__has_key=key)
+
+
+def _clean_choices(type_: str, choices: list[str] | None) -> list[str]:
+    raw = choices or []
+    values = [c.strip() for c in raw if isinstance(c, str) and c.strip()]
+    if len(values) != len(raw) or len(set(values)) != len(values):
+        raise ValidationError({"choices": "choices must be unique, non-empty text"})
+    if type_ == AttributeDefinition.Type.CHOICE and not values:
+        raise ValidationError({"choices": "a choice attribute needs choices"})
+    if type_ != AttributeDefinition.Type.CHOICE and values:
+        raise ValidationError({"choices": "only choice attributes take choices"})
+    return values
+
+
+@transaction.atomic
+def create_category(name: str, description: str = "") -> Category:
+    with audit_action("category.create", name) as a:
+        a.require_write()
+        cat = Category(name=name, description=description)
+        _save(cat)
+        a.created(cat)
+        return cat
+
+
+@transaction.atomic
+def update_category(
+    cat: Category, name: str | None = None, description: str | None = None
+) -> Category:
+    with audit_action("category.update", cat.name) as a:
+        a.require_write()
+        cat = _fresh(cat)
+        a.track(cat)
+        if name is not None:
+            cat.name = name
+        if description is not None:
+            cat.description = description
+        _save(cat)
+        return cat
+
+
+@transaction.atomic
+def delete_category(cat: Category) -> None:
+    with audit_action("category.delete", cat.name) as a:
+        a.require_write()
+        cat = _fresh(cat)
+        if cat.part_types.exists():
+            raise InUse(f"Category {cat.name!r} still has part types.")
+        for defn in cat.attribute_definitions.all():
+            a.deleted(defn)
+        a.deleted(cat)
+        cat.delete()
+
+
+@transaction.atomic
+def add_attribute(
+    category: Category,
+    key: str,
+    label: str,
+    type: str,  # noqa: A002
+    choices: list[str] | None = None,
+    required: bool = False,
+) -> AttributeDefinition:
+    with audit_action("attribute.add", f"{category.name}: {key}") as a:
+        a.require_write()
+        category = _fresh(category)
+        # Values left behind by a deleted definition would come back with this one and may
+        # not fit the new type, so the key stays retired until they are gone.
+        if _parts_with_value(category, key).exists():
+            raise LockedField(f"Parts still store a value for {key!r}.")
+        last = category.attribute_definitions.aggregate(m=models.Max("position"))["m"]
+        defn = AttributeDefinition(
+            category=category,
+            key=key,
+            label=label,
+            type=type,
+            choices=_clean_choices(type, choices),
+            required=required,
+            position=0 if last is None else last + 1,
+        )
+        _save(defn)
+        a.created(defn)
+        return defn
+
+
+@transaction.atomic
+def update_attribute(
+    defn: AttributeDefinition,
+    label: str | None = None,
+    choices: list[str] | None = None,
+    required: bool | None = None,
+    type: str | None = None,  # noqa: A002
+) -> AttributeDefinition:
+    """The key never changes. A type change, or dropping a choice a part stores, is locked."""
+    with audit_action("attribute.update", f"{defn.category.name}: {defn.key}") as a:
+        a.require_write()
+        defn = _fresh(defn)
+        a.track(defn)
+        parts = _parts_with_value(defn.category, defn.key)
+        if type is not None and type != defn.type and parts.exists():
+            raise LockedField(f"Parts store a value for {defn.key!r}; type is locked.")
+        if type is not None:
+            defn.type = type
+        if choices is not None or type is not None:
+            defn.choices = _clean_choices(
+                defn.type, defn.choices if choices is None else choices
+            )
+        if choices is not None and defn.type == AttributeDefinition.Type.CHOICE:
+            stored = {part.attributes[defn.key] for part in parts.only("attributes")}
+            if stored - set(defn.choices):
+                raise LockedField("A removed choice is still stored on a part.")
+        if label is not None:
+            defn.label = label
+        if required is not None:
+            defn.required = required
+        _save(defn)
+        return defn
+
+
+@transaction.atomic
+def delete_attribute(defn: AttributeDefinition) -> None:
+    """Stored values stay in `PartType.attributes`, hidden until the key is retired."""
+    with audit_action("attribute.delete", f"{defn.category.name}: {defn.key}") as a:
+        a.require_write()
+        defn = _fresh(defn)
+        a.deleted(defn)
+        defn.delete()
+
+
+_PART_FIELDS = {
+    "name",
+    "unit",
+    "tracked_individually",
+    "attributes",
+    "min_stock",
+    "supplier_url",
+    "price_micros",
+    "notes",
+}
+_STOCK_LOCKED = ("unit", "tracked_individually")
+
+
+@transaction.atomic
+def create_part_type(
+    category: Category,
+    name: str,
+    unit: str,
+    attributes: dict,
+    *,
+    tracked_individually: bool = False,
+    min_stock: int | None = None,
+    supplier_url: str | None = None,
+    price_micros: int | None = None,
+    notes: str = "",
+) -> PartType:
+    with audit_action("part.create", name) as a:
+        a.require_write()
+        category = _fresh(category)
+        part = PartType(
+            category=category,
+            name=name,
+            unit=unit,
+            tracked_individually=tracked_individually,
+            attributes=attribute_rules.validate(category, attributes),
+            min_stock=min_stock,
+            supplier_url=supplier_url or None,
+            price_micros=price_micros,
+            notes=notes,
+        )
+        _save(part)
+        a.created(part)
+        return part
+
+
+@transaction.atomic
+def update_part_type(part: PartType, **fields: Any) -> PartType:
+    """Update the given fields. `attributes` replaces the visible keys only: values stored
+    under a deleted definition are kept, and sending such a key is rejected as unknown."""
+    unknown = fields.keys() - _PART_FIELDS
+    if unknown:
+        raise TypeError(f"unknown part fields: {sorted(unknown)}")
+    with audit_action("part.update", part.name) as a:
+        a.require_write()
+        part = _fresh(part)
+        a.track(part)
+        changes_lock = any(
+            f in fields and fields[f] != getattr(part, f) for f in _STOCK_LOCKED
+        )
+        if changes_lock and part.stock_items.exists():
+            raise LockedField("Unit and tracking are locked once stock exists.")
+        if "attributes" in fields:
+            visible = {d.key for d in part.category.attribute_definitions.all()}
+            hidden = {k: v for k, v in part.attributes.items() if k not in visible}
+            cleaned = attribute_rules.validate(part.category, fields.pop("attributes"))
+            part.attributes = {**hidden, **cleaned}
+        if "supplier_url" in fields:
+            fields["supplier_url"] = fields["supplier_url"] or None
+        for name, value in fields.items():
+            setattr(part, name, value)
+        _save(part)
+        return part
+
+
+@transaction.atomic
+def delete_part_type(part: PartType) -> None:
+    with audit_action("part.delete", part.name) as a:
+        a.require_write()
+        part = _fresh(part)
+        if part.stock_items.exists():
+            raise InUse(f"{part.name!r} has stock rows.")
+        if part.project_lines.exists():
+            raise InUse(f"{part.name!r} is on a project BOM.")
+        if part.photos.filter(removed_at__isnull=True).exists():
+            raise InUse(f"{part.name!r} has photos; remove them first.")
+        for photo in part.photos.all():  # soft-removed rows cascade with the part
+            a.deleted(photo)
+        a.deleted(part)
+        part.delete()
