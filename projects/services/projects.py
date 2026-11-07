@@ -18,6 +18,9 @@ from django.utils import timezone
 
 from audit.recorder import AuditAction, audit_action
 from inventory.models import PartType, StockItem
+
+# Deliberate shared contract: these private helpers are the guarded-update primitives this
+# module reuses. Renaming them in inventory/services/stock.py requires updating this file.
 from inventory.services.stock import (
     HOLDING_STATUSES,
     InsufficientStock,
@@ -139,7 +142,7 @@ def create_project(
         for part, quantity in lines:
             line = ProjectLine.objects.create(
                 project=project,
-                part_type=PartType.objects.get(pk=part.pk),
+                part_type=_existing_part(part),
                 quantity=quantity,
             )
             a.created(line)
@@ -147,15 +150,40 @@ def create_project(
         return project
 
 
+def update_project(
+    project: Project, name: str | None = None, description: str | None = None
+) -> Project:
+    """Change the name and/or description. Allowed in any status: it moves no stock."""
+    with transaction.atomic(), audit_action("project.update") as a:
+        a.require_write()
+        project = Project.objects.get(pk=project.pk)
+        a.track(project)
+        name = project.name if name is None else name.strip()
+        description = project.description if description is None else description
+        if (name, description) == (project.name, project.description):
+            return project  # no-op: nothing to write, and no new updated_at to audit
+        project.name, project.description = name, description
+        project.full_clean()
+        project.save(update_fields=["name", "description", "updated_at"])
+        a.summary = f"Updated project {project.name}"
+        return project
+
+
+def _existing_part(part: PartType) -> PartType:
+    try:
+        return PartType.objects.get(pk=part.pk)
+    except PartType.DoesNotExist:
+        raise ProjectError("that part does not exist") from None
+
+
 def set_line(project: Project, part: PartType, quantity: int) -> ProjectLine:
     """Create or update the BOM line for `part`. Lowering it below the hold releases the
-    excess in the same transaction. The quantity change is a compare-and-set on the value
-    read in this transaction."""
+    excess in the same transaction; it cannot go below what is already consumed."""
     with transaction.atomic(), audit_action("project.set_line") as a:
         a.require_write()
         check_quantity(quantity)
         project = open_project(a, project)
-        part = PartType.objects.get(pk=part.pk)
+        part = _existing_part(part)
         line = ProjectLine.objects.filter(project=project, part_type=part).first()
         if line is None:
             line = ProjectLine.objects.create(
@@ -164,15 +192,17 @@ def set_line(project: Project, part: PartType, quantity: int) -> ProjectLine:
             a.created(line)
             a.summary = f"Added {part.name} to {project.name}"
             return line
+        if quantity < line.consumed:
+            raise ProjectError(
+                f"{part.name}: {line.consumed} is already consumed, so the line "
+                f"cannot go below that"
+            )
         a.track(line)
         excess = line.reserved + line.consumed - quantity
         if excess > 0:
             release_hold(a, line, excess)
-        changed = ProjectLine.objects.filter(pk=line.pk, quantity=line.quantity).update(
-            quantity=quantity
-        )
-        if changed != 1:
-            raise ProjectError("the line changed underneath this edit; try again")
+        line.quantity = quantity
+        line.save(update_fields=["quantity", "updated_at"])
         a.summary = f"Set {part.name} in {project.name} to {quantity}"
         line.refresh_from_db()
         return line

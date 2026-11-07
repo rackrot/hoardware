@@ -1,15 +1,20 @@
 import pytest
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import PermissionDenied, ValidationError
 
 from audit.context import ActorContext, use_actor
 from audit.models import AuditEvent
 from inventory.models import StockItem
 from inventory.services.stock import InsufficientStock
+from inventory.tests.factories import make_part
 from inventory.units import MAX_QUANTITY
 from projects.models import Consumption, Project, ProjectLine
 from projects.services import projects as service
 from projects.services import reservations
-from projects.services.projects import InvalidTransition, ProjectError, ShortfallError
+from projects.services.projects import (
+    InvalidTransition,
+    ProjectError,
+    ShortfallError,
+)
 from projects.tests.helpers import counters, planned, stocked, verify_clean
 
 pytestmark = pytest.mark.django_db
@@ -129,6 +134,7 @@ def test_raising_a_line_keeps_the_hold() -> None:
 
     assert (line_of(project, part).quantity, line_of(project, part).reserved) == (9, 4)
     assert counters(part) == (10, 4)
+    verify_clean()
 
 
 @pytest.mark.parametrize("quantity", [0, -1, MAX_QUANTITY + 1, 1.5, True])
@@ -140,6 +146,7 @@ def test_set_line_rejects_bad_quantities(quantity) -> None:
         service.set_line(project, part, quantity)
 
     assert line_of(project, part).quantity == 4
+    verify_clean()
 
 
 def test_remove_line_releases_its_hold_and_deletes_it() -> None:
@@ -162,6 +169,7 @@ def test_remove_line_for_an_unknown_part_is_refused() -> None:
         service.remove_line(project, stocked(1))
 
     assert project.lines.count() == 1
+    verify_clean()
 
 
 # transitions
@@ -282,6 +290,7 @@ def test_done_breaks_ties_by_id() -> None:
 
     first, second = StockItem.objects.filter(part_type=part).order_by("id")
     assert (first.quantity, second.quantity) == (0, 2)
+    verify_clean()
 
 
 def test_done_on_a_fully_reserved_part_leaves_nothing_held() -> None:
@@ -355,6 +364,7 @@ def test_a_shortfall_lists_every_short_part() -> None:
     assert sorted((p.pk, m) for p, m in raised.value.shortfalls) == sorted(
         [(first.pk, 3), (second.pk, 1)]
     )
+    verify_clean()
 
 
 def test_shortfall_counts_other_projects_holds_as_unavailable() -> None:
@@ -367,6 +377,7 @@ def test_shortfall_counts_other_projects_holds_as_unavailable() -> None:
 
     assert raised.value.shortfalls == [(part, 3)]
     assert counters(part) == (10, 8)
+    verify_clean()
 
 
 def test_allow_partial_skips_a_line_with_no_stock() -> None:
@@ -455,6 +466,7 @@ def test_cancel_records_one_event() -> None:
 
     (event,) = AuditEvent.objects.all()
     assert event.action == "project.cancel"
+    verify_clean()
 
 
 @pytest.mark.parametrize(
@@ -484,3 +496,114 @@ def test_read_only_actor_cannot_change_projects(call) -> None:
     assert Project.objects.get(pk=project.pk).status == "planned"
     assert counters(part) == (10, 4)
     assert not AuditEvent.objects.exists()
+    verify_clean()
+
+
+def test_set_line_cannot_go_below_what_is_already_consumed() -> None:
+    part = stocked(10)
+    project = planned((part, 6))
+    reservations.reserve(project, part, 2)
+    ProjectLine.objects.filter(project=project).update(consumed=3)  # as after an undo
+
+    with pytest.raises(ProjectError, match="already consumed"):
+        service.set_line(project, part, 2)
+
+    line = line_of(project, part)
+    assert (line.quantity, line.reserved, line.consumed) == (6, 2, 3)
+    assert counters(part) == (10, 2)
+    verify_clean()
+
+
+def test_a_missing_part_is_a_project_error() -> None:
+    gone = make_part()
+    project = planned()
+    gone.delete()
+
+    with pytest.raises(ProjectError, match="does not exist"):
+        service.set_line(project, gone, 1)
+    with pytest.raises(ProjectError, match="does not exist"):
+        service.create_project("Other", [(gone, 1)])
+
+    assert Project.objects.count() == 1
+    assert not ProjectLine.objects.exists()
+
+
+# update_project
+
+
+def test_update_project_changes_name_and_description_in_one_event() -> None:
+    project = planned(name="Robot", description="old")
+    AuditEvent.objects.all().delete()
+
+    result = service.update_project(project, name="  Rover ", description="new")
+
+    project.refresh_from_db()
+    assert (result.name, project.name, project.description) == ("Rover", "Rover", "new")
+    (event,) = AuditEvent.objects.all()
+    assert event.action == "project.update"
+    (change,) = event.changes.all()
+    assert (change.before["name"], change.before["description"]) == ("Robot", "old")
+    assert (change.after["name"], change.after["description"]) == ("Rover", "new")
+
+
+def test_update_project_changes_one_field_and_leaves_the_other() -> None:
+    project = planned(name="Robot", description="keep")
+
+    service.update_project(project, name="Rover")
+
+    project.refresh_from_db()
+    assert (project.name, project.description) == ("Rover", "keep")
+
+
+def test_update_project_without_changes_writes_nothing() -> None:
+    project = planned(name="Robot", description="same")
+    before = Project.objects.get(pk=project.pk)
+    AuditEvent.objects.all().delete()
+
+    service.update_project(project)
+    service.update_project(project, name="Robot", description="same")
+
+    after = Project.objects.get(pk=project.pk)
+    assert (after.name, after.description, after.updated_at) == (
+        before.name,
+        before.description,
+        before.updated_at,
+    )
+    assert not AuditEvent.objects.exists()
+
+
+@pytest.mark.parametrize("name", ["  ", "x" * 201])
+def test_update_project_validates(name) -> None:
+    project = planned(name="Robot")
+
+    with pytest.raises(ValidationError):
+        service.update_project(project, name=name)
+
+    assert Project.objects.get(pk=project.pk).name == "Robot"
+
+
+def test_update_project_refuses_a_read_only_actor() -> None:
+    project = planned(name="Robot")
+    AuditEvent.objects.all().delete()
+
+    with (
+        use_actor(ActorContext(None, "viewer", 1, "ro", "mcp", True)),
+        pytest.raises(PermissionDenied),
+    ):
+        service.update_project(project, name="Rover")
+
+    assert Project.objects.get(pk=project.pk).name == "Robot"
+    assert not AuditEvent.objects.exists()
+
+
+def test_update_project_works_on_a_done_project() -> None:
+    part = stocked(5)
+    project = planned((part, 2))
+    service.set_status(project, "done")
+
+    service.update_project(project, description="shipped")
+
+    done = Project.objects.get(pk=project.pk)
+    assert (done.status, done.description) == ("done", "shipped")
+    assert counters(part) == (3, 0)
+    verify_clean()
