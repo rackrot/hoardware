@@ -5,7 +5,7 @@ from pathlib import Path
 BASE_DIR = Path(__file__).resolve().parents[2]
 
 # Defaults only; environment.py applies env overrides and local.py personal ones.
-DEBUG = True
+DEBUG = False
 SECRET_KEY = ""
 ALLOWED_HOSTS = ["localhost", "127.0.0.1", "[::1]"]
 DB_NAME = "db.sqlite3"

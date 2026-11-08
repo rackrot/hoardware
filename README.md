@@ -19,7 +19,7 @@ A Django web app that uses htmx for partial page updates and Tailwind CSS for st
 
 ## Requirements
 
-[mise](https://mise.jdx.dev) pins Python 3.15.2, uv 0.13.7 and ruff 0.17.4 (see `mise.toml`). Node.js and npm are also needed to build the CSS.
+[mise](https://mise.jdx.dev) pins Python 3.15.2, Node.js 26, uv 0.13.7 and ruff 0.17.4 (see `mise.toml`). Node.js and npm are needed to build the CSS.
 
 ## Quick start
 
@@ -28,6 +28,7 @@ mise install
 uv sync
 uv run python manage.py tailwind install
 uv run python manage.py tailwind build
+export DJANGO_DEBUG=true   # debug is off by default; local development only
 uv run python manage.py runserver
 ```
 
@@ -39,8 +40,8 @@ Settings read these environment variables; `.env.example` lists them. Django doe
 
 | Variable | Default | Purpose |
 | :- | :- | :- |
-| `DJANGO_DEBUG` | `true` | Debug mode. |
-| `DJANGO_SECRET_KEY` | insecure dev key | Required when debug is off. |
+| `DJANGO_DEBUG` | `false` | Debug mode. Set `true` for local development only. |
+| `DJANGO_SECRET_KEY` | none | Required unless `DJANGO_DEBUG=true` (which falls back to an insecure dev key). |
 | `DJANGO_ALLOWED_HOSTS` | `localhost,127.0.0.1,[::1]` | Comma-separated host names. |
 | `DJANGO_DB_NAME` | `db.sqlite3` | SQLite file, relative to the repo root. |
 | `DJANGO_MEDIA_ROOT` | `media` | Uploaded photos, relative to the repo root (absolute overrides). |

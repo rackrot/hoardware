@@ -2,6 +2,7 @@ name: CI
 
 on:
   push:
+    branches: [main]
   pull_request:
 
 # Forgejo ignores `permissions:`; this documents the intent (read-only) for portability.
@@ -12,11 +13,15 @@ env:
   # Keep in step with mise.toml.
   UV_VERSION: "0.13.7"
   PYTHON_VERSION: "3.15.2"
+  NODE_VERSION: "26"
+  # Debug stays off in CI; the pytest conftest opts in for the tests, and the secret key is a throwaway.
+  DJANGO_SECRET_KEY: ci-only-not-a-secret
 
 jobs:
   # `docker` is the runner label; match it to a label your runner registers.
   checks:
-    runs-on: docker
+    runs-on: docker # confirm label matches your Forgejo runner
+    timeout-minutes: 15
     steps:
       - uses: https://code.forgejo.org/actions/checkout@v7
 
@@ -34,14 +39,15 @@ jobs:
       - run: uv run pytest -m "not e2e"
 
   e2e:
-    runs-on: docker
+    runs-on: docker # confirm label matches your Forgejo runner
+    timeout-minutes: 30
     needs: checks
     steps:
       - uses: https://code.forgejo.org/actions/checkout@v7
 
       - uses: https://code.forgejo.org/actions/setup-node@v7
         with:
-          node-version: lts/*
+          node-version: ${{ env.NODE_VERSION }}
 
       - uses: https://github.com/astral-sh/setup-uv@v10.3.3
         with:
@@ -50,7 +56,8 @@ jobs:
 
       - run: uv sync --frozen
 
-      - run: uv run python manage.py tailwind install
+      - run: npm ci
+        working-directory: theme/static_src
       - run: uv run python manage.py tailwind build
       - run: uv run python manage.py collectstatic --noinput
 

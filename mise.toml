@@ -1,26 +1,32 @@
 [tools]
 python = "3.15.2"
+node = "26"
 ruff = "0.17.4"
 uv = "0.13.7"
 
 [tasks.dev]
 description = "Run the Django dev server (run `mise run css` alongside it)"
+env = { DJANGO_DEBUG = "true" }
 run = "uv run python manage.py runserver"
 
 [tasks.css]
 description = "Install Tailwind dependencies and watch CSS"
+env = { DJANGO_DEBUG = "true" }
 run = ["uv run python manage.py tailwind install", "uv run python manage.py tailwind dev"]
 
 [tasks.serve]
 description = "Serve over ASGI (required for /mcp)"
+env = { DJANGO_DEBUG = "true" }
 run = "uv run uvicorn config.asgi:application --reload"
 
 [tasks.test]
 description = "Run the unit tests"
+env = { DJANGO_DEBUG = "true" }
 run = "uv run pytest -m \"not e2e\""
 
 [tasks.e2e]
 description = "Build CSS and run the Playwright tests"
+env = { DJANGO_DEBUG = "true" }
 run = ["uv run python manage.py tailwind build", "uv run python manage.py collectstatic --noinput", "uv run pytest tests/e2e"]
 
 [tasks.lint]
