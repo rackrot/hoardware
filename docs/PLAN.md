@@ -605,3 +605,17 @@ None block any slice. Defaults are chosen; change them before the named slice if
 2. Should Done with a shortfall block or consume partially? Recommended and planned: block with a shortfall list; `allow_partial` is an explicit second step in the UI and a flag in MCP.
 3. Should MCP expose `undo_change`? Recommended and planned: no; undo is a human action in the web audit log, which keeps a compromised token from erasing evidence of its own writes.
 4. Photo defaults (10 MiB upload, 8 photos per part, 2048 px stored, 30-day purge and undo window, WebP output, part types only, not instances). Recommended: keep them; all are settings in S0 except WebP and part-only scope, which would be new slices of work to change.
+
+## 9. As built: deviations and known limits
+
+All 18 slices (S0 to S19) are landed. Where the build differs from the plan above, this section wins.
+
+- **Open questions 1 to 4 were accepted as recommended.**
+- **Inventory URLs** share one `inventory` namespace: each `urls_*.py` module contributes a `urlpatterns` list, and route names must be unique across all five.
+- **htmx errors:** `theme/templates/base.html` configures htmx to swap 403, 409, 422 and 503 responses. Views return 422 for validation errors.
+- **CSV import (S12):** at most 2000 changing rows per file (`MAX_CHANGES`), to bound how long the SQLite write lock is held (about 2.6 ms per row). Unchanged rows do not count, and the file row cap is still 20000. A stock row with no code, or an unknown code, that would merge into an existing lot is rejected at preview. Known limits: leading and trailing whitespace in cells is stripped, a hand-written codeless row for a tracked part creates a new instance each import, new categories get text-only attributes, `>` in a location name cannot round trip.
+- **Photo undo window (S18):** undoing the add of a photo older than the 30-day purge window can leave its files looking old, so the next purge may delete them. A later redo fails with an undo conflict rather than losing data silently.
+- **Uploads under ASGI:** Django buffers the whole request body before any view runs, so the upload size cap cannot be enforced there. Set a body limit (about 12 MB) on the reverse proxy.
+- **Audit and undo (S14):** the model filter lists models from `AUDITED_APPS` (inventory, projects); add an app there when it becomes audited. The 8-second undo toast from DESIGN.md is not built: undo is a button on the event detail page.
+- **MCP (S16):** 16 tools (10 read, 6 write); tool registration happens in `MCPEndpointConfig.ready()`. Quantities are strict decimal text. The tool argument check reaches into a private field of the pinned `mcp` 2.3.0 and fails loudly at import if that changes.
+- **Low-stock rule** (`on_hand < min_stock`) is written in three places: `core/views.py`, `inventory/filters.py` and `mcp_endpoint/serializers.py`. Consolidate if it ever changes.
