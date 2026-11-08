@@ -7,6 +7,8 @@ message meant for the caller; anything else is logged here and answered generica
 
 import functools
 import logging
+import re
+import unicodedata
 from typing import Annotated
 
 from django.core.exceptions import (
@@ -41,10 +43,32 @@ _BUSY = "The database is busy; nothing was changed. Try again."
 _INTERNAL = "Internal error; the details are in the server log."
 
 
+_QUANTITY_TEXT = re.compile(r"[+-]?\d+(\.\d+)?", re.ASCII)
+
+
+def clean_name(name: str) -> str:
+    """A display name stripped of surrounding space; empty or control characters (newline,
+    NUL, ...) are a `ToolError`."""
+    name = name.strip()
+    if not name:
+        raise ToolError("name must not be blank.")
+    if any(unicodedata.category(c) == "Cc" for c in name):
+        raise ToolError("name must not contain control characters.")
+    return name
+
+
 def parse_qty(value: str | int, unit: str, name: str, **kwargs) -> int:
-    """Display quantity to integer base units for `unit`, or a `ToolError` naming `name`."""
+    """Display quantity to integer base units for `unit`, or a `ToolError` naming `name`.
+
+    Text must be plain ASCII decimal ("12", "-0.5", "+3"): no exponent, separators,
+    trailing or leading point, or non-ASCII digits.
+    """
     if len(str(value)) > _MAX_QUANTITY_TEXT:
         raise ToolError(f"{name} is too long to be a quantity")
+    if isinstance(value, str) and not _QUANTITY_TEXT.fullmatch(value.strip()):
+        raise ToolError(
+            f"{name}: {value!r} is not a plain decimal number such as '12' or '0.5'"
+        )
     try:
         return parse_quantity(value, unit, **kwargs)
     except ValueError as exc:

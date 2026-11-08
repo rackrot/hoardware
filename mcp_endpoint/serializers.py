@@ -26,8 +26,11 @@ def opt_qty(base: int | None, unit: str) -> dict | None:
 
 
 def is_low(part: PartType) -> bool:
-    """The one low-stock rule (dashboard, catalog filter, MCP): `on_hand < min_stock`,
-    a part without a minimum is never flagged."""
+    """Low stock is `on_hand < min_stock`; a part without a minimum is never flagged.
+
+    The same rule is written in core/views.py and inventory/filters.py (as queries); keep
+    the three in step.
+    """
     return part.min_stock is not None and part.on_hand < part.min_stock
 
 

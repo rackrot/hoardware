@@ -4,6 +4,9 @@ and a real database. Tools run in a worker thread, so these use a transactional 
 import asyncio
 import json
 import logging
+import os
+import subprocess
+import sys
 
 import pytest
 from django.db import OperationalError
@@ -312,6 +315,10 @@ def test_add_part_with_initial_quantity_is_one_attributed_event(user, token) -> 
         "inventory.StockItem",
     }
     assert PartType.objects.get(pk=result["id"]).attributes == {"length": 12}
+    assert (event.action, event.summary) == (
+        "part.create",
+        "Added part M4 bolt with 40 count",
+    )
     verify_clean()
 
 
@@ -374,6 +381,78 @@ def test_adjust_stock_receive_remove_and_recount() -> None:
     assert counters(part) == (25, 0)
     assert last_event().action == "stock.adjust"
     verify_clean()
+
+
+def test_adjust_stock_receive_summary_keeps_the_reason() -> None:
+    part = make_part(name="Washer")
+    call(
+        "adjust_stock",
+        part_id=part.pk,
+        delta="3",
+        location_id=make_location().pk,
+        reason="delivery",
+    )
+    assert last_event().summary == "Received 3 count of Washer: delivery"
+
+
+@pytest.mark.parametrize("bad", [" ", "\n", "a\x00b", "two\nlines", "tab\there"])
+def test_names_must_be_clean_in_add_part_and_create_project(bad) -> None:
+    make_category("Misc")
+    before = snapshot(), Project.objects.count()
+    assert "name" in tool_error("add_part", category="Misc", name=bad, unit="count")
+    assert "name" in tool_error("create_project", name=bad, lines=[])
+    assert (snapshot(), Project.objects.count()) == before
+
+
+def test_names_are_stripped() -> None:
+    make_category("Misc")
+    assert (
+        call("add_part", category="Misc", name="  Padded  ", unit="count")["name"]
+        == "Padded"
+    )
+    assert call("create_project", name="  Plan  ", lines=[])["name"] == "Plan"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "1e3",
+        "1E3",
+        "1_000",
+        "５",
+        "٣",
+        "5.",
+        ".5",
+        "",
+        "  ",
+        "1,5",
+        "0x10",
+        "1 2",
+        "--1",
+        "NaN",
+        "Infinity",
+    ],
+)
+def test_quantity_text_must_be_plain_ascii_decimal(text) -> None:
+    part = make_part()
+    place = make_location()
+    before = snapshot()
+    message = tool_error(
+        "adjust_stock", part_id=part.pk, delta=text, location_id=place.pk
+    )
+    assert "plain decimal" in message
+    assert tool_error(
+        "adjust_stock", part_id=part.pk, set_to=text, location_id=place.pk
+    )
+    assert snapshot() == before and counters(part) == (0, 0)
+
+
+def test_plain_quantity_text_is_accepted_with_surrounding_space() -> None:
+    part = make_part(unit="g")
+    call(
+        "adjust_stock", part_id=part.pk, delta=" 1.50 ", location_id=make_location().pk
+    )
+    assert counters(part) == (1500, 0)
 
 
 def test_adjust_stock_decimal_quantities_are_exact() -> None:
@@ -748,3 +827,22 @@ def test_service_validation_errors_become_readable_messages() -> None:
     message = tool_error("add_part", category="Misc", name="dup", unit="count")
     assert "Traceback" not in message and "Internal error" not in message
     assert snapshot() == before
+
+
+def test_registry_imports_first_in_a_fresh_process() -> None:
+    """Tools register from AppConfig.ready(), so no import order creates a cycle."""
+    code = (
+        "import django; django.setup(); import mcp_endpoint.registry; "
+        "from mcp_endpoint.server import server; import asyncio; "
+        "print(len(asyncio.run(server.list_tools())))"
+    )
+    done = subprocess.run(  # noqa: S603
+        [sys.executable, "-c", code],
+        env={**os.environ, "DJANGO_SETTINGS_MODULE": "config.settings"},
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == "16"

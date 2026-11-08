@@ -1,9 +1,11 @@
 """The real ASGI app with the real tools and real bearer tokens, over plain HTTP JSON-RPC."""
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 
 import pytest
+from django.contrib.auth import get_user_model
 from django.utils import timezone
 from starlette.responses import PlainTextResponse
 from starlette.testclient import TestClient
@@ -22,7 +24,12 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 @pytest.fixture(scope="module")
 def http():
-    """One app for the module: the real server's session manager can run only once."""
+    """One app for the whole module.
+
+    The real server's StreamableHTTPSessionManager.run() may be entered only once per
+    process, so a second TestClient on the real app (here or in another test module)
+    would fail. Keep every real-app HTTP test in this file and share this client.
+    """
     from accounts.tokens import verify
 
     async def django_stub(scope, receive, send):
@@ -159,3 +166,39 @@ def test_bad_arguments_and_internal_failures_return_tool_errors_not_tracebacks(
 
 def test_other_paths_still_reach_django(http) -> None:
     assert http.get("/elsewhere").text == "django"
+
+
+def test_parallel_calls_from_three_tokens_keep_their_own_attribution(
+    http, user
+) -> None:
+    other = get_user_model().objects.create_user("second", password="pw")  # noqa: S106
+    tokens = [
+        (create_token(user, "writer-a"), False),
+        (create_token(other, "writer-b"), False),
+        (create_token(user, "viewer", read_only=True), True),
+    ]
+    place = make_location()
+    calls = [(i, tokens[i % 3], make_part(name=f"parallel-{i}")) for i in range(30)]
+
+    def run(item):
+        i, ((_, raw), _), part = item
+        return call(
+            http, "adjust_stock", raw, part_id=part.pk, delta="1", location_id=place.pk
+        )
+
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        results = list(pool.map(run, calls))
+
+    for (i, ((token, _), read_only), part), result in zip(calls, results, strict=True):
+        events = AuditEvent.objects.filter(summary__endswith=f"parallel-{i}")
+        part.refresh_from_db()
+        if read_only:
+            assert result["isError"] is True and "read-only" in text(result)
+            assert not events.exists() and part.on_hand == 0
+        else:
+            assert result["isError"] is False
+            event = events.get()
+            assert (event.user_id, event.token_id) == (token.user_id, token.pk)
+            assert event.source == "mcp" and part.on_hand == 1
+    assert AuditEvent.objects.filter(summary__contains="parallel-").count() == 20
+    verify_clean()

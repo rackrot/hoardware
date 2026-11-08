@@ -16,13 +16,21 @@ from inventory.models import Category, Location, PartType, StockItem
 from inventory.services import catalog, stock
 from inventory.units import format_quantity
 from mcp_endpoint.serializers import part_dict, qty, stock_item_dict
-from mcp_endpoint.tools.common import Id, Quantity, Reason, get_row, parse_qty, tool
+from mcp_endpoint.tools.common import (
+    Id,
+    Quantity,
+    Reason,
+    clean_name,
+    get_row,
+    parse_qty,
+    tool,
+)
 from mcp_endpoint.tools.read import project_detail
 from projects.models import Project, ProjectLine
 from projects.services import projects as project_service
 from projects.services import reservations
 
-PartName = Annotated[str, Field(min_length=1, max_length=200)]
+PartName = Annotated[str, Field(max_length=200)]
 
 
 class BomLine(BaseModel):
@@ -62,6 +70,7 @@ def add_part(
     stock; both are given together or not at all. Quantities are decimal text such as
     "12.5". One audit event covers the part and its stock.
     """
+    name = clean_name(name)
     cat = Category.objects.filter(name__iexact=category.strip()).first()
     if cat is None:
         raise ToolError(f"No category named {category!r}; call list_categories.")
@@ -74,13 +83,16 @@ def add_part(
         amount = parse_qty(initial_quantity, unit, "initial_quantity")
         if amount == 0:
             raise ToolError("initial_quantity must be greater than zero.")
-    with transaction.atomic(), audit_action("part.create", f"Added part {name}") as a:
+    summary = f"Added part {name}"
+    with transaction.atomic(), audit_action("part.create", summary) as a:
         a.require_write()
         part = catalog.create_part_type(
             cat, name, unit, attributes or {}, min_stock=minimum
         )
         if location is not None:
             stock.receive(part, location, amount)
+            # The joined receive overwrote the summary; restore the whole story.
+            a.summary = f"{summary} with {format_quantity(amount, unit)} {unit}"
     return _part_result(part.pk)
 
 
@@ -161,14 +173,11 @@ def adjust_stock(
     summary = (
         f"Received {format_quantity(amount, part.unit)} {part.unit} of {part.name}"
     )
-    with (
-        transaction.atomic(),
-        audit_action(
-            "stock.receive", f"{summary}: {reason}" if reason else summary
-        ) as a,
-    ):
+    with transaction.atomic(), audit_action("stock.receive") as a:
         a.require_write()
         stock.receive(part, location, amount)
+        # The joined receive set the summary; add the caller's reason to it.
+        a.summary = f"{summary}: {reason}" if reason else summary
     return _part_result(part.pk)
 
 
@@ -184,6 +193,7 @@ def create_project(
     unit as decimal text. Nothing is reserved; call reserve_for_project afterwards to hold
     stock. `status` is planned (default) or active.
     """
+    name = clean_name(name)
     parts = PartType.objects.in_bulk([line.part_id for line in lines])
     bom = []
     for line in lines:
