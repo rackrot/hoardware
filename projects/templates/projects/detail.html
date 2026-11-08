@@ -42,7 +42,7 @@
     <div>
       <label for="part-select" class="block">Part</label>
       <select id="part-select" name="part" required class="min-h-6 border px-2 focus:outline focus:outline-2"
-              hx-get="{% url 'projects:part_search' %}" hx-trigger="load" hx-swap="innerHTML"></select>
+              hx-get="{% url 'projects:part_search' %}" hx-trigger="load" hx-target="this" hx-swap="innerHTML"></select>
     </div>
     <div>
       <label for="add-qty" class="block">Quantity</label>
