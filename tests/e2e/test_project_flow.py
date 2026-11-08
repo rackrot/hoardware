@@ -14,17 +14,6 @@ def _starts_with(n: int) -> re.Pattern[str]:
     return re.compile(rf"^\s*{n}\b")
 
 
-def _block_part_picker_load(page: Page) -> None:
-    """Work around the part picker's on-load fetch wiping the BOM (see the xfail test
-    below), so the rest of the project flow can be exercised."""
-    page.route("**/projects/part-search/**", lambda route: route.abort())
-
-
-@pytest.mark.xfail(
-    strict=True,
-    reason="projects/detail.html:45 part picker hx-trigger=load inherits "
-    "hx-target=#bom from the form and replaces the BOM with option tags",
-)
 def test_bom_survives_page_load(logged_in_page: Page, live_server) -> None:
     project = planned((stocked(5, name="Plenty"), 3), name="Robot")
 
@@ -32,12 +21,11 @@ def test_bom_survives_page_load(logged_in_page: Page, live_server) -> None:
         logged_in_page.goto(f"{live_server.url}/projects/{project.pk}/")
     logged_in_page.wait_for_load_state("networkidle")
 
-    expect(logged_in_page.get_by_test_id("bom-table")).to_be_visible(timeout=1500)
+    expect(logged_in_page.get_by_test_id("bom-table")).to_be_visible()
 
 
 def test_reserve_short_line_done_and_undo(logged_in_page: Page, live_server) -> None:
     page = logged_in_page
-    _block_part_picker_load(page)
     plenty = stocked(5, name="Plenty")
     scarce = make_part(name="Scarce")  # no stock at all
     project = planned((plenty, 3), (scarce, 2), name="Robot")
@@ -78,7 +66,7 @@ def test_reserve_short_line_done_and_undo(logged_in_page: Page, live_server) -> 
     page.get_by_test_id("undo-button").click()
     expect(page).not_to_have_url(completion_url)  # lands on the new undo event
     page.goto(completion_url)
-    expect(page.get_by_test_id("already-undone")).to_be_visible(timeout=1500)
+    expect(page.get_by_test_id("already-undone")).to_be_visible()
 
     project.refresh_from_db()
     assert project.status != Project.Status.DONE
