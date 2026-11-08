@@ -1,0 +1,302 @@
+"""Write tools: thin wrappers over the audited services.
+
+Each call that touches several services runs them inside one `audit_action`, so it leaves
+one audit event carrying the token and user. Writes apply immediately. Undo is deliberately
+not exposed here (it is a human action in the web audit log).
+"""
+
+from typing import Annotated, Any, Literal
+
+from django.db import transaction
+from mcp.server.mcpserver.exceptions import ToolError
+from pydantic import BaseModel, ConfigDict, Field
+
+from audit.recorder import audit_action
+from inventory.models import Category, Location, PartType, StockItem
+from inventory.services import catalog, stock
+from inventory.units import format_quantity
+from mcp_endpoint.serializers import part_dict, qty, stock_item_dict
+from mcp_endpoint.tools.common import Id, Quantity, Reason, get_row, parse_qty, tool
+from mcp_endpoint.tools.read import project_detail
+from projects.models import Project, ProjectLine
+from projects.services import projects as project_service
+from projects.services import reservations
+
+PartName = Annotated[str, Field(min_length=1, max_length=200)]
+
+
+class BomLine(BaseModel):
+    """One bill-of-materials line: a part and how much the project needs."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    part_id: Id
+    quantity: Quantity
+
+
+def _part_result(part_id: int) -> dict:
+    part = PartType.objects.select_related("category").get(pk=part_id)
+    items = StockItem.objects.filter(part_type=part).select_related(
+        "location", "part_type"
+    )
+    return {**part_dict(part), "stock": [stock_item_dict(i) for i in items[:100]]}
+
+
+@tool(write=True)
+def add_part(
+    category: Annotated[str, Field(min_length=1, max_length=100)],
+    name: PartName,
+    unit: Literal["count", "g", "m"],
+    attributes: dict[str, Any] | None = None,
+    min_stock: Quantity | None = None,
+    initial_quantity: Quantity | None = None,
+    location_id: Id | None = None,
+) -> dict:
+    """Create a new part type, optionally with its first stock. Writes data.
+
+    Use only after search_parts shows the part does not exist yet. `category` is an
+    existing category name (see list_categories, which also lists the attribute keys that
+    `attributes` may use). `unit` is count, g or m and cannot be changed once stock exists.
+    `min_stock` is the low-stock threshold in that unit. Giving `initial_quantity` AND
+    `location_id` also receives that much stock into the location, which changes on-hand
+    stock; both are given together or not at all. Quantities are decimal text such as
+    "12.5". One audit event covers the part and its stock.
+    """
+    cat = Category.objects.filter(name__iexact=category.strip()).first()
+    if cat is None:
+        raise ToolError(f"No category named {category!r}; call list_categories.")
+    if (initial_quantity is None) != (location_id is None):
+        raise ToolError("initial_quantity and location_id must be given together.")
+    minimum = None if min_stock is None else parse_qty(min_stock, unit, "min_stock")
+    location = amount = None
+    if location_id is not None:
+        location = get_row(Location, location_id, "location")
+        amount = parse_qty(initial_quantity, unit, "initial_quantity")
+        if amount == 0:
+            raise ToolError("initial_quantity must be greater than zero.")
+    with transaction.atomic(), audit_action("part.create", f"Added part {name}") as a:
+        a.require_write()
+        part = catalog.create_part_type(
+            cat, name, unit, attributes or {}, min_stock=minimum
+        )
+        if location is not None:
+            stock.receive(part, location, amount)
+    return _part_result(part.pk)
+
+
+def _stock_target(
+    part: PartType, location: Location | None, stock_item_id: int | None
+) -> StockItem | None:
+    """The existing row to change, or None when stock must be received into `location`."""
+    if stock_item_id is not None:
+        item = get_row(StockItem, stock_item_id, "stock item")
+        if item.part_type_id != part.pk:
+            raise ToolError(f"Stock item {item.pk} does not belong to part {part.pk}.")
+        if location is not None and item.location_id != location.pk:
+            raise ToolError(f"Stock item {item.pk} is not in location {location.pk}.")
+        return item
+    if location is not None:
+        if part.tracked_individually:
+            return None
+        return StockItem.objects.filter(
+            part_type=part, location=location, is_instance=False
+        ).first()
+    rows = list(StockItem.objects.filter(part_type=part)[:2])
+    if len(rows) > 1:
+        raise ToolError(
+            "This part has stock in several places; give location_id or "
+            "stock_item_id (see get_part)."
+        )
+    return rows[0] if rows else None
+
+
+@tool(write=True)
+def adjust_stock(
+    part_id: Id,
+    delta: Quantity | None = None,
+    set_to: Quantity | None = None,
+    location_id: Id | None = None,
+    stock_item_id: Id | None = None,
+    reason: Reason = "",
+) -> dict:
+    """Change on-hand stock of a part: receive, remove or recount. Writes data.
+
+    Give exactly one of `delta` (signed amount: "5" receives, "-2" removes) or `set_to`
+    (recount the row to this total). Quantities are decimal text in the part's unit.
+    Say where with `location_id` (the lot there; created when receiving) or
+    `stock_item_id` (one row, needed for tracked items such as spools); either may be
+    omitted when the part has stock in only one place. Removal is refused when the row
+    would go negative or when it would take stock that projects have reserved (the error
+    names the holding projects). `reason` is recorded in the audit log. Use
+    reserve_for_project instead to hold stock without changing on-hand.
+    """
+    part = get_row(PartType, part_id, "part")
+    if (delta is None) == (set_to is None):
+        raise ToolError("Give exactly one of delta or set_to.")
+    location = (
+        None if location_id is None else get_row(Location, location_id, "location")
+    )
+    amount = (
+        parse_qty(delta, part.unit, "delta", allow_negative=True)
+        if set_to is None
+        else parse_qty(set_to, part.unit, "set_to")
+    )
+    item = _stock_target(part, location, stock_item_id)
+    if item is not None:
+        if set_to is None:
+            stock.adjust(item, amount, reason=reason)
+        else:
+            stock.set_quantity(item, amount, reason=reason)
+        return _part_result(part.pk)
+    # No row yet: only receiving creates one.
+    if location is None:
+        raise ToolError("This part has no stock yet; give location_id to receive it.")
+    if set_to is not None and part.tracked_individually:
+        raise ToolError("Give stock_item_id to recount a tracked item.")
+    if amount <= 0:
+        raise ToolError(
+            "There is no matching stock row to remove from or recount; "
+            "use a positive amount to receive."
+        )
+    summary = (
+        f"Received {format_quantity(amount, part.unit)} {part.unit} of {part.name}"
+    )
+    with (
+        transaction.atomic(),
+        audit_action(
+            "stock.receive", f"{summary}: {reason}" if reason else summary
+        ) as a,
+    ):
+        a.require_write()
+        stock.receive(part, location, amount)
+    return _part_result(part.pk)
+
+
+@tool(write=True)
+def create_project(
+    name: PartName,
+    lines: Annotated[list[BomLine], Field(max_length=200)],
+    status: Literal["planned", "active"] = "planned",
+) -> dict:
+    """Create a project with its bill of materials. Writes data but changes no stock.
+
+    `lines` is a list of {part_id, quantity}: one line per part, quantity in the part's
+    unit as decimal text. Nothing is reserved; call reserve_for_project afterwards to hold
+    stock. `status` is planned (default) or active.
+    """
+    parts = PartType.objects.in_bulk([line.part_id for line in lines])
+    bom = []
+    for line in lines:
+        part = parts.get(line.part_id)
+        if part is None:
+            raise ToolError(f"No part with id {line.part_id}.")
+        bom.append(
+            (part, parse_qty(line.quantity, part.unit, f"quantity of part {part.pk}"))
+        )
+    project = project_service.create_project(name, bom, status=status)
+    return project_detail(project)
+
+
+def _bom_parts(project: Project, part_ids: list[int] | None) -> list[PartType] | None:
+    """The BOM parts to act on, in the order given; None means every line."""
+    if part_ids is None:
+        return None
+    wanted = list(dict.fromkeys(part_ids))
+    on_bom = {
+        line.part_type_id: line.part_type
+        for line in ProjectLine.objects.filter(
+            project=project, part_type_id__in=wanted
+        ).select_related("part_type")
+    }
+    missing = [pid for pid in wanted if pid not in on_bom]
+    if missing:
+        raise ToolError(f"The project has no line for part id {missing[0]}.")
+    return [on_bom[pid] for pid in wanted]
+
+
+def _hold_change(
+    action: str,
+    summary: str,
+    service,
+    project_id: int,
+    part_ids: list[int] | None,
+) -> dict:
+    project = get_row(Project, project_id, "project")
+    parts = _bom_parts(project, part_ids)
+    moved: dict[int, int] = {}
+    with transaction.atomic(), audit_action(action, f"{summary} {project.name}") as a:
+        a.require_write()
+        if parts is None:
+            moved = service(project)
+        else:
+            for part in parts:
+                moved.update(service(project, part))
+    names = PartType.objects.in_bulk(moved)
+    return {
+        "changed": [
+            {
+                "part_id": pid,
+                "part": names[pid].name,
+                "amount": qty(amount, names[pid].unit),
+            }
+            for pid, amount in moved.items()
+        ],
+        **project_detail(project),
+    }
+
+
+PartIds = Annotated[list[Id], Field(max_length=200)] | None
+
+
+@tool(write=True)
+def reserve_for_project(project_id: Id, part_ids: PartIds = None) -> dict:
+    """Hold (reserve) stock for a planned or active project. Writes data; on-hand stock
+    is unchanged but the held amount is no longer available to other projects or removals.
+
+    Holds as much as is available, up to what each line still needs, for the given
+    `part_ids` (must be on the project's BOM) or for every line when omitted; a short
+    project simply holds less. Returns what was newly held and the updated project.
+    """
+    return _hold_change(
+        "project.reserve",
+        "Reserved stock for",
+        reservations.reserve,
+        project_id,
+        part_ids,
+    )
+
+
+@tool(write=True)
+def release_reservations(project_id: Id, part_ids: PartIds = None) -> dict:
+    """Release (un-reserve) a project's held stock so others can use it. Writes data;
+    on-hand stock is unchanged.
+
+    Releases the whole hold for the given `part_ids` or for every line when omitted.
+    Returns what was released and the updated project.
+    """
+    return _hold_change(
+        "project.release",
+        "Released stock for",
+        reservations.release,
+        project_id,
+        part_ids,
+    )
+
+
+@tool(write=True)
+def set_project_status(
+    project_id: Id,
+    status: Literal["planned", "active", "done", "cancelled"],
+    allow_partial: bool = False,
+) -> dict:
+    """Move a project to a new status. Writes data and CAN CHANGE STOCK.
+
+    "done" consumes the BOM from stock (on-hand drops) and cannot be reopened; it is
+    refused, with the list of short parts and nothing changed, when stock is
+    insufficient (run check_project_availability first). With `allow_partial` true it
+    consumes what is available instead. "cancelled" releases all holds and is final.
+    planned and active only toggle between each other.
+    """
+    project = get_row(Project, project_id, "project")
+    project = project_service.set_status(project, status, allow_partial=allow_partial)
+    return project_detail(project)

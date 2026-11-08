@@ -1,0 +1,750 @@
+"""Tool behavior through the real SDK dispatch (argument validation, errors), real services
+and a real database. Tools run in a worker thread, so these use a transactional test DB."""
+
+import asyncio
+import json
+import logging
+
+import pytest
+from django.db import OperationalError
+from django.utils import timezone
+from mcp.server.mcpserver.exceptions import ToolError
+
+from accounts.tokens import create_token, verify
+from audit.context import SYSTEM_ACTOR, use_actor
+from audit.models import AuditChange, AuditEvent
+from inventory.models import Category, PartPhoto, PartType, StockItem
+from inventory.services import catalog, stock
+from inventory.tests.factories import (
+    make_category,
+    make_location,
+    make_part,
+    make_photo,
+)
+from mcp_endpoint.server import server
+from projects.models import Project, ProjectLine
+from projects.services import reservations
+from projects.tests.helpers import planned, stocked, verify_clean
+
+pytestmark = pytest.mark.django_db(transaction=True)
+
+
+def call(tool_name: str, /, **arguments) -> dict:
+    result = asyncio.run(server.call_tool(tool_name, arguments))
+    return json.loads(result.content[0].text)
+
+
+def tool_error(tool_name: str, /, **arguments) -> str:
+    with pytest.raises(ToolError) as caught:
+        asyncio.run(server.call_tool(tool_name, arguments))
+    return str(caught.value)
+
+
+def tool_infos() -> list:
+    return asyncio.run(server.list_tools())
+
+
+@pytest.fixture
+def token(user):
+    return create_token(user, "claude")
+
+
+@pytest.fixture(autouse=True)
+def as_mcp(token):
+    """Bind the real actor a valid token verifies to, as the ASGI wrapper does."""
+    with use_actor(verify(token[1])):
+        yield
+
+
+@pytest.fixture
+def readonly_token(user):
+    return create_token(user, "viewer", read_only=True)
+
+
+def snapshot() -> tuple[int, int]:
+    return AuditEvent.objects.count(), PartType.objects.count()
+
+
+def last_event() -> AuditEvent:
+    return AuditEvent.objects.latest("id")
+
+
+def counters(part: PartType) -> tuple[int, int]:
+    part.refresh_from_db()
+    return part.on_hand, part.reserved
+
+
+# --- read tools --------------------------------------------------------------------
+
+
+def test_search_parts_filters_and_reports_exact_quantities() -> None:
+    cat = make_category("Fasteners")
+    screws = make_part(cat, "M3 screw", min_stock=100)
+    wire = make_part(make_category("Cable"), "Hookup wire", unit="m")
+    stock.receive(screws, make_location("Bin A"), 40)
+    stock.receive(wire, make_location("Spool rack"), 1500)  # 1.5 m
+
+    found = call("search_parts", query="m3 SCREW")["parts"]
+    assert [p["name"] for p in found] == ["M3 screw"]
+    assert found[0]["on_hand"] == {"amount": "40", "unit": "count"}
+    assert found[0]["low_stock"] is True
+
+    wire_row = call("search_parts", category="cable")["parts"][0]
+    assert wire_row["on_hand"] == {"amount": "1.5", "unit": "m"}
+    assert [p["id"] for p in call("search_parts", low_stock_only=True)["parts"]] == [
+        screws.pk
+    ]
+
+
+def test_search_parts_location_includes_sublocations() -> None:
+    shelf = make_location("Shelf")
+    bin_ = make_location("Bin", shelf)
+    inside, elsewhere = make_part(), make_part()
+    stock.receive(inside, bin_, 1)
+    stock.receive(elsewhere, make_location("Other"), 1)
+
+    found = call("search_parts", location_id=shelf.pk)["parts"]
+    assert [p["id"] for p in found] == [inside.pk]
+    assert "No location with id" in tool_error("search_parts", location_id=999999)
+
+
+def test_list_tools_default_to_25_and_cap_at_100() -> None:
+    for _ in range(30):
+        make_part()
+    result = call("search_parts")
+    assert len(result["parts"]) == 25 and result["truncated"] is True
+    assert len(call("search_parts", limit=30)["parts"]) == 30
+    for bad in (0, 101, -1, "5", 2.5, True):
+        assert "limit" in tool_error("search_parts", limit=bad)
+
+
+def test_ids_are_validated() -> None:
+    for bad in (0, -3, "7", 1.5, True, None):
+        assert "part_id" in tool_error("get_part", part_id=bad)
+    assert "No part with id 999999." in tool_error("get_part", part_id=999999)
+    assert "part_id" in tool_error("get_part")  # missing argument
+    assert "limit" in tool_error("recent_changes", limit="lots")
+
+
+def test_unknown_tool_and_unexpected_arguments_are_rejected() -> None:
+    assert "nope" in tool_error("nope")
+    message = tool_error("get_part", part_id=1, junk=True)
+    assert "junk" in message
+
+
+def test_low_stock_uses_on_hand_below_min_stock_and_never_flags_null() -> None:
+    cat = make_category()
+    below = stocked(5, category=cat, name="below", min_stock=10)
+    stocked(10, category=cat, name="at minimum", min_stock=10)
+    stocked(1, category=cat, name="no minimum")
+    make_part(cat, "zero min", min_stock=0)
+
+    parts = call("low_stock")["parts"]
+    assert [p["id"] for p in parts] == [below.pk]
+    assert parts[0]["gap"] == {"amount": "5", "unit": "count"}
+
+
+def test_get_part_lists_live_photo_metadata_only_and_hides_storage_names() -> None:
+    part = make_part()
+    primary = make_photo(part, is_primary=True, caption="front", position=0)
+    second = make_photo(part, position=1)
+    make_photo(part, position=2, removed_at=timezone.now())
+
+    result = call("get_part", part_id=part.pk)
+
+    assert result["photos"] == [
+        {
+            "id": primary.pk,
+            "caption": "front",
+            "is_primary": True,
+            "width": 1,
+            "height": 1,
+            "path": f"/photos/{primary.pk}/",
+        },
+        {
+            "id": second.pk,
+            "caption": "",
+            "is_primary": False,
+            "width": 1,
+            "height": 1,
+            "path": f"/photos/{second.pk}/",
+        },
+    ]
+    text = json.dumps(result)
+    for photo in PartPhoto.objects.all():
+        assert photo.file.name not in text
+        assert photo.thumb.name not in text
+        assert photo.sha256 not in text
+
+
+def test_get_part_shows_stock_holds_and_only_visible_attributes() -> None:
+    cat = catalog.create_category("Resistors")
+    catalog.add_attribute(cat, "ohms", "Ohms", "integer")
+    part = catalog.create_part_type(cat, "10k", "count", {"ohms": 10000})
+    catalog.update_part_type(part)
+    PartType.objects.filter(pk=part.pk).update(attributes={"ohms": 10000, "old": "x"})
+    lot = stock.receive(part, make_location("Drawer"), 20)
+    project = planned((part, 8), name="Amp")
+    reservations.reserve(project)
+
+    result = call("get_part", part_id=part.pk)
+
+    assert result["attributes"] == {"ohms": 10000}
+    assert [s["id"] for s in result["stock"]] == [lot.pk]
+    assert result["stock"][0]["quantity"]["amount"] == "20"
+    assert result["held_by"][0]["project"] == "Amp"
+    assert result["held_by"][0]["reserved"]["amount"] == "8"
+    assert result["available"]["amount"] == "12"
+
+
+def test_list_categories_and_locations() -> None:
+    cat = catalog.create_category("Caps")
+    catalog.add_attribute(cat, "volts", "Volts", "integer", required=True)
+    shelf = make_location("Shelf")
+    bin_ = make_location("Bin", shelf)
+
+    categories = call("list_categories")["categories"]
+    attrs = next(c for c in categories if c["name"] == "Caps")["attributes"]
+    assert attrs == [
+        {
+            "key": "volts",
+            "label": "Volts",
+            "type": "integer",
+            "choices": [],
+            "required": True,
+        }
+    ]
+    names = {x["id"]: x["full_name"] for x in call("list_locations")["locations"]}
+    assert names == {shelf.pk: "Shelf", bin_.pk: "Shelf / Bin"}
+    below = call("list_locations", parent_id=shelf.pk)["locations"]
+    assert [x["id"] for x in below] == [bin_.pk]
+
+
+def test_projects_availability_and_shopping_list() -> None:
+    part = stocked(3, name="Servo", price_micros=2_500_000)
+    project = planned((part, 10), name="Arm")
+
+    listed = call("list_projects", status="planned")["projects"]
+    assert [(p["id"], p["short_lines"]) for p in listed] == [(project.pk, 1)]
+
+    detail = call("get_project", project_id=project.pk)
+    line = detail["lines"][0]
+    assert line["shortfall"]["amount"] == "7"
+    assert line["quantity"]["amount"] == "10"
+
+    check = call("check_project_availability", project_id=project.pk)
+    assert check["can_complete"] is False
+    assert check["to_buy"][0]["to_buy"]["amount"] == "7"
+    assert check["to_buy"][0]["estimated_cost"] == "17.50"
+
+    shopping = call("shopping_list")
+    assert [i["part_id"] for i in shopping["items"]] == [part.pk]
+    assert shopping["estimated_cost"] == "17.50"
+
+
+def test_recent_changes_filters_by_source_and_drops_photo_storage_names() -> None:
+    part = make_part()
+    photo = make_photo(part)
+    with use_actor(SYSTEM_ACTOR):
+        stock.receive(part, make_location(), 1)
+    call(
+        "adjust_stock",
+        part_id=part.pk,
+        delta="1",
+        location_id=StockItem.objects.get().location_id,
+    )
+    event = AuditEvent.objects.create(source="web", action="photo.add", username="u")
+    AuditChange.objects.create(
+        event=event,
+        seq=0,
+        model="inventory.PartPhoto",
+        object_id=str(photo.pk),
+        op="create",
+        after={
+            "id": photo.pk,
+            "file": photo.file.name,
+            "thumb": photo.thumb.name,
+            "sha256": photo.sha256,
+            "width": 1,
+        },
+    )
+
+    mcp_events = call("recent_changes", source="mcp")["events"]
+    assert [e["action"] for e in mcp_events] == ["stock.adjust"]
+    web = call("recent_changes", source="web")["events"][0]
+    assert web["changes"][0]["after"] == {"id": photo.pk, "width": 1}
+    assert photo.file.name not in json.dumps(call("recent_changes"))
+    assert "source" in tool_error("recent_changes", source="elsewhere")
+
+
+# --- write tools -------------------------------------------------------------------
+
+
+def test_add_part_with_initial_quantity_is_one_attributed_event(user, token) -> None:
+    cat = catalog.create_category("Fasteners")
+    catalog.add_attribute(cat, "length", "Length (mm)", "integer")
+    place = make_location("Bin A")
+    before = AuditEvent.objects.count()
+
+    result = call(
+        "add_part",
+        category="fasteners",
+        name="M4 bolt",
+        unit="count",
+        attributes={"length": 12},
+        min_stock="5",
+        initial_quantity="40",
+        location_id=place.pk,
+    )
+
+    assert result["on_hand"] == {"amount": "40", "unit": "count"}
+    assert result["min_stock"]["amount"] == "5"
+    assert AuditEvent.objects.count() == before + 1
+    event = last_event()
+    assert (event.source, event.user_id, event.token_id) == (
+        "mcp",
+        user.pk,
+        token[0].pk,
+    )
+    assert event.token_name == "claude"  # noqa: S105
+    assert {c.model for c in event.changes.all()} == {
+        "inventory.PartType",
+        "inventory.StockItem",
+    }
+    assert PartType.objects.get(pk=result["id"]).attributes == {"length": 12}
+    verify_clean()
+
+
+def test_add_part_without_stock_and_with_fractional_unit() -> None:
+    make_category("Filament")
+    result = call(
+        "add_part", category="Filament", name="PLA", unit="g", min_stock="250.5"
+    )
+    assert result["on_hand"]["amount"] == "0"
+    assert PartType.objects.get(pk=result["id"]).min_stock == 250_500
+    assert result["stock"] == []
+
+
+@pytest.mark.parametrize(
+    "arguments, expected",
+    [
+        ({"category": "Nope"}, "No category named"),
+        ({"initial_quantity": "5"}, "must be given together"),
+        ({"attributes": {"bogus": 1}}, "unknown attribute"),
+        ({"unit": "kg"}, "unit"),
+        ({"min_stock": 1.5}, "min_stock"),
+        ({"min_stock": "0.0001"}, "decimal places"),
+        ({"name": ""}, "name"),
+        ({"name": "x" * 201}, "name"),
+    ],
+)
+def test_add_part_rejects_bad_input_and_writes_nothing(arguments, expected) -> None:
+    make_category("Misc")
+    base = {"category": "Misc", "name": "Thing", "unit": "count"}
+    before = snapshot()
+    assert expected in tool_error("add_part", **{**base, **arguments})
+    assert snapshot() == before
+
+
+def test_add_part_rolls_back_the_part_when_receiving_fails() -> None:
+    make_category("Misc")
+    before = snapshot()
+    message = tool_error(
+        "add_part",
+        category="Misc",
+        name="Huge",
+        unit="count",
+        initial_quantity="999999999999999999",
+        location_id=make_location().pk,
+    )
+    assert "maximum" in message
+    assert snapshot() == before
+
+
+def test_adjust_stock_receive_remove_and_recount() -> None:
+    part = make_part()
+    place = make_location("Shelf")
+
+    call("adjust_stock", part_id=part.pk, delta="10", location_id=place.pk)
+    assert counters(part) == (10, 0)
+    call("adjust_stock", part_id=part.pk, delta="-4", reason="used on bench")
+    assert counters(part) == (6, 0)
+    assert "used on bench" in last_event().summary
+    call("adjust_stock", part_id=part.pk, set_to="25", location_id=place.pk)
+    assert counters(part) == (25, 0)
+    assert last_event().action == "stock.adjust"
+    verify_clean()
+
+
+def test_adjust_stock_decimal_quantities_are_exact() -> None:
+    part = make_part(unit="g")
+    place = make_location()
+    call("adjust_stock", part_id=part.pk, delta="0.001", location_id=place.pk)
+    call("adjust_stock", part_id=part.pk, delta="0.002", location_id=place.pk)
+    assert counters(part) == (3, 0)  # milligrams
+    result = call("adjust_stock", part_id=part.pk, delta="-0.003")
+    assert result["on_hand"]["amount"] == "0"
+    assert "decimal places" in tool_error(
+        "adjust_stock", part_id=part.pk, delta="0.0005", location_id=place.pk
+    )
+
+
+def test_adjust_stock_tracked_part_uses_instances() -> None:
+    part = make_part(tracked_individually=True)
+    place = make_location()
+    call("adjust_stock", part_id=part.pk, delta="500", location_id=place.pk)
+    call("adjust_stock", part_id=part.pk, delta="300", location_id=place.pk)
+    rows = list(StockItem.objects.filter(part_type=part))
+    assert sorted(r.quantity for r in rows) == [300, 500]
+    assert "stock_item_id" in tool_error("adjust_stock", part_id=part.pk, delta="1")
+    spool = rows[0]
+    call("adjust_stock", part_id=part.pk, set_to="0", stock_item_id=spool.pk)
+    spool.refresh_from_db()
+    assert spool.quantity == 0
+
+
+def test_adjust_stock_refuses_ambiguous_or_missing_targets() -> None:
+    part = make_part()
+    first, second = make_location(), make_location()
+    stock.receive(part, first, 5)
+    other = stock.receive(make_part(), second, 5)
+    stock.receive(part, second, 5)
+    empty = make_part()
+    before = snapshot()
+
+    assert "several places" in tool_error("adjust_stock", part_id=part.pk, delta="1")
+    assert "does not belong" in tool_error(
+        "adjust_stock", part_id=part.pk, delta="1", stock_item_id=other.pk
+    )
+    assert "exactly one" in tool_error("adjust_stock", part_id=part.pk)
+    assert "exactly one" in tool_error(
+        "adjust_stock", part_id=part.pk, delta="1", set_to="2"
+    )
+    assert "location_id" in tool_error("adjust_stock", part_id=empty.pk, delta="1")
+    assert "no matching stock row" in tool_error(
+        "adjust_stock", part_id=empty.pk, delta="-1", location_id=first.pk
+    )
+    assert "not in location" in tool_error(
+        "adjust_stock",
+        part_id=part.pk,
+        delta="1",
+        location_id=second.pk,
+        stock_item_id=StockItem.objects.get(part_type=part, location=first).pk,
+    )
+    assert snapshot() == before
+    assert counters(part) == (10, 0)
+
+
+def test_adjust_stock_below_zero_is_refused_with_no_change() -> None:
+    part = stocked(3)
+    events = AuditEvent.objects.count()
+    assert "not enough stock" in tool_error("adjust_stock", part_id=part.pk, delta="-4")
+    assert counters(part) == (3, 0)
+    assert AuditEvent.objects.count() == events
+
+
+def test_adjust_stock_that_breaks_a_reservation_names_the_holding_project() -> None:
+    part = stocked(10)
+    planned((part, 8), name="Drone")
+    reservations.reserve(Project.objects.get(name="Drone"))
+    events = AuditEvent.objects.count()
+
+    message = tool_error("adjust_stock", part_id=part.pk, delta="-5")
+
+    assert "Drone" in message
+    assert counters(part) == (10, 8)
+    assert AuditEvent.objects.count() == events
+
+
+def test_create_project_builds_bom_without_moving_stock() -> None:
+    cat = make_category()
+    a = stocked(10, category=cat)
+    b = make_part(cat, unit="g")
+    events = AuditEvent.objects.count()
+
+    result = call(
+        "create_project",
+        name="Robot",
+        lines=[
+            {"part_id": a.pk, "quantity": "4"},
+            {"part_id": b.pk, "quantity": "2.5"},
+        ],
+        status="active",
+    )
+
+    assert result["status"] == "active"
+    assert [(ln["part_id"], ln["quantity"]["amount"]) for ln in result["lines"]] == [
+        (a.pk, "4"),
+        (b.pk, "2.5"),
+    ]
+    assert (
+        ProjectLine.objects.get(project_id=result["id"], part_type=b).quantity == 2500
+    )
+    assert counters(a) == (10, 0)
+    assert AuditEvent.objects.count() == events + 1
+    assert last_event().action == "project.create"
+
+
+def test_create_project_rejects_bad_lines_and_writes_nothing() -> None:
+    part = make_part()
+    cases = [
+        ([{"part_id": 999999, "quantity": "1"}], "No part with id"),
+        ([{"part_id": part.pk, "quantity": 1.5}], "quantity"),
+        ([{"part_id": part.pk, "quantity": "0"}], "between 1 and"),
+        ([{"part_id": part.pk, "quantity": "1", "extra": 1}], "extra"),
+        ([{"part_id": str(part.pk), "quantity": "1"}], "part_id"),
+        ("not a list", "lines"),
+    ]
+    for lines, expected in cases:
+        assert expected in tool_error("create_project", name="P", lines=lines)
+    assert Project.objects.count() == 0
+
+
+def test_create_project_refuses_duplicate_parts_and_bad_status() -> None:
+    part = make_part()
+    dup = [{"part_id": part.pk, "quantity": "1"}] * 2
+    assert "only once" in tool_error("create_project", name="P", lines=dup)
+    assert "status" in tool_error("create_project", name="P", lines=[], status="done")
+    assert Project.objects.count() == 0
+
+
+def test_reserve_and_release_are_one_event_each_and_move_only_holds() -> None:
+    cat = make_category()
+    a = stocked(5, category=cat)
+    b = stocked(2, category=cat)
+    project = planned((a, 4), (b, 4), name="Rig")
+
+    events = AuditEvent.objects.count()
+    result = call("reserve_for_project", project_id=project.pk)
+    assert AuditEvent.objects.count() == events + 1
+    assert {c["part_id"]: c["amount"]["amount"] for c in result["changed"]} == {
+        a.pk: "4",
+        b.pk: "2",
+    }
+    assert counters(a) == (5, 4) and counters(b) == (2, 2)
+
+    call("release_reservations", project_id=project.pk, part_ids=[a.pk])
+    assert counters(a) == (5, 0) and counters(b) == (2, 2)
+    call("release_reservations", project_id=project.pk)
+    assert counters(b) == (2, 0)
+    call("reserve_for_project", project_id=project.pk, part_ids=[b.pk, b.pk])
+    assert counters(b) == (2, 2)
+    assert last_event().action == "project.reserve"
+    verify_clean()
+
+
+def test_reserve_part_ids_in_several_parts_is_a_single_event() -> None:
+    cat = make_category()
+    a, b = stocked(5, category=cat), stocked(5, category=cat)
+    project = planned((a, 1), (b, 1))
+    events = AuditEvent.objects.count()
+    call("reserve_for_project", project_id=project.pk, part_ids=[a.pk, b.pk])
+    assert AuditEvent.objects.count() == events + 1
+    assert counters(a) == (5, 1) and counters(b) == (5, 1)
+
+
+def test_reserve_rejects_parts_not_on_the_bom_and_closed_projects() -> None:
+    on_bom, off_bom = stocked(5), stocked(5)
+    project = planned((on_bom, 1))
+    assert "no line for part id" in tool_error(
+        "reserve_for_project", project_id=project.pk, part_ids=[off_bom.pk]
+    )
+    call("set_project_status", project_id=project.pk, status="cancelled")
+    before = AuditEvent.objects.count()
+    assert "no longer be edited" in tool_error(
+        "reserve_for_project", project_id=project.pk
+    )
+    assert AuditEvent.objects.count() == before
+
+
+def test_set_project_status_done_consumes_stock() -> None:
+    part = stocked(10)
+    project = planned((part, 6))
+    call("reserve_for_project", project_id=project.pk)
+
+    result = call("set_project_status", project_id=project.pk, status="done")
+
+    assert result["status"] == "done"
+    assert counters(part) == (4, 0)
+    assert last_event().action == "project.complete"
+    assert "cannot become" in tool_error(
+        "set_project_status", project_id=project.pk, status="active"
+    )
+    verify_clean()
+
+
+def test_set_project_status_done_with_shortfall_lists_it_and_changes_nothing() -> None:
+    short = stocked(2, name="Gearbox")
+    fine = stocked(9, name="Bolt")
+    project = planned((fine, 3), (short, 5), name="Mill")
+    events = AuditEvent.objects.count()
+
+    message = tool_error("set_project_status", project_id=project.pk, status="done")
+
+    assert "Gearbox" in message and f"part_id {short.pk}" in message
+    assert "Bolt" not in message
+    assert counters(short) == (2, 0) and counters(fine) == (9, 0)
+    assert Project.objects.get(pk=project.pk).status == "planned"
+    assert AuditEvent.objects.count() == events
+
+    partial = call(
+        "set_project_status", project_id=project.pk, status="done", allow_partial=True
+    )
+    assert partial["status"] == "done"
+    assert counters(short) == (0, 0) and counters(fine) == (6, 0)
+
+
+def test_set_project_status_cancel_releases_holds() -> None:
+    part = stocked(5)
+    project = planned((part, 5))
+    call("reserve_for_project", project_id=project.pk)
+    call("set_project_status", project_id=project.pk, status="cancelled")
+    assert counters(part) == (5, 0)
+    verify_clean()
+
+
+# --- guard, attribution, errors ------------------------------------------------------
+
+
+def db_state() -> tuple:
+    """Everything a write tool could change."""
+    return (
+        AuditEvent.objects.count(),
+        list(PartType.objects.values_list("id", "on_hand", "reserved")),
+        list(StockItem.objects.values_list("id", "quantity")),
+        list(Project.objects.values_list("id", "status")),
+        list(ProjectLine.objects.values_list("id", "quantity", "reserved")),
+    )
+
+
+def write_tool_names() -> set[str]:
+    return {
+        t.name
+        for t in tool_infos()
+        if t.annotations and not t.annotations.read_only_hint
+    }
+
+
+def write_calls() -> dict[str, dict]:
+    """One valid call per write tool. Every write tool must have an entry."""
+    part = stocked(5, category=Category.objects.get_or_create(name="Cat")[0])
+    open_ = planned((part, 2), name="Open")
+    held = planned((part, 2), name="Held")
+    reservations.reserve(held)
+    place = make_location()
+    return {
+        "add_part": {"category": "Cat", "name": "New", "unit": "count"},
+        "adjust_stock": {"part_id": part.pk, "delta": "1", "location_id": place.pk},
+        "create_project": {"name": "New", "lines": []},
+        "reserve_for_project": {"project_id": open_.pk},
+        "release_reservations": {"project_id": held.pk},
+        "set_project_status": {"project_id": open_.pk, "status": "cancelled"},
+    }
+
+
+def test_every_write_tool_has_a_guard_case() -> None:
+    assert set(write_calls()) == write_tool_names()
+    assert write_tool_names() == {
+        "add_part",
+        "adjust_stock",
+        "create_project",
+        "reserve_for_project",
+        "release_reservations",
+        "set_project_status",
+    }
+
+
+@pytest.mark.parametrize("name", sorted(write_tool_names()))
+def test_write_tools_refuse_a_read_only_token(name, readonly_token) -> None:
+    arguments = write_calls()[name]
+    before = db_state()
+    with use_actor(verify(readonly_token[1])):
+        assert "read-only" in tool_error(name, **arguments)
+    assert db_state() == before
+
+
+@pytest.mark.parametrize("name", sorted(write_tool_names()))
+def test_write_tools_refuse_when_no_mcp_actor_is_bound(name) -> None:
+    arguments = write_calls()[name]
+    events = AuditEvent.objects.count()
+    with use_actor(SYSTEM_ACTOR):
+        assert "No authenticated MCP actor" in tool_error(name, **arguments)
+    assert AuditEvent.objects.count() == events
+
+
+def test_read_tools_work_for_a_read_only_token(readonly_token) -> None:
+    part = stocked(3)
+    with use_actor(verify(readonly_token[1])):
+        assert call("get_part", part_id=part.pk)["id"] == part.pk
+        assert call("low_stock")["parts"] == []
+
+
+@pytest.mark.parametrize("name", sorted(write_tool_names()))
+def test_every_write_tool_records_token_and_user(name, user, token) -> None:
+    arguments = write_calls()[name]
+    before = AuditEvent.objects.count()
+
+    call(name, **arguments)
+
+    assert AuditEvent.objects.count() == before + 1
+    event = last_event()
+    assert (event.source, event.user_id, event.username) == (
+        "mcp",
+        user.pk,
+        user.username,
+    )
+    assert (event.token_id, event.token_name) == (token[0].pk, "claude")
+    verify_clean()
+
+
+def test_there_is_no_undo_and_no_upload_tool() -> None:
+    names = {t.name for t in tool_infos()}
+    assert not [n for n in names if "undo" in n or "upload" in n or "photo" in n]
+    for info in tool_infos():
+        arguments = set(info.input_schema.get("properties", {}))
+        assert not arguments & {"file", "data", "bytes", "image", "upload"}
+
+
+def test_unexpected_errors_are_logged_and_never_leak(monkeypatch, caplog) -> None:
+    part = stocked(5)
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("SELECT secret FROM /srv/hoardware/db.sqlite3 Traceback")
+
+    monkeypatch.setattr(stock, "adjust", boom)
+    with caplog.at_level(logging.ERROR, logger="mcp_endpoint.tools"):
+        message = tool_error("adjust_stock", part_id=part.pk, delta="1")
+
+    assert message.endswith("Internal error; the details are in the server log.")
+    assert "secret" in caplog.text  # the operator still gets the cause
+    assert counters(part) == (5, 0)
+
+
+def test_unexpected_errors_in_read_tools_do_not_leak_either(monkeypatch) -> None:
+    def boom(*args, **kwargs):
+        raise OSError("/etc/passwd unreadable")
+
+    monkeypatch.setattr("mcp_endpoint.tools.read.availability.check", boom)
+    project = planned((stocked(1), 1))
+    message = tool_error("get_project", project_id=project.pk)
+    assert "passwd" not in message and "Internal error" in message
+
+
+def test_database_busy_is_a_retryable_tool_error(monkeypatch) -> None:
+    part = stocked(5)
+
+    def locked(*args, **kwargs):
+        raise OperationalError("database is locked")
+
+    monkeypatch.setattr(stock, "adjust", locked)
+    message = tool_error("adjust_stock", part_id=part.pk, delta="1")
+    assert "busy" in message and "locked" not in message
+
+
+def test_service_validation_errors_become_readable_messages() -> None:
+    cat = make_category("Misc")
+    make_part(cat, "Dup")
+    before = snapshot()
+    message = tool_error("add_part", category="Misc", name="dup", unit="count")
+    assert "Traceback" not in message and "Internal error" not in message
+    assert snapshot() == before

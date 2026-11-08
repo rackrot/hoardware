@@ -19,10 +19,10 @@ os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
 
 django_app = get_asgi_application()
 
-from mcp_endpoint.asgi import build_app  # noqa: E402  (needs Django set up first)
+from accounts.tokens import verify  # noqa: E402  (needs Django set up first)
+from mcp_endpoint.asgi import build_app  # noqa: E402
 
 if settings.DEBUG:
     django_app = ASGIStaticFilesHandler(django_app)
 
-# Reject-all placeholder until S16 swaps in accounts.tokens.verify.
-application = build_app(django_app, verify=lambda raw: None)
+application = build_app(django_app, verify=verify)

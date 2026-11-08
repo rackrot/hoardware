@@ -1,0 +1,341 @@
+"""Read tools: they never change data. Each is a thin query over models and services."""
+
+from typing import Literal
+
+from django.db.models import F, Q
+from django.db.models.functions import Lower
+
+from audit.models import AuditChange, AuditEvent
+from inventory.models import Category, Location, PartType, StockItem
+from mcp_endpoint.serializers import (
+    event_dict,
+    line_dict,
+    part_dict,
+    project_dict,
+    qty,
+    stock_item_dict,
+)
+from mcp_endpoint.tools.common import DEFAULT_LIMIT, Id, Limit, get_row, page, tool
+from projects.models import Project, ProjectLine
+from projects.services import availability
+from projects.services.projects import HOLDING_STATUSES
+from shopping import services as shopping
+
+MAX_CHANGES_PER_EVENT = 50
+_PART_LIST = PartType.objects.select_related("category")
+
+
+@tool(write=False)
+def search_parts(
+    query: str | None = None,
+    category: str | None = None,
+    location_id: Id | None = None,
+    low_stock_only: bool = False,
+    limit: Limit = DEFAULT_LIMIT,
+) -> dict:
+    """Find part types and see how much is on hand, reserved and available.
+
+    Use this first to turn a name or description ("100k resistor", "M3 screws") into a
+    part_id before any other tool. `query` is split into words; every word must appear in
+    the part's name, notes, code or category name (case-insensitive). `category` is an
+    exact category name. `location_id` limits to parts with stock in that location or any
+    location under it. `low_stock_only` keeps parts whose on-hand quantity is below their
+    minimum. Results are sorted by name; `truncated` is true when more matched than `limit`
+    (default 25, max 100). Read only: changes nothing.
+    """
+    parts = _PART_LIST.all()
+    for word in (query or "").split():
+        parts = parts.filter(
+            Q(name__icontains=word)
+            | Q(notes__icontains=word)
+            | Q(code__iexact=word)
+            | Q(category__name__icontains=word)
+        )
+    if category:
+        parts = parts.filter(category__name__iexact=category.strip())
+    if location_id is not None:
+        location = get_row(Location, location_id, "location")
+        parts = parts.filter(
+            stock_items__location__path__startswith=location.path,
+            stock_items__quantity__gt=0,
+        ).distinct()
+    if low_stock_only:
+        parts = parts.filter(on_hand__lt=F("min_stock"))
+    found, truncated = page(parts, limit)
+    return {"parts": [part_dict(p) for p in found], "truncated": truncated}
+
+
+@tool(write=False)
+def get_part(part_id: Id) -> dict:
+    """Full detail for one part type: attributes, notes, supplier, stock per location (and
+    per tracked instance such as a spool), the projects holding some of it, and photo
+    metadata (id, caption, size and a web path; never image data).
+
+    Use after search_parts when you need where the stock is or who has reserved it, for
+    example to pick a location_id or stock_item_id for adjust_stock. Read only.
+    """
+    part = get_row(PartType, part_id, "part")
+    items, items_truncated = page(
+        StockItem.objects.filter(part_type=part)
+        .select_related("location", "part_type")
+        .order_by("location__path", "id"),
+        100,
+    )
+    holds, holds_truncated = page(
+        ProjectLine.objects.filter(
+            part_type=part, reserved__gt=0, project__status__in=HOLDING_STATUSES
+        )
+        .select_related("project")
+        .order_by("project__name", "id"),
+        100,
+    )
+    return {
+        **part_dict(part, detail=True),
+        "stock": [stock_item_dict(i) for i in items],
+        "stock_truncated": items_truncated,
+        "held_by": [
+            {
+                "project_id": line.project_id,
+                "project": line.project.name,
+                "status": line.project.status,
+                "reserved": qty(line.reserved, part.unit),
+            }
+            for line in holds
+        ],
+        "held_by_truncated": holds_truncated,
+    }
+
+
+@tool(write=False)
+def list_categories(limit: Limit = DEFAULT_LIMIT) -> dict:
+    """List part categories with their attribute schemas (key, label, type, choices,
+    required).
+
+    Call this before add_part: add_part needs an existing category name and an
+    `attributes` object whose keys come from that category's schema. Read only.
+    """
+    categories, truncated = page(
+        Category.objects.prefetch_related("attribute_definitions"), limit
+    )
+    return {
+        "categories": [
+            {
+                "id": c.pk,
+                "name": c.name,
+                "description": c.description,
+                "attributes": [
+                    {
+                        "key": d.key,
+                        "label": d.label,
+                        "type": d.type,
+                        "choices": d.choices,
+                        "required": d.required,
+                    }
+                    for d in c.attribute_definitions.all()
+                ],
+            }
+            for c in categories
+        ],
+        "truncated": truncated,
+    }
+
+
+@tool(write=False)
+def list_locations(parent_id: Id | None = None, limit: Limit = DEFAULT_LIMIT) -> dict:
+    """List storage locations (shelves, bins, drawers) with their ids and full names.
+
+    Use to find a location_id for add_part or adjust_stock. Without `parent_id` every
+    location is listed (parents before children); with it, only that location's
+    descendants. Read only.
+    """
+    names = {
+        pk: (name, parent)
+        for pk, name, parent in Location.objects.values_list("id", "name", "parent_id")
+    }
+
+    def full_name(pk: int) -> str:
+        parts = []
+        while pk is not None:
+            name, pk = names[pk]
+            parts.append(name)
+        return " / ".join(reversed(parts))
+
+    locations = Location.objects.all()
+    if parent_id is not None:
+        parent = get_row(Location, parent_id, "location")
+        locations = locations.filter(path__startswith=parent.path).exclude(pk=parent.pk)
+    found, truncated = page(locations, limit)
+    return {
+        "locations": [
+            {
+                "id": loc.pk,
+                "name": loc.name,
+                "full_name": full_name(loc.pk),
+                "code": loc.code,
+                "parent_id": loc.parent_id,
+            }
+            for loc in found
+        ],
+        "truncated": truncated,
+    }
+
+
+@tool(write=False)
+def low_stock(limit: Limit = DEFAULT_LIMIT) -> dict:
+    """List parts whose on-hand quantity is below their minimum stock, largest gap first.
+
+    Use to answer "what is running low?". A part with no minimum is never listed. `gap`
+    is how much is missing to reach the minimum. Read only.
+    """
+    parts, truncated = page(
+        _PART_LIST.filter(on_hand__lt=F("min_stock")).order_by(
+            F("on_hand") - F("min_stock"), Lower("name"), "id"
+        ),
+        limit,
+    )
+    return {
+        "parts": [
+            {**part_dict(p), "gap": qty(p.min_stock - p.on_hand, p.unit)} for p in parts
+        ],
+        "truncated": truncated,
+    }
+
+
+def _short_lines(project: Project) -> int | None:
+    """Lines that cannot be covered; only meaningful while the project is open."""
+    if project.status not in HOLDING_STATUSES:
+        return None
+    return sum(1 for s in availability.check(project) if s.shortfall)
+
+
+@tool(write=False)
+def list_projects(
+    status: Literal["planned", "active", "done", "cancelled"] | None = None,
+    limit: Limit = DEFAULT_LIMIT,
+) -> dict:
+    """List projects, newest first, with how many bill-of-materials lines are short.
+
+    Use to find a project_id or see which open projects are blocked by missing parts.
+    `short_lines` counts lines that stock cannot cover (null for done or cancelled
+    projects). Optionally filter by `status`. Read only.
+    """
+    projects = Project.objects.all()
+    if status:
+        projects = projects.filter(status=status)
+    found, truncated = page(projects, limit)
+    return {
+        "projects": [project_dict(p, _short_lines(p)) for p in found],
+        "truncated": truncated,
+    }
+
+
+def project_lines(project: Project) -> list[dict]:
+    lines = {
+        line.part_type_id: line for line in ProjectLine.objects.filter(project=project)
+    }
+    return [
+        line_dict(status, lines.get(status.part.pk))
+        for status in availability.check(project)
+    ]
+
+
+def project_detail(project: Project) -> dict:
+    return {
+        **project_dict(project, _short_lines(project)),
+        "lines": project_lines(project),
+    }
+
+
+@tool(write=False)
+def get_project(project_id: Id) -> dict:
+    """One project with its bill of materials: per line the quantity needed, the amount
+    held (reserved) for it, the amount consumed, what is available, and the shortfall.
+
+    Use before reserve_for_project, release_reservations or set_project_status to see what
+    would happen. Read only.
+    """
+    return project_detail(get_row(Project, project_id, "project"))
+
+
+def _to_buy(row: shopping.ShoppingRow) -> dict:
+    unit = row.part.unit
+    return {
+        "part_id": row.part.pk,
+        "part": row.part.name,
+        "to_buy": qty(row.to_buy, unit),
+        "in_stock": qty(row.in_stock, unit),
+        "available": qty(row.available, unit),
+        "supplier_url": row.supplier_url,
+        "estimated_cost": row.estimated_cost_display,
+        "reasons": [
+            {
+                "project_id": r.project.pk if r.project else None,
+                "project": r.project.name if r.project else None,
+                "why": "project need" if r.project else "minimum stock",
+                "amount": qty(r.amount, unit),
+            }
+            for r in row.reasons
+        ],
+    }
+
+
+@tool(write=False)
+def check_project_availability(project_id: Id) -> dict:
+    """Can this project be completed with current stock, and what must be bought if not?
+
+    Returns the per-line shortfall (same data as get_project) and a `to_buy` list with
+    quantities, supplier links and estimated costs. `can_complete` is true when no line is
+    short. Use before set_project_status(done). Read only: reserves nothing.
+    """
+    project = get_row(Project, project_id, "project")
+    lines = project_lines(project)
+    rows = shopping.build(project)
+    return {
+        "project": project_dict(project),
+        "can_complete": not any(s.shortfall for s in availability.check(project)),
+        "lines": lines,
+        "to_buy": [_to_buy(r) for r in rows],
+        "estimated_cost": shopping.format_micros(shopping.total_cost_micros(rows)),
+    }
+
+
+@tool(write=False)
+def shopping_list(limit: Limit = DEFAULT_LIMIT) -> dict:
+    """The computed shopping list: parts to buy to cover open projects' unheld needs plus
+    each part's minimum stock, with supplier URL and estimated cost.
+
+    Nothing is stored; it reflects current stock and projects. `estimated_cost` totals the
+    whole list, not just the `limit` rows returned. Read only.
+    """
+    rows = shopping.build()
+    found, truncated = page(rows, limit)
+    return {
+        "items": [_to_buy(r) for r in found],
+        "truncated": truncated,
+        "estimated_cost": shopping.format_micros(shopping.total_cost_micros(rows)),
+    }
+
+
+@tool(write=False)
+def recent_changes(
+    limit: Limit = DEFAULT_LIMIT,
+    source: Literal["web", "mcp", "import", "system"] | None = None,
+) -> dict:
+    """Recent audit-log events, newest first, each with the before and after values of the
+    rows it changed (at most 50 changes per event).
+
+    Use to see who changed what and when, for example to confirm a write took effect or
+    review the AI client's own edits (source "mcp"). Undo is not available here: it is a
+    human action in the web audit log. Read only.
+    """
+    events = AuditEvent.objects.all()
+    if source:
+        events = events.filter(source=source)
+    found, truncated = page(events, limit)
+    out = []
+    for event in found:
+        changes = AuditChange.objects.filter(event=event)
+        out.append(
+            event_dict(event, list(changes[:MAX_CHANGES_PER_EVENT]), changes.count())
+        )
+    return {"events": out, "truncated": truncated}

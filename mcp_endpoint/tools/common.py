@@ -1,0 +1,127 @@
+"""Shared pieces for the tools: argument types, id lookups and error mapping.
+
+`tool(write=...)` is `mcp_endpoint.registry.tool` (read-only guard, connection cleanup)
+with service exceptions mapped to `ToolError` inside it. A refusal from a service carries a
+message meant for the caller; anything else is logged here and answered generically.
+"""
+
+import functools
+import logging
+from typing import Annotated
+
+from django.core.exceptions import (
+    NON_FIELD_ERRORS,
+    ObjectDoesNotExist,
+    PermissionDenied,
+    ValidationError,
+)
+from django.db import DatabaseError
+from mcp.server.mcpserver.exceptions import ToolError
+from pydantic import Field, StrictInt, StrictStr
+
+from inventory.services.catalog import CatalogError
+from inventory.services.stock import StockError
+from inventory.units import parse_quantity
+from mcp_endpoint import registry
+from mcp_endpoint.server import server
+from projects.services.projects import ProjectError, ShortfallError
+
+logger = logging.getLogger("mcp_endpoint.tools")
+
+# Strict: JSON integers only (no "5", 5.0 or true). Row ids are positive and fit SQLite.
+Id = Annotated[int, Field(strict=True, ge=1, le=2**63 - 1)]
+Limit = Annotated[int, Field(strict=True, ge=1, le=100)]
+Reason = Annotated[str, Field(max_length=200)]
+# A decimal quantity as text ("12.5") or a whole number; floats and booleans are rejected.
+Quantity = StrictStr | StrictInt
+
+DEFAULT_LIMIT = 25
+_MAX_QUANTITY_TEXT = 40
+_BUSY = "The database is busy; nothing was changed. Try again."
+_INTERNAL = "Internal error; the details are in the server log."
+
+
+def parse_qty(value: str | int, unit: str, name: str, **kwargs) -> int:
+    """Display quantity to integer base units for `unit`, or a `ToolError` naming `name`."""
+    if len(str(value)) > _MAX_QUANTITY_TEXT:
+        raise ToolError(f"{name} is too long to be a quantity")
+    try:
+        return parse_quantity(value, unit, **kwargs)
+    except ValueError as exc:
+        raise ToolError(f"{name}: {exc}") from None
+
+
+def get_row(model, pk: int, label: str):
+    """The row with this id or a `ToolError` saying it does not exist."""
+    try:
+        return model.objects.get(pk=pk)
+    except ObjectDoesNotExist:
+        raise ToolError(f"No {label} with id {pk}.") from None
+
+
+def page(queryset_or_list, limit: int) -> tuple[list, bool]:
+    """The first `limit` items and whether more exist."""
+    items = list(queryset_or_list[: limit + 1])
+    return items[:limit], len(items) > limit
+
+
+def _validation_message(exc: ValidationError) -> str:
+    if hasattr(exc, "error_dict"):
+        return "; ".join(
+            " ".join(messages)
+            if field == NON_FIELD_ERRORS
+            else f"{field}: {' '.join(messages)}"
+            for field, messages in exc.message_dict.items()
+        )
+    return " ".join(exc.messages)
+
+
+def _shortfall_message(exc: ShortfallError) -> str:
+    missing = "; ".join(
+        f"{part.name} (part_id {part.pk})" for part, _ in exc.shortfalls
+    )
+    return f"{exc} Short parts: {missing}. Nothing was changed."
+
+
+def to_tool_error(exc: Exception) -> ToolError:
+    """Map an exception from a tool body to the error the caller sees."""
+    if isinstance(exc, ShortfallError):
+        return ToolError(_shortfall_message(exc))
+    if isinstance(exc, StockError | CatalogError | ProjectError):
+        return ToolError(str(exc))
+    if isinstance(exc, ValidationError):
+        return ToolError(_validation_message(exc))
+    if isinstance(exc, PermissionDenied):
+        return ToolError("This token is read-only; write tools are disabled.")
+    if isinstance(exc, DatabaseError) and "locked" in str(exc):
+        return ToolError(_BUSY)
+    logger.error("MCP tool failed unexpectedly", exc_info=exc)
+    return ToolError(_INTERNAL)
+
+
+def _reject_unknown_arguments(name: str) -> None:
+    """The SDK drops arguments a tool does not declare; a misspelled optional argument on a
+    write tool would then be silently ignored, so unknown arguments are an error."""
+    arguments = server._tool_manager.get_tool(name).fn_metadata.arg_model  # noqa: SLF001
+    arguments.model_config["extra"] = "forbid"
+    arguments.model_rebuild(force=True)
+
+
+def tool(*, write: bool):
+    """Register a tool: the registry's read-only guard outermost, error mapping inside."""
+
+    def decorate(func):
+        @functools.wraps(func)
+        def mapped(*args, **kwargs):
+            try:
+                return func(*args, **kwargs)
+            except ToolError:
+                raise
+            except Exception as exc:  # noqa: BLE001 (every failure is mapped or logged)
+                raise to_tool_error(exc) from None
+
+        registered = registry.tool(write=write)(mapped)
+        _reject_unknown_arguments(func.__name__)
+        return registered
+
+    return decorate
