@@ -39,7 +39,11 @@ jobs:
       - run: uv run pytest -m "not e2e"
 
   e2e:
-    runs-on: docker # confirm label matches your Forgejo runner
+    # `dind` runs the job in a container on the runner pod's Docker daemon (host-mode labels have no sudo and no
+    # Chromium system libraries). Keep the image tag in step with playwright in uv.lock (1.64.1), and update the digest
+    # with it: `docker buildx imagetools inspect <image:tag>`.
+    runs-on: dind
+    container: mcr.microsoft.com/playwright/python:v1.64.1-noble@sha256:330d401ae23c905896a0c26c66c36fc971b621519e7b11b435a8328d7bf6e031
     timeout-minutes: 30
     needs: checks
     steps:
@@ -61,6 +65,6 @@ jobs:
       - run: uv run python manage.py tailwind build
       - run: uv run python manage.py collectstatic --noinput
 
-      # No --with-deps: the runner forbids sudo ("no new privileges"), so the browser's system libraries come from the runner.
+      # The image ships the browser and its system libraries; this only checks the browser matches the playwright pin.
       - run: uv run playwright install chromium
       - run: uv run pytest tests/e2e
