@@ -61,5 +61,6 @@ jobs:
       - run: uv run python manage.py tailwind build
       - run: uv run python manage.py collectstatic --noinput
 
-      - run: uv run playwright install --with-deps chromium
+      # No --with-deps: the runner forbids sudo ("no new privileges"), so the browser's system libraries come from the runner.
+      - run: uv run playwright install chromium
       - run: uv run pytest tests/e2e
