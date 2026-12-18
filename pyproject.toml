@@ -24,6 +24,7 @@ dependencies = [
 dev = [
     "django-debug-toolbar>=8.0.0",
     "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
     "pytest-django>=4.14.0",
     "pytest-env>=1.8.5",
     "pytest-playwright>=0.10.0",
@@ -37,6 +38,13 @@ addopts = "-ra"
 # Debug is off by default; the suite opts in so settings load without a secret key.
 env = ["D:DJANGO_DEBUG=true"]
 markers = ["e2e: browser tests run against a live server"]
+
+[tool.coverage.run]
+# CI runs `pytest --cov --cov-report=xml`; SonarQube reads coverage.xml (sonar-project.properties) and needs paths
+# relative to the repo root. Tests are not measured; migrations and the WSGI entry point are not meaningfully unit-tested.
+source = ["."]
+relative_files = true
+omit = ["*/tests/*", "tests/*", "conftest.py", "*/migrations/*", "config/wsgi.py", "manage.py", "theme/static_src/node_modules/*"]
 
 [tool.ruff]
 target-version = "py315"

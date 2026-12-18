@@ -47,7 +47,8 @@ jobs:
       - run: uv run ruff format --check
       - run: uv run python manage.py check
       - run: uv run python manage.py makemigrations --check --dry-run
-      - run: uv run pytest -m "not e2e"
+      # coverage.xml is the report the SonarQube step below reads.
+      - run: uv run pytest -m "not e2e" --cov --cov-report=xml
 
       - name: Scan for secrets
         run: gitleaks git --redact --no-banner
