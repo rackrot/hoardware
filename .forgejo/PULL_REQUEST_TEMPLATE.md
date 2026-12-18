@@ -6,4 +6,4 @@
 
 - [ ] `mise run lint`, `mise run test` and `mise run e2e` pass
 - [ ] Tests cover changed behavior
-- [ ] `CHANGELOG.md` updated under `Unreleased` (user-visible changes)
+- [ ] User-visible changes use a `feat:` or `fix:` commit type (the release PR builds `CHANGELOG.md` from them)
