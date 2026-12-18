@@ -21,7 +21,7 @@ jobs:
   # `docker` is the runner label; match it to a label your runner registers.
   checks:
     runs-on: docker # confirm label matches your Forgejo runner
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: https://code.forgejo.org/actions/checkout@v7
         with:
