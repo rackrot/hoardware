@@ -2,6 +2,7 @@
 python = "3.15.2"
 node = "26"
 uv = "0.13.7"
+git-cliff = "2.14.2"
 
 # The lock (mise.lock, made by `mise lock`) pins every tool to a checksum. The agents' toolchain image is built from it
 # and CI fails when it disagrees with this file (.forgejo/scripts/check-mise-lock.sh). Run `mise lock` after changing a

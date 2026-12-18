@@ -1,0 +1,162 @@
+name: release
+
+# When a release PR (release-pr.yml) is merged into main: tag v<version from
+# .forgejo/scripts/version.sh get> and create the Forgejo release with its git-cliff notes.
+# Vendored from service-common (templates/service-django) without the image steps: this repository builds, signs and
+# deploys no image, so the retag, Sentry and promotion-PR steps are left out.
+#
+# Every step can be re-run: the release creates the tag (at the release commit);
+# an existing tag must already point there, and the release is created only if missing.
+# A run that failed is recovered from the Actions page with "Run
+# workflow" on main (workflow_dispatch): it does this for the newest release commit
+# among main's last 20 first-parent commits. (A re-run of the failed run uses the
+# workflow file of that time, so it can't pick up a fix.)
+#
+# Secret: RELEASE_TOKEN (see release-pr.yml) creates the release and its tag: a repo that
+# protects v* tags lets only certain users create them, and the automatic token
+# is not one of them.
+# The checkouts keep no credentials; each token reaches only the step that uses it
+# (git through scripts/with-git-token.sh), never the build.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# A newer push must not cancel a release in progress: runs queue.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: docker
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0  # git-cliff needs the whole history and the tags
+          persist-credentials: false
+      - name: Keep pristine copies of the helper scripts
+        run: cp -R .forgejo/scripts "$RUNNER_TEMP/forgejo-scripts"
+      - uses: https://github.com/jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        with:
+          version: 2026.12.7
+          install_args: node git-cliff
+      # Three steps, so the token that may create a protected tag (RELEASE_TOKEN) only reaches the one that
+      # needs it: repo code (version.sh, git-cliff and its config) runs in the first and third with the automatic
+      # token, and the second runs only the pristine api.sh.
+      - name: Work out the release
+        id: prepare
+        env:
+          GIT_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gitx=.forgejo/scripts/with-git-token.sh
+          # A release commit has the subject of the release PR: its own after a squash or fast-forward merge, its
+          # second parent's after a merge commit.
+          subject_of() { git log -1 --format=%s "$1^2" 2>/dev/null || git log -1 --format=%s "$1"; }
+          is_release() { case "$(subject_of "$1")" in "chore(release): v"*) return 0 ;; *) return 1 ;; esac; }
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            # Recovery for a release that failed: a plain re-run of the push run uses the workflow file of that
+            # time, so run this one on main instead. It releases the newest release commit among main's last 20
+            # first-parent commits, and every step is safe to repeat. Its own files at that commit do the work,
+            # as they did in the push run.
+            [ "$GITHUB_REF_NAME" = main ] || { echo "Run this workflow on main." >&2; exit 1; }
+            sha=""
+            for c in $(git rev-list --first-parent -n 20 HEAD); do
+              if is_release "$c"; then sha=$c; break; fi
+            done
+            [ -n "$sha" ] || { echo "No release commit among the last 20 commits of main." >&2; exit 1; }
+            echo "Releasing the release commit $sha."
+            git checkout --quiet --detach "$sha"
+          else
+            is_release HEAD || { echo "Not a release commit."; exit 0; }
+            sha=$(git rev-parse HEAD)
+          fi
+          tag="v$(.forgejo/scripts/version.sh get)"
+
+          # The tag the remote has, as a commit ("" if none). An annotated tag lists
+          # its commit on the second, peeled line.
+          remote_tag() { $gitx git ls-remote origin "refs/tags/$tag" "refs/tags/$tag^{}" | awk 'END { print $1 }'; }
+
+          # A tag that already exists must be the release commit's: never build or
+          # promote under someone else's tag.
+          remote=$(remote_tag)
+          if [ -n "$remote" ] && [ "$remote" != "$sha" ]; then
+            echo "Tag $tag already points at $remote, not at the release commit $sha." >&2
+            exit 1
+          fi
+
+          notes="$RUNNER_TEMP/notes.md"
+          if [ -n "$remote" ]; then
+            $gitx git fetch --quiet --force origin "refs/tags/$tag:refs/tags/$tag"
+            git cliff --latest --strip all > "$notes"
+          else
+            git cliff --unreleased --tag "$tag" --strip all > "$notes"
+          fi
+          TAG="$tag" SHA="$sha" NOTES="$notes" node -p 'JSON.stringify({tag_name: process.env.TAG, target_commitish: process.env.SHA, name: process.env.TAG, body: require("fs").readFileSync(process.env.NOTES, "utf8")})' > "$RUNNER_TEMP/release.json"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      # RELEASE_TOKEN, not the automatic token: creating the tag is a push of a tag, and a repo may protect v*
+      # tags for a few users (then the automatic token gets 422 "release tag name is protected" and nothing is
+      # released). RELEASE_TOKEN is the user that opens the release PR (release-pr.yml), which such a repo lets
+      # tag. A tag made with it starts no workflow here: they run on pushes to main and on pull requests only.
+      - name: Create the release (and with it the tag)
+        if: steps.prepare.outputs.tag != ''
+        env:
+          TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          API: ${{ github.server_url }}/api/v1/repos/${{ github.repository }}
+          TAG: ${{ steps.prepare.outputs.tag }}
+        run: |
+          set -euo pipefail
+          : "${TOKEN:?set the repo secret RELEASE_TOKEN (a user who may create the v* tags, see release-pr.yml)}"
+          api="$RUNNER_TEMP/forgejo-scripts/api.sh"
+          payload=$(cat "$RUNNER_TEMP/release.json")
+
+          # The release creates the tag. Pushing the tag first races Forgejo's own tag
+          # processing: it inserts a tag-only release row asynchronously, and a POST
+          # /releases landing within a second hit the unique key (repo, tag) with a 500
+          # (apps/factory-pilot, run 15). With target_commitish = the release commit,
+          # one call creates both, and the tag exists before anything else sees it.
+          status=0
+          $api GET "/releases/tags/$TAG" > /dev/null || status=$?  # tag-only rows are hidden: 404
+          case "$status" in
+            0) echo "Release $TAG already exists." ;;
+            44)
+              # Defense in depth: retry a refusal a few times, checking first whether an
+              # attempt did create the release. A 500 naming UQE_release_n means the tag
+              # row already exists, and the next POST converts it.
+              for attempt in 1 2 3; do
+                status=0
+                $api POST /releases "$payload" > /dev/null || status=$?
+                [ "$status" -eq 0 ] && break
+                [ "$attempt" -lt 3 ] || exit "$status"
+                sleep $((attempt * 5))
+                existing=0
+                $api GET "/releases/tags/$TAG" > /dev/null || existing=$?
+                [ "$existing" -eq 0 ] && break
+              done
+              echo "Released $TAG"
+              ;;
+            *) exit "$status" ;;
+          esac
+      - name: Check the tag
+        id: release
+        if: steps.prepare.outputs.tag != ''
+        env:
+          GIT_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.prepare.outputs.tag }}
+          SHA: ${{ steps.prepare.outputs.sha }}
+        run: |
+          set -euo pipefail
+          gitx=.forgejo/scripts/with-git-token.sh
+          # Whatever happened above, the tag must now be there, at the release commit.
+          remote=$($gitx git ls-remote origin "refs/tags/$TAG" "refs/tags/$TAG^{}" | awk 'END { print $1 }')
+          if [ "$remote" != "$SHA" ]; then
+            echo "Tag $TAG is at ${remote:-nothing}, not at the release commit $SHA." >&2
+            exit 1
+          fi
+          # Build from the tag as the remote has it.
+          $gitx git fetch --quiet --force origin "refs/tags/$TAG:refs/tags/$TAG"
+          git checkout --quiet --detach "refs/tags/$TAG"
+          [ "$(git rev-parse HEAD)" = "$SHA" ]
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
