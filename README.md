@@ -7,14 +7,14 @@
 A Django web app that uses htmx for partial page updates and Tailwind CSS for styling, backed by SQLite.
 
 > [!NOTE]
-> Early scaffold. It has a home page and one htmx example, and nothing else yet.
+> Early development. The app is still being built; see [docs/PLAN.md](docs/PLAN.md).
 
 ## What exists
 
 - Django 6.1 project (`config/`) with a `core` app: a home view and an htmx-powered partial.
 - htmx 2.0.11, vendored under `core/static/core/` (no CDN), plus `django-htmx` for `request.htmx`.
 - Tailwind CSS 4 via `django-tailwind`, in the `theme` app.
-- SQLite database; no models yet, no authentication.
+- SQLite database with models in the `inventory`, `projects` and `audit` apps; the MCP endpoint (`/mcp`, `mcp_endpoint/`) authenticates with API tokens (`accounts.ApiToken`).
 - Tests: pytest unit tests in `core/tests/`, Playwright end-to-end tests in `tests/e2e/`.
 
 ## Requirements
