@@ -28,7 +28,7 @@ CI (`.forgejo/workflows/ci.yml`) runs the same checks.
 
 - Keep a pull request to one change, and describe what it does and why.
 - Add or update tests for behavior changes. Test behavior and data, not copy, labels, layout or CSS classes.
-- Add a line under `Unreleased` in [CHANGELOG.md](CHANGELOG.md) for user-visible changes.
+- Use `feat:` or `fix:` for user-visible changes. The release PR (git-cliff) builds [CHANGELOG.md](CHANGELOG.md) and bumps the version from the commit types; do not edit either by hand.
 - Use [Conventional Commits](https://www.conventionalcommits.org/) for commit messages.
 - Commit `uv.lock` when you change dependencies, and do not edit it by hand.
 
