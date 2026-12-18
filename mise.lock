@@ -2,6 +2,37 @@
 
 lockfile_version = 5
 
+[[tools."aqua:SonarSource/sonar-scanner-cli"]]
+version = "8.5.0.16571"
+backend = "aqua:SonarSource/sonar-scanner-cli"
+specifiers = ["8.5.0.16571"]
+
+[tools."aqua:SonarSource/sonar-scanner-cli"."platforms.linux-x64"]
+checksum = "sha256:62a200079f5ed38682e59ce5fb507f75b7a3c8dd672cfaf647be15a2406422cd"
+url = "https://binaries.sonarsource.com/Distribution/sonar-scanner-cli/sonar-scanner-cli-8.5.0.16571-linux-x64.zip"
+
+[[tools."aqua:aquasecurity/trivy"]]
+version = "0.77.0"
+backend = "aqua:aquasecurity/trivy"
+specifiers = ["0.77.0"]
+
+[tools."aqua:aquasecurity/trivy"."platforms.linux-x64"]
+checksum = "sha256:c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6"
+url = "https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz"
+url_api = "https://api.github.com/repos/aquasecurity/trivy/releases/assets/816999499"
+provenance = "cosign"
+
+[[tools.gitleaks]]
+version = "8.30.1"
+backend = "aqua:gitleaks/gitleaks"
+specifiers = ["8.30.1"]
+
+[tools.gitleaks."platforms.linux-x64"]
+checksum = "sha256:551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+checksum_source = "mise-versions"
+url = "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz"
+url_api = "https://api.github.com/repos/gitleaks/gitleaks/releases/assets/378332058"
+
 [[tools.node]]
 version = "26.15.0"
 backend = "core:node"
