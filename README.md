@@ -19,7 +19,7 @@ A Django web app that uses htmx for partial page updates and Tailwind CSS for st
 
 ## Requirements
 
-[mise](https://mise.jdx.dev) pins Python 3.15.2, Node.js 26, uv 0.13.7 and ruff 0.17.4 (see `mise.toml`). Node.js and npm are needed to build the CSS.
+[mise](https://mise.jdx.dev) pins Python 3.15.2, Node.js 26 and uv 0.13.7 (see `mise.toml`, locked in `mise.lock`; run `mise lock` after changing a pin). ruff is a dev dependency installed by `uv sync`. Node.js and npm are needed to build the CSS.
 
 ## Quick start
 
