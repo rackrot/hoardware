@@ -30,7 +30,7 @@ jobs:
       # mise itself, plus gitleaks; the other tools come from setup-uv below, and the scanner scripts install theirs
       # with `mise exec`. check-mise-lock.sh fails when mise.lock does not match mise.toml: the agents' toolchains are
       # built from the lock.
-      - uses: https://github.com/jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+      - uses: https://github.com/jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           version: 2026.12.9
           install_args: gitleaks
