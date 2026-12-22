@@ -16,6 +16,7 @@ dependencies = [
     "mcp>=2.3,<3",
     "pillow>=13.0.0",
     "segno>=1.6.6",
+    "tzdata>=2026.6",
     "uvicorn>=0.54.0",
     "whitenoise>=6.12.0",
 ]
@@ -23,6 +24,7 @@ dependencies = [
 [dependency-groups]
 dev = [
     "django-debug-toolbar>=8.0.0",
+    "playwright==1.66.1",
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
     "pytest-django>=4.14.0",
