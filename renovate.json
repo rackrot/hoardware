@@ -1,5 +1,13 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": ["local>homelab/renovate"],
-  "semanticCommits": "enabled"
+  "semanticCommits": "enabled",
+  "packageRules": [
+    {
+      "description": "The e2e container image ships the browsers for one playwright version, so the image tag and the PyPI package move in one pull request.",
+      "matchDatasources": ["docker", "pypi"],
+      "matchPackageNames": ["mcr.microsoft.com/playwright", "playwright"],
+      "groupName": "playwright"
+    }
+  ]
 }
