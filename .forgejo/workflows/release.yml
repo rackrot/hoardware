@@ -2,13 +2,13 @@ name: release
 
 # When a release PR (release-pr.yml) is merged into main: tag v<version from
 # .forgejo/scripts/version.sh get> and create the Forgejo release with its git-cliff notes, then build the image from
-# that tag, push it as cand-<sha7>, scan it, write its SBOM, sign it, and only then tag that digest as
-# git.voidrot.dev/rackrot/hoardware:v<version>.
+# that tag, push it as cand-<sha7>, scan it, write its SBOM, sign it, verify the signature, and only then tag that
+# digest as git.voidrot.dev/rackrot/hoardware:v<version>.
 # Vendored from service-common (templates/service-django): this repository has no dev image to retag, so it builds
 # here, and the retag, Sentry and promotion-PR steps are left out (the deploy repo pins the digest by hand).
 #
 # Every step can be re-run: the release creates the tag (at the release commit); an existing tag must already point
-# there, and the release is created only if missing. A failed build, scan or signing leaves no v<version> image
+# there, and the release is created only if missing. A failed build, scan, signing or verification leaves no v<version> image
 # (the release stays without one until the run is recovered). An existing v<version> image is reused only if its
 # signature and SBOM attestation verify, and is never overwritten. A run that failed is recovered from the Actions
 # page with "Run
@@ -170,8 +170,8 @@ jobs:
           git checkout --quiet --detach "refs/tags/$TAG"
           [ "$(git rev-parse HEAD)" = "$SHA" ]
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-      # The version tag is added last, so a failed scan or signing leaves none. A re-run builds a new candidate, unless
-      # v<version> already exists: then it is verified below and reused, never rebuilt, re-signed or moved.
+      # The version tag is added last, so a failed scan, signing or verification leaves none. A re-run builds a new
+      # candidate, unless v<version> already exists: then it is verified below and reused, never rebuilt, re-signed or moved.
       - name: Build and push the candidate image
         id: image
         if: steps.release.outputs.tag != ''
@@ -202,16 +202,6 @@ jobs:
             cat "$err" >&2
             exit 1
           fi
-      - name: Verify the published image is signed
-        if: steps.image.outputs.existing != ''
-        uses: https://git.voidrot.dev/actions/oci/verify@0a30a58608dec1e54d684fa67fd230df41c2b3c9 # v0.1.0
-        with:
-          image: git.voidrot.dev/rackrot/hoardware@${{ steps.image.outputs.existing }}
-          wait-seconds: "0"
-        env:
-          REGISTRY_USER: ${{ secrets.REGISTRY_USER }}
-          REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
-          COSIGN_PUBLIC_KEY: ${{ vars.COSIGN_PUBLIC_KEY }}
       # Scan, SBOM, sign (actions/oci, pinned by sha as in templates/service-django; bumped by hand). The deploy repo
       # pins the digest, which is printed only for a signed image. The tools are pinned in mise.toml.
       - name: Trivy image scan
@@ -242,6 +232,18 @@ jobs:
           REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
           COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
           COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
+          COSIGN_PUBLIC_KEY: ${{ vars.COSIGN_PUBLIC_KEY }}
+      # One gate for both paths, before the version tag: a digest just signed (a COSIGN_PUBLIC_KEY that does not match the
+      # private key would otherwise publish a version every re-run rejects) or one already published under it.
+      - name: Verify the image is signed
+        if: steps.release.outputs.tag != ''
+        uses: https://git.voidrot.dev/actions/oci/verify@0a30a58608dec1e54d684fa67fd230df41c2b3c9 # v0.1.0
+        with:
+          image: git.voidrot.dev/rackrot/hoardware@${{ steps.image.outputs.digest || steps.image.outputs.existing }}
+          wait-seconds: "0"
+        env:
+          REGISTRY_USER: ${{ secrets.REGISTRY_USER }}
+          REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
           COSIGN_PUBLIC_KEY: ${{ vars.COSIGN_PUBLIC_KEY }}
       - name: Tag the signed image
         if: steps.image.outputs.digest != ''
