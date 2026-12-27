@@ -2,18 +2,19 @@ name: release
 
 # When a release PR (release-pr.yml) is merged into main: tag v<version from
 # .forgejo/scripts/version.sh get> and create the Forgejo release with its git-cliff notes, then build the image from
-# that tag as git.voidrot.dev/rackrot/hoardware:v<version>, scan it, write its SBOM and sign it.
+# that tag, push it as cand-<sha7>, scan it, write its SBOM, sign it, and only then tag that digest as
+# git.voidrot.dev/rackrot/hoardware:v<version>.
 # Vendored from service-common (templates/service-django): this repository has no dev image to retag, so it builds
 # here, and the retag, Sentry and promotion-PR steps are left out (the deploy repo pins the digest by hand).
 #
-# Every step can be re-run: the release creates the tag (at the release commit);
-# an existing tag must already point there, the release is created only if missing, an image already published
-# under the tag is not rebuilt, and signing skips what is done. A failure after the tag exists leaves the release
-# in place without a signed image until the run is recovered.
+# Every step can be re-run: the release creates the tag (at the release commit); an existing tag must already point
+# there, and the release is created only if missing. A failed build, scan or signing leaves no v<version> image
+# (the release stays without one until the run is recovered). An existing v<version> image is reused only if its
+# signature and SBOM attestation verify, and is never overwritten. A run that failed is recovered from the Actions
+# page with "Run
 # workflow" on main (workflow_dispatch): it does this for the newest release commit
 # among main's last 20 first-parent commits. (A re-run of the failed run uses the
 # workflow file of that time, so it can't pick up a fix.)
-#
 #
 # Secrets: REGISTRY_USER and REGISTRY_TOKEN (scope write:package, may push to the rackrot org), COSIGN_PRIVATE_KEY
 # and COSIGN_PASSWORD, plus the variable COSIGN_PUBLIC_KEY, for the image.
@@ -36,6 +37,11 @@ jobs:
   release:
     runs-on: docker
     steps:
+      # First, before any setup: what follows holds the release, registry and signing secrets. The full ref, since a
+      # tag or another ref can also be named main.
+      - name: Require main
+        run: |
+          [ "$GITHUB_REF" = refs/heads/main ] || { echo "Run this workflow on main, not $GITHUB_REF." >&2; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0  # git-cliff needs the whole history and the tags
@@ -65,7 +71,6 @@ jobs:
             # time, so run this one on main instead. It releases the newest release commit among main's last 20
             # first-parent commits, and every step is safe to repeat. Its own files at that commit do the work,
             # as they did in the push run.
-            [ "$GITHUB_REF_NAME" = main ] || { echo "Run this workflow on main." >&2; exit 1; }
             sha=""
             for c in $(git rev-list --first-parent -n 20 HEAD); do
               if is_release "$c"; then sha=$c; break; fi
@@ -165,7 +170,9 @@ jobs:
           git checkout --quiet --detach "refs/tags/$TAG"
           [ "$(git rev-parse HEAD)" = "$SHA" ]
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-      - name: Build and push the image
+      # The version tag is added last, so a failed scan or signing leaves none. A re-run builds a new candidate, unless
+      # v<version> already exists: then it is verified below and reused, never rebuilt, re-signed or moved.
+      - name: Build and push the candidate image
         id: image
         if: steps.release.outputs.tag != ''
         env:
@@ -173,6 +180,7 @@ jobs:
           REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
           IMAGE: git.voidrot.dev/rackrot/hoardware
           TAG: ${{ steps.release.outputs.tag }}
+          SHA: ${{ steps.prepare.outputs.sha }}
         run: |
           set -euo pipefail
           : "${REGISTRY_USER:?set the repo secret REGISTRY_USER}"
@@ -180,22 +188,32 @@ jobs:
           registry=${IMAGE%%/*}
           trap 'docker logout "$registry" >/dev/null 2>&1 || true' EXIT
           printf '%s' "$REGISTRY_TOKEN" | docker login "$registry" -u "$REGISTRY_USER" --password-stdin
-          # A re-run keeps the digest already published under this tag. Only "not found" leads to a build: after
-          # any other lookup error, building could overwrite a tag that exists.
+          # Only "not found" leads to a build: after any other lookup error the tag may well exist.
           err="$RUNNER_TEMP/inspect.err"
           if digest=$(docker buildx imagetools inspect "$IMAGE:$TAG" --format '{{.Manifest.Digest}}' 2> "$err"); then
-            echo "$IMAGE:$TAG is already published."
+            echo "$IMAGE:$TAG is already published; verifying it."
+            echo "existing=$digest" >> "$GITHUB_OUTPUT"
           elif grep -q ': not found$' "$err"; then
             meta="$RUNNER_TEMP/build.json"
-            docker build --push --metadata-file "$meta" -t "$IMAGE:$TAG" .
+            docker build --push --metadata-file "$meta" -t "$IMAGE:cand-${SHA:0:7}" .
             digest=$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))["containerimage.digest"]' "$meta")
+            echo "digest=$digest" >> "$GITHUB_OUTPUT"
           else
             cat "$err" >&2
             exit 1
           fi
-          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - name: Verify the published image is signed
+        if: steps.image.outputs.existing != ''
+        uses: https://git.voidrot.dev/actions/oci/verify@0a30a58608dec1e54d684fa67fd230df41c2b3c9 # v0.1.0
+        with:
+          image: git.voidrot.dev/rackrot/hoardware@${{ steps.image.outputs.existing }}
+          wait-seconds: "0"
+        env:
+          REGISTRY_USER: ${{ secrets.REGISTRY_USER }}
+          REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+          COSIGN_PUBLIC_KEY: ${{ vars.COSIGN_PUBLIC_KEY }}
       # Scan, SBOM, sign (actions/oci, pinned by sha as in templates/service-django; bumped by hand). The deploy repo
-      # pins the digest, which is printed only once all three passed. The tools are pinned in mise.toml.
+      # pins the digest, which is printed only for a signed image. The tools are pinned in mise.toml.
       - name: Trivy image scan
         if: steps.image.outputs.digest != ''
         uses: https://git.voidrot.dev/actions/oci/scan-image@0a30a58608dec1e54d684fa67fd230df41c2b3c9 # v0.1.0
@@ -225,8 +243,34 @@ jobs:
           COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
           COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
           COSIGN_PUBLIC_KEY: ${{ vars.COSIGN_PUBLIC_KEY }}
-      - name: Image digest
+      - name: Tag the signed image
         if: steps.image.outputs.digest != ''
         env:
-          IMAGE: git.voidrot.dev/rackrot/hoardware:${{ steps.release.outputs.tag }}@${{ steps.image.outputs.digest }}
+          REGISTRY_USER: ${{ secrets.REGISTRY_USER }}
+          REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+          IMAGE: git.voidrot.dev/rackrot/hoardware
+          TAG: ${{ steps.release.outputs.tag }}
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          registry=${IMAGE%%/*}
+          trap 'docker logout "$registry" >/dev/null 2>&1 || true' EXIT
+          printf '%s' "$REGISTRY_TOKEN" | docker login "$registry" -u "$REGISTRY_USER" --password-stdin
+          published() { docker buildx imagetools inspect "$IMAGE:$TAG" --format '{{.Manifest.Digest}}'; }
+          err="$RUNNER_TEMP/inspect.err"
+          if current=$(published 2> "$err"); then
+            [ "$current" = "$DIGEST" ] || { echo "$IMAGE:$TAG already holds $current; not overwriting it." >&2; exit 1; }
+          elif grep -q ': not found$' "$err"; then
+            # --prefer-index=false: a single manifest is tagged as it is, not wrapped in an index with another digest.
+            docker buildx imagetools create --prefer-index=false -t "$IMAGE:$TAG" "$IMAGE@$DIGEST"
+            current=$(published)
+            [ "$current" = "$DIGEST" ] || { echo "$IMAGE:$TAG is at $current, not at the signed $DIGEST." >&2; exit 1; }
+          else
+            cat "$err" >&2
+            exit 1
+          fi
+      - name: Image digest
+        if: steps.release.outputs.tag != ''
+        env:
+          IMAGE: git.voidrot.dev/rackrot/hoardware:${{ steps.release.outputs.tag }}@${{ steps.image.outputs.digest || steps.image.outputs.existing }}
         run: echo "Signed image $IMAGE"
