@@ -43,6 +43,8 @@ DATABASES["default"]["NAME"] = BASE_DIR / os.environ.get(  # noqa: F821
 )
 
 HOARDWARE_BASE_URL = os.environ.get("HOARDWARE_BASE_URL", HOARDWARE_BASE_URL)  # noqa: F821
+# TLS ends at the gateway; an https base URL means browsers only ever use https.
+SESSION_COOKIE_SECURE = CSRF_COOKIE_SECURE = HOARDWARE_BASE_URL.startswith("https://")
 HOARDWARE_CURRENCY = os.environ.get("HOARDWARE_CURRENCY", HOARDWARE_CURRENCY)  # noqa: F821
 
 # Uploaded photos live here (outside STATIC_ROOT). There is deliberately no MEDIA_URL
