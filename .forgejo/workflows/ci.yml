@@ -70,6 +70,39 @@ jobs:
           SONAR_HOST_URL: ${{ vars.SONAR_HOST_URL || 'https://sonarqube.homelab.monster' }}
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 
+  # The unit suite again, against the PostgreSQL that production runs. A required check: no `needs` or `if`, which
+  # would let it be skipped.
+  postgres:
+    # `dind`, in a container, so the service is reachable by its name on the job's network.
+    runs-on: dind
+    # JS actions (checkout, setup-uv) need node in the container; uv installs python.
+    container: node:26-trixie@sha256:92161bd46fb90ae229ff170d73c37f231bb152f52d2264b72b8ac5d00c760f21 # node:26-trixie
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:18.7@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc # postgres:18.7
+        env:
+          POSTGRES_USER: hoardware
+          POSTGRES_PASSWORD: ci-only-not-a-secret
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U hoardware" --health-interval 2s --health-retries 30
+    env:
+      DJANGO_DB_HOST: postgres
+      DJANGO_DB_PORT: "5432"
+      DJANGO_DB_NAME: hoardware
+      DJANGO_DB_USER: hoardware
+      DJANGO_DB_PASSWORD: ci-only-not-a-secret
+    steps:
+      - uses: https://code.forgejo.org/actions/checkout@v7
+
+      - uses: https://github.com/astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - run: uv sync --frozen
+      - run: uv run pytest -m "not e2e"
+
   e2e:
     # `dind` runs the job in a container on the runner pod's Docker daemon (host-mode labels have no sudo and no
     # Chromium system libraries). Keep the image tag in step with playwright in uv.lock (1.64.1), and update the digest
