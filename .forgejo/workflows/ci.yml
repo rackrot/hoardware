@@ -49,6 +49,34 @@ jobs:
       - run: uv run python manage.py makemigrations --check --dry-run
       # coverage.xml is the report the SonarQube step below reads.
       - run: uv run pytest -m "not e2e" --cov --cov-report=xml
+      # config/postgresql only runs on PostgreSQL: add its tests' coverage to that report. Host mode, so the Postgres is a
+      # container on the daemon DOCKER_HOST names, on a port Docker picks. Keep the image in step with the `postgres` job.
+      - name: Coverage of the PostgreSQL write lock
+        env:
+          IMAGE: postgres:18.7@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc # postgres:18.7
+          DJANGO_DB_NAME: hoardware
+          DJANGO_DB_USER: hoardware
+          DJANGO_DB_PASSWORD: ci-only-not-a-secret
+        run: |
+          set -euo pipefail
+          id=$(docker run -d -p 5432 -e POSTGRES_USER="$DJANGO_DB_USER" -e POSTGRES_PASSWORD="$DJANGO_DB_PASSWORD" "$IMAGE")
+          trap 'docker rm -f -v "$id" >/dev/null' EXIT
+          for _ in $(seq 60); do
+            docker exec "$id" pg_isready -q -h 127.0.0.1 -U "$DJANGO_DB_USER" && break
+            sleep 1
+          done
+          daemon=${DOCKER_HOST:-tcp://127.0.0.1:2375}
+          daemon=${daemon#tcp://}
+          port=$(docker port "$id" 5432/tcp)
+          port=${port%%$'\n'*}
+          export DJANGO_DB_HOST=${daemon%:*} DJANGO_DB_PORT=${port##*:}
+          log="$RUNNER_TEMP/postgres-coverage.log"
+          uv run pytest core/tests/test_write_lock.py --cov --cov-append --cov-report=xml | tee "$log"
+          # The test skips itself on any other database, which pytest reports as success.
+          if grep -q skipped "$log"; then
+            echo "The PostgreSQL tests were skipped." >&2
+            exit 1
+          fi
 
       - name: Scan for secrets
         run: gitleaks git --redact --no-banner
