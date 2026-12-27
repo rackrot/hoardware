@@ -621,3 +621,11 @@ def test_changing_rows_are_capped_but_unchanged_rows_are_not(db, monkeypatch):
     # P1 and P2 are unchanged now, so a third row is only one change: under the cap.
     ok = parts_file("A,P1,count,,,,,", "A,P2,count,,,,,", "A,P3,count,,,,,")
     assert csvio.plan_import(ok, "parts").ok
+
+
+def test_non_ascii_names_are_matched_the_way_the_database_lowers_them(db):
+    """PostgreSQL's LOWER() folds "Ü" (SQLite's does not), and the plan must agree with it."""
+    catalog.create_part_type(catalog.create_category("Übrig"), "Écrou", "count", {})
+    run(
+        "parts", parts_file("übrig,écrou,count,,,,,")
+    )  # a wrong plan hits the unique index

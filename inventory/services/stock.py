@@ -1,7 +1,7 @@
 """Stock service: the only code that changes `StockItem.quantity` and `PartType.on_hand`.
 
-Every public function is one short `transaction.atomic()` that takes the SQLite write lock
-at BEGIN (IMMEDIATE mode, PLAN 2.4), re-reads the rows it works on, and changes counters
+Every public function is one short `transaction.atomic()` that takes the database write lock
+at BEGIN (SQLite IMMEDIATE mode or config/postgresql, PLAN 2.4), re-reads the rows it works on, and changes counters
 with single `UPDATE ... F()` statements. The CHECK constraints are the backstop: an
 `IntegrityError` from a guarded update is mapped to a `StockError`.
 """
