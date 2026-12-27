@@ -1,18 +1,23 @@
 name: release
 
 # When a release PR (release-pr.yml) is merged into main: tag v<version from
-# .forgejo/scripts/version.sh get> and create the Forgejo release with its git-cliff notes.
-# Vendored from service-common (templates/service-django) without the image steps: this repository builds, signs and
-# deploys no image, so the retag, Sentry and promotion-PR steps are left out.
+# .forgejo/scripts/version.sh get> and create the Forgejo release with its git-cliff notes, then build the image from
+# that tag as git.voidrot.dev/rackrot/hoardware:v<version>, scan it, write its SBOM and sign it.
+# Vendored from service-common (templates/service-django): this repository has no dev image to retag, so it builds
+# here, and the retag, Sentry and promotion-PR steps are left out (the deploy repo pins the digest by hand).
 #
 # Every step can be re-run: the release creates the tag (at the release commit);
-# an existing tag must already point there, and the release is created only if missing.
-# A run that failed is recovered from the Actions page with "Run
+# an existing tag must already point there, the release is created only if missing, an image already published
+# under the tag is not rebuilt, and signing skips what is done. A failure after the tag exists leaves the release
+# in place without a signed image until the run is recovered.
 # workflow" on main (workflow_dispatch): it does this for the newest release commit
 # among main's last 20 first-parent commits. (A re-run of the failed run uses the
 # workflow file of that time, so it can't pick up a fix.)
 #
-# Secret: RELEASE_TOKEN (see release-pr.yml) creates the release and its tag: a repo that
+#
+# Secrets: REGISTRY_USER and REGISTRY_TOKEN (scope write:package, may push to the rackrot org), COSIGN_PRIVATE_KEY
+# and COSIGN_PASSWORD, plus the variable COSIGN_PUBLIC_KEY, for the image.
+# RELEASE_TOKEN (see release-pr.yml) creates the release and its tag: a repo that
 # protects v* tags lets only certain users create them, and the automatic token
 # is not one of them.
 # The checkouts keep no credentials; each token reaches only the step that uses it
@@ -160,3 +165,68 @@ jobs:
           git checkout --quiet --detach "refs/tags/$TAG"
           [ "$(git rev-parse HEAD)" = "$SHA" ]
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+      - name: Build and push the image
+        id: image
+        if: steps.release.outputs.tag != ''
+        env:
+          REGISTRY_USER: ${{ secrets.REGISTRY_USER }}
+          REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+          IMAGE: git.voidrot.dev/rackrot/hoardware
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          set -euo pipefail
+          : "${REGISTRY_USER:?set the repo secret REGISTRY_USER}"
+          : "${REGISTRY_TOKEN:?set the repo secret REGISTRY_TOKEN (scope write:package)}"
+          registry=${IMAGE%%/*}
+          trap 'docker logout "$registry" >/dev/null 2>&1 || true' EXIT
+          printf '%s' "$REGISTRY_TOKEN" | docker login "$registry" -u "$REGISTRY_USER" --password-stdin
+          # A re-run keeps the digest already published under this tag. Only "not found" leads to a build: after
+          # any other lookup error, building could overwrite a tag that exists.
+          err="$RUNNER_TEMP/inspect.err"
+          if digest=$(docker buildx imagetools inspect "$IMAGE:$TAG" --format '{{.Manifest.Digest}}' 2> "$err"); then
+            echo "$IMAGE:$TAG is already published."
+          elif grep -q ': not found$' "$err"; then
+            meta="$RUNNER_TEMP/build.json"
+            docker build --push --metadata-file "$meta" -t "$IMAGE:$TAG" .
+            digest=$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))["containerimage.digest"]' "$meta")
+          else
+            cat "$err" >&2
+            exit 1
+          fi
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      # Scan, SBOM, sign (actions/oci, pinned by sha as in templates/service-django; bumped by hand). The deploy repo
+      # pins the digest, which is printed only once all three passed. The tools are pinned in mise.toml.
+      - name: Trivy image scan
+        if: steps.image.outputs.digest != ''
+        uses: https://git.voidrot.dev/actions/oci/scan-image@0a30a58608dec1e54d684fa67fd230df41c2b3c9 # v0.1.0
+        with:
+          image: git.voidrot.dev/rackrot/hoardware@${{ steps.image.outputs.digest }}
+        env:
+          REGISTRY_USER: ${{ secrets.REGISTRY_USER }}
+          REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+      - name: Syft SBOM
+        if: steps.image.outputs.digest != ''
+        uses: https://git.voidrot.dev/actions/oci/sbom@0a30a58608dec1e54d684fa67fd230df41c2b3c9 # v0.1.0
+        with:
+          image: git.voidrot.dev/rackrot/hoardware@${{ steps.image.outputs.digest }}
+          sbom-path: ${{ runner.temp }}/sbom.cdx.json
+        env:
+          REGISTRY_USER: ${{ secrets.REGISTRY_USER }}
+          REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+      - name: Cosign sign and attest
+        if: steps.image.outputs.digest != ''
+        uses: https://git.voidrot.dev/actions/oci/sign@0a30a58608dec1e54d684fa67fd230df41c2b3c9 # v0.1.0
+        with:
+          image: git.voidrot.dev/rackrot/hoardware@${{ steps.image.outputs.digest }}
+          sbom-path: ${{ runner.temp }}/sbom.cdx.json
+        env:
+          REGISTRY_USER: ${{ secrets.REGISTRY_USER }}
+          REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+          COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
+          COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
+          COSIGN_PUBLIC_KEY: ${{ vars.COSIGN_PUBLIC_KEY }}
+      - name: Image digest
+        if: steps.image.outputs.digest != ''
+        env:
+          IMAGE: git.voidrot.dev/rackrot/hoardware:${{ steps.release.outputs.tag }}@${{ steps.image.outputs.digest }}
+        run: echo "Signed image $IMAGE"
