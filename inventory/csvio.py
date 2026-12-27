@@ -14,12 +14,11 @@ import csv
 import hashlib
 import io
 import re
-import string
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
 
 from django.core.exceptions import ValidationError
-from django.db import IntegrityError, models, transaction
+from django.db import IntegrityError, connection, models, transaction
 from django.db.models.functions import Lower
 
 from audit.context import actor, use_actor
@@ -70,7 +69,6 @@ _ATTR_PREFIX = "attr:"
 _SLUG = re.compile(r"[-a-zA-Z0-9_]{1,50}")
 _PRICE = re.compile(r"(\d{1,10})(?:\.(\d{1,6}))?")
 _NUMBER = re.compile(r"-?\d+(\.\d+)?")
-_ASCII_LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
 _MICROS = 10**6
 
 
@@ -153,8 +151,15 @@ class ImportPlan:
 
 
 def _ci(text: str) -> str:
-    """Case-fold the way SQLite's LOWER() does (ASCII only), so plan and database agree."""
-    return text.translate(_ASCII_LOWER)
+    """Lower-case the way the database's LOWER() does, so plan and database agree.
+
+    SQLite folds ASCII only; PostgreSQL follows the database's locale, so ask it.
+    """
+    if text.isascii():
+        return text.lower()
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT LOWER(%s)", [text])
+        return cursor.fetchone()[0]
 
 
 def _is_escaped(text: str) -> bool:
