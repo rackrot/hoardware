@@ -50,6 +50,9 @@ Settings read these environment variables; `.env.example` lists them. Django doe
 | `HOARDWARE_BASE_URL` | empty | Public base URL printed into QR labels. Set it for real use: when empty, labels use the request host, and with a wildcard `ALLOWED_HOSTS` a forged Host header would end up in printed codes. Phone cameras open the label URL directly (`/s/<code>/`), so the phone must reach this address. |
 | `HOARDWARE_CURRENCY` | `USD` | Currency for part prices. |
 | `HOARDWARE_PHOTO_*` | see `.env.example` | Photo size, count and purge limits. |
+| `SENTRY_DSN` | empty | Sentry error monitoring; empty disables it. |
+| `SENTRY_ENVIRONMENT`, `SENTRY_RELEASE` | SDK default, `hoardware@<version>` | Tags on Sentry events. |
+| `SENTRY_TRACES_SAMPLE_RATE` | `0.1` | Share of requests traced. |
 
 ## Deploy notes
 
@@ -58,6 +61,7 @@ Settings read these environment variables; `.env.example` lists them. Django doe
 - Serve with `uv run uvicorn config.asgi:application` (required for `/mcp`; `runserver` is WSGI only).
 - Back up the database and `DJANGO_MEDIA_ROOT` together. With PostgreSQL, back up the database first and the media after it, so every photo row in the backup has its file.
 - Set `DJANGO_MEDIA_ROOT` (and, on SQLite, `DJANGO_DB_NAME`) to persistent paths.
+- With `SENTRY_DSN` set, allow egress to `sentry.homelab.monster:443`.
 
 ### Container image
 
