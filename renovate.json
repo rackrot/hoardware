@@ -8,6 +8,12 @@
       "matchDatasources": ["docker", "pypi"],
       "matchPackageNames": ["mcr.microsoft.com/playwright", "playwright"],
       "groupName": "playwright"
+    },
+    {
+      "description": "Production runs CloudNativePG PostgreSQL 18, so CI must too. Raise this limit when the cluster moves.",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["postgres"],
+      "allowedVersions": "<19"
     }
   ]
 }
