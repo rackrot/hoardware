@@ -1,4 +1,5 @@
 import random
+import re
 
 from django.test import Client
 from django.urls import reverse
@@ -39,6 +40,15 @@ def test_empty_workshop_shows_first_action(client_logged_in: Client) -> None:
     assert response.status_code == 200
     assert b'data-testid="empty-state"' in response.content
     assert response.context["low_stock"] == []
+
+
+def test_empty_workshop_add_location_link_opens_a_page(
+    client_logged_in: Client,
+) -> None:
+    page = get_home(client_logged_in).content.decode()
+    href = re.search(r'href="([^"]+)"[^>]*data-testid="empty-add-location"', page)[1]
+
+    assert client_logged_in.get(href).status_code == 200
 
 
 def test_low_stock_flags_only_parts_with_on_hand_below_minimum(
