@@ -739,8 +739,6 @@ def test_anonymous_cannot_write_stock(client: Client) -> None:
     assert not StockItem.objects.exists()
 
 
-
-
 def test_stock_rows_in_like_named_bins_show_full_paths(
     client_logged_in: Client,
 ) -> None:
