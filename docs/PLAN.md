@@ -144,7 +144,7 @@ Shopping list (`shopping/services.py`, computed, nothing stored): per part type,
   - Success writes `AuditEvent(action="undo", undoes=event)` (through the same recorder, so the undo itself is auditable) and sets `undone_at`/`undone_by` on the original; a second undo of an event is refused. Undoing an undo event is allowed (it is an ordinary event).
 - Admin edits are not audited because admin is read-only for audited models (2.1).
 - Undo and files: before applying an inverse, `undo` checks that every `FileField` value on each row it will leave live (restored, re-created or updated) still exists in `default_storage`, and raises `UndoConflict` ("file missing") if not. This is generic (no photo-specific code in `audit`).
-- Undo and service rules: after applying, `undo` re-checks what a restored row can break and raises `UndoConflict` otherwise: cached stock counters; unit and tracking locked once stock exists; an attribute's type and removed choices while parts store them; the per-part live photo limit; every `Location.path` matching its parent's (which also rules out a cycle).
+- Undo and service rules: `undo` raises `UndoConflict` for cached stock counter drift and for a unit or tracking revert once stock exists. It also raises it when applying would newly break one of these (violations already there do not block): a stored attribute value valid for its definition; the per-part live photo limit; every `Location.path` matching its parent's (which also rules out a cycle).
 
 ### 2.7 Part photos
 

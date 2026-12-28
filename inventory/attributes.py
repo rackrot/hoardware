@@ -65,6 +65,14 @@ def _coerce(definition: AttributeDefinition, value: object) -> object:
     raise ValueError(f"unsupported attribute type {kind!r}")
 
 
+def is_stored_form(definition: AttributeDefinition, value: object) -> bool:
+    """Whether a stored value is what saving it under `definition` would store."""
+    try:
+        return _coerce(definition, value) == value
+    except ValueError:
+        return False
+
+
 def validate(category: Category, raw: dict) -> dict:
     """Validate raw against the category's definitions and return the cleaned dict.
 

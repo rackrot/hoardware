@@ -526,6 +526,46 @@ def test_undo_of_an_attribute_change_cannot_invalidate_stored_values(
         undo(change_event)
 
 
+def test_undo_is_not_blocked_by_an_invalid_value_it_did_not_introduce() -> None:
+    cat = make_category()
+    defn = catalog.add_attribute(cat, "a", "A", "choice", choices=["red", "green"])
+    part = catalog.create_part_type(cat, "P", "count", {"a": "red"})
+    catalog.update_attribute(defn, choices=["red"])
+    change_event = last_event()
+    PartType.objects.filter(pk=part.pk).update(attributes={"a": "blue"})  # old data
+
+    undo(change_event)
+
+    defn.refresh_from_db()
+    assert defn.choices == ["red", "green"]
+
+
+def test_undo_is_not_blocked_by_a_stale_path_elsewhere_in_the_tree() -> None:
+    stale = locations.create_location("Stale")
+    Location.objects.filter(pk=stale.pk).update(path="/999/")  # old data
+    loc = locations.create_location("Shelf")
+    locations.rename_location(loc, "Renamed")
+
+    undo(last_event())
+
+    assert Location.objects.get(pk=loc.pk).name == "Shelf"
+
+
+def test_undo_of_a_part_edit_cannot_restore_a_removed_choice() -> None:
+    cat = make_category()
+    defn = catalog.add_attribute(cat, "a", "A", "choice", choices=["red", "blue"])
+    part = catalog.create_part_type(cat, "P", "count", {"a": "blue"})
+    catalog.update_part_type(part, attributes={})
+    clear_event = last_event()
+    catalog.update_attribute(defn, choices=["red"])
+
+    with pytest.raises(UndoConflict):
+        undo(clear_event)
+
+    part.refresh_from_db()
+    assert part.attributes == {}
+
+
 # --- photos --------------------------------------------------------------------------
 
 
