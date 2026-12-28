@@ -846,3 +846,37 @@ def test_registry_imports_first_in_a_fresh_process() -> None:
     )
     assert done.returncode == 0, done.stderr
     assert done.stdout.strip() == "16"
+
+
+def test_adjust_stock_ignores_emptied_rows_when_picking_the_target() -> None:
+    part = make_part()
+    old = stock.receive(part, make_location(), 5)
+    stock.set_quantity(old, 0)
+    lot = stock.receive(part, make_location(), 5)
+
+    call("adjust_stock", part_id=part.pk, delta="-2")
+
+    lot.refresh_from_db()
+    assert lot.quantity == 3
+
+
+@pytest.mark.parametrize("change", [{"delta": "-10"}, {"set_to": "10"}])
+def test_adjust_stock_tracked_item_by_location_asks_for_the_item(change) -> None:
+    part = make_part(tracked_individually=True)
+    place = make_location()
+    stock.receive(part, place, 500)
+
+    message = tool_error(
+        "adjust_stock", part_id=part.pk, location_id=place.pk, **change
+    )
+
+    assert "stock_item_id" in message
+    assert counters(part) == (500, 0)
+
+
+def test_check_project_availability_reports_short_lines() -> None:
+    project = planned((stocked(3), 10))
+
+    check = call("check_project_availability", project_id=project.pk)
+
+    assert check["project"]["short_lines"] == 1

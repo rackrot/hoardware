@@ -35,7 +35,9 @@ class PartTypeFilter(django_filters.FilterSet):
         self, queryset: QuerySet, name: str, value: Location
     ) -> QuerySet:
         """Parts with stock in the location or anywhere beneath it."""
-        held = StockItem.objects.filter(location__path__startswith=value.path)
+        held = StockItem.objects.filter(
+            location__path__startswith=value.path, quantity__gt=0
+        )
         return queryset.filter(pk__in=held.values("part_type"))
 
     def filter_low_stock(self, queryset: QuerySet, name: str, value: bool) -> QuerySet:

@@ -152,10 +152,8 @@ def test_detail_shows_stock_totals_holders_and_gallery_container(
     assert response.context["row"]["low"] is True
     assert [h["line"].project for h in response.context["holders"]] == [project]
     assert 'data-testid="low-stock-flag"' in page
-    assert (
-        f'hx-get="/photos/part/{part.pk}/gallery/" '
-        'hx-trigger="load, photos-changed from:body"' in page
-    )
+    # A reload on "photos-changed" would erase the gallery's success message.
+    assert f'hx-get="/photos/part/{part.pk}/gallery/" hx-trigger="load" ' in page
 
 
 @pytest.mark.django_db
@@ -285,6 +283,19 @@ def test_edit_updates_part_and_keeps_unit_locked_once_stocked(
     part.refresh_from_db()
     assert response.status_code == 302
     assert (part.name, part.unit, part.notes) == ("New", "count", "hi")
+
+
+@pytest.mark.django_db
+def test_notes_too_long_for_a_csv_cell_are_refused(client_logged_in: Client) -> None:
+    part = stocked_part(3, name="Old", unit="count")
+
+    response = client_logged_in.post(
+        reverse("inventory:part_edit", args=[part.pk]),
+        {"name": "Old", "unit": "count", "notes": "x" * 10_001},
+    )
+
+    part.refresh_from_db()
+    assert response.status_code != 302 and part.notes == ""
 
 
 # --- stock forms -------------------------------------------------------------
@@ -726,6 +737,31 @@ def test_anonymous_cannot_write_stock(client: Client) -> None:
 
     assert response.headers["HX-Redirect"] == "/accounts/login/"
     assert not StockItem.objects.exists()
+
+
+
+
+def test_stock_rows_in_like_named_bins_show_full_paths(
+    client_logged_in: Client,
+) -> None:
+    part = make_part()
+    for shelf in ("Shelf 1", "Shelf 2"):
+        stock.receive(part, make_location("Bin A", make_location(shelf)), 10)
+
+    response = client_logged_in.get(reverse("inventory:part_detail", args=[part.pk]))
+    choices = response.context["adjust_form"].fields["item"].choices
+    labels = client_logged_in.get(reverse("inventory:labels"), {"kind": "item"})
+
+    for text in (
+        " ".join(str(label) for _, label in choices),
+        " ".join(c["name"] for c in labels.context["choices"]),
+        response.content.decode()
+        .split('data-testid="stock-table"')[1]
+        .split("</table>")[0],
+    ):
+        text = text.replace("&gt;", ">")
+        assert "Shelf 1 > Bin A" in text
+        assert "Shelf 2 > Bin A" in text
 
 
 def test_part_edit_shows_a_round_price_in_plain_notation(

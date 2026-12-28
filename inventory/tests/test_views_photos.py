@@ -7,6 +7,7 @@ from django.test import Client
 from django.urls import reverse
 
 from audit.models import AuditEvent
+from audit.undo import undo
 from inventory.models import PartPhoto
 from inventory.services import photos as service
 from inventory.tests.factories import make_part
@@ -133,6 +134,15 @@ def test_part_thumb_placeholder_then_primary(client_logged_in, part):
         b"".join(response.streaming_content)
         == default_storage.open(photo.thumb.name).read()
     )
+
+
+def test_part_thumb_survives_undoing_the_first_upload(client_logged_in, part):
+    add(part, (1, 1, 1))
+    first_add = AuditEvent.objects.latest("id")
+    add(part, (2, 2, 2))  # not primary
+    undo(first_add)
+    response = client_logged_in.get(f"/photos/part/{part.pk}/thumb/")
+    assert response["Content-Type"] == "image/webp"
 
 
 def test_part_thumb_falls_back_when_file_missing(client_logged_in, part, photo):

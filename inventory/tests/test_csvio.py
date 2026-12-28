@@ -444,7 +444,7 @@ def test_stock_rows_need_known_parts_and_sane_paths(shop):
         ["Fasteners", "Bolt M3", "Shop >  > Bin", "1", "", ""],
         ["Fasteners", "Bolt M3", "Shop", "1.5", "", ""],
         ["Fasteners", "Bolt M3", "Shop", "0", "", ""],
-        ["Fasteners", "Bolt M3", " > ".join(["x"] * 11), "1", "", ""],
+        ["Fasteners", "Bolt M3", "x" * 101, "1", "", ""],
         ["Fasteners", "Bolt M3", "Shop", "1", "", "ZZZ"],
         ["Fasteners", "Bolt M3", "Shop", "1", "", "ZZZ"],
     ]
@@ -621,6 +621,58 @@ def test_changing_rows_are_capped_but_unchanged_rows_are_not(db, monkeypatch):
     # P1 and P2 are unchanged now, so a third row is only one change: under the cap.
     ok = parts_file("A,P1,count,,,,,", "A,P2,count,,,,,", "A,P3,count,,,,,")
     assert csvio.plan_import(ok, "parts").ok
+
+
+def test_stock_import_reuses_locations_that_differ_only_in_case(shop):
+    before = Location.objects.count()
+    row = ["Fasteners", "Wire", "shop > shelf 2 > BIN A3", "1"]
+    run("stock", to_bytes([csvio.STOCK_COLUMNS[:4], row]))
+    assert Location.objects.count() == before
+
+
+def test_untouched_export_imports_after_adding_a_required_attribute(shop):
+    catalog.add_attribute(
+        shop["bolt"].category, "volt", "Volt", "integer", required=True
+    )
+    data = exported(csvio.export_parts())
+    plan = csvio.plan_import(data, "parts")
+    assert plan.ok and plan.changes == 0, plan.rows
+    # An actual change to such a part still needs the required value.
+    edited = data.replace(b"zinc", b"brass")
+    assert "volt: required" in csvio.plan_import(edited, "parts").errors[0].text
+
+
+def test_stock_export_of_a_deep_location_tree_imports_again(shop):
+    deep = locations.ensure_path([f"L{i}" for i in range(12)])
+    stock.receive(shop["bolt"], deep, 1)
+    plan = csvio.plan_import(exported(csvio.export_stock()), "stock")
+    assert plan.ok and plan.changes == 0, plan.rows
+
+
+def test_stock_import_never_adds_to_a_lot_the_preview_called_new(shop):
+    stock.receive(shop["bolt"], locations.ensure_path(["ς"]), 1)  # final sigma
+    row = ["Fasteners", "Bolt M3", "Σ", "2"]  # capital sigma
+    run("stock", to_bytes([csvio.STOCK_COLUMNS[:4], row]))
+    assert StockItem.objects.get(location__name="ς").quantity == 1
+
+
+def test_stock_import_finds_the_case_variant_that_holds_the_child(shop):
+    locations.ensure_path(["Bench"])
+    lower = locations.create_location("bench")
+    locations.create_location("Spare", lower)
+    before = Location.objects.count()
+    row = ["Fasteners", "Wire", "BENCH > Spare", "1"]
+    run("stock", to_bytes([csvio.STOCK_COLUMNS[:4], row]))
+    assert Location.objects.count() == before
+
+
+def test_stock_preview_flags_a_path_too_deep_to_store(shop):
+    def rows(depth):
+        path = " > ".join(["x"] * depth)
+        return to_bytes([csvio.STOCK_COLUMNS[:4], ["Fasteners", "Wire", path, "1"]])
+
+    assert "too deeply" in csvio.plan_import(rows(150), "stock").errors[0].text
+    run("stock", rows(30))  # what the preview accepts, confirm can store
 
 
 def test_non_ascii_names_are_matched_the_way_the_database_lowers_them(db):

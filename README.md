@@ -60,6 +60,7 @@ Settings read these environment variables; `.env.example` lists them. Django doe
 - Set a request body limit on the reverse proxy (for example `client_max_body_size 12m` in nginx). Under ASGI, Django buffers the whole upload before the photo size check runs.
 - Serve with `uv run uvicorn config.asgi:application` (required for `/mcp`; `runserver` is WSGI only).
 - Back up the database and `DJANGO_MEDIA_ROOT` together. With PostgreSQL, back up the database first and the media after it, so every photo row in the backup has its file.
+- Give the app a 2Gi memory limit: large PNG and WebP photos need it to process.
 - Set `DJANGO_MEDIA_ROOT` (and, on SQLite, `DJANGO_DB_NAME`) to persistent paths.
 - With `SENTRY_DSN` set, allow egress to `sentry.homelab.monster:443`.
 

@@ -18,7 +18,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
 
 from django.core.exceptions import ValidationError
-from django.db import IntegrityError, connection, models, transaction
+from django.db import IntegrityError, models, transaction
 from django.db.models.functions import Lower
 
 from audit.context import actor, use_actor
@@ -33,6 +33,7 @@ from inventory.models import (
     StockItem,
 )
 from inventory.services import catalog, locations, stock
+from inventory.services.locations import fold as _ci
 from inventory.units import MAX_QUANTITY, SCALE, format_quantity, parse_quantity
 from projects.models import ProjectLine
 
@@ -42,7 +43,6 @@ MAX_CHANGES = 2000  # rows that create or update; bounds the one write transacti
 MAX_COLUMNS = 100
 MAX_CELL_CHARS = 10_000
 MAX_ERRORS = 200  # per-row errors collected before the plan stops looking
-MAX_PATH_DEPTH = 10  # Location.path is 255 characters; a segment needs up to 21
 PATH_SEPARATOR = ">"
 DELIMITERS = ",;\t"
 
@@ -148,18 +148,6 @@ class ImportPlan:
 
 # ---------------------------------------------------------------------------
 # Export
-
-
-def _ci(text: str) -> str:
-    """Lower-case the way the database's LOWER() does, so plan and database agree.
-
-    SQLite folds ASCII only; PostgreSQL follows the database's locale, so ask it.
-    """
-    if text.isascii():
-        return text.lower()
-    with connection.cursor() as cursor:
-        cursor.execute("SELECT LOWER(%s)", [text])
-        return cursor.fetchone()[0]
 
 
 def _is_escaped(text: str) -> bool:
@@ -519,7 +507,7 @@ def _plan_part(
     cleaned: dict = {}
     if category:
         try:
-            cleaned = attribute_rules.validate(category, raw)
+            cleaned = attribute_rules.validate(category, raw, require=False)
         except ValidationError as exc:
             problems.extend(
                 f"attribute {k}: {' '.join(msgs)}"
@@ -534,20 +522,25 @@ def _plan_part(
     plan.new_attributes.update((_ci(category_name), k) for k in new_keys)
     attributes = {**raw, **{k: cells[k] for k in new_keys}}
 
+    changes, set_attributes = {}, True
+    if part is not None:
+        changes = {f: v for f, v in stated.items() if getattr(part, f) != v}
+        if ("unit" in changes or "tracked_individually" in changes) and (
+            part.pk in db.stocked_parts
+        ):
+            raise ValueError("unit and tracking cannot change once stock exists")
+        set_attributes = bool(new_keys) or cleaned != _visible_attributes(part, defs)
+        if not changes and not set_attributes:
+            return "unchanged", f"{name} already matches"
+    # Only for rows that write: an untouched export must still import.
+    if missing := [k for k, d in defs.items() if d.required and k not in cleaned]:
+        raise ValueError("; ".join(f"attribute {k}: required" for k in missing))
+
     if part is None:
         plan.ops.append(
             PartOp(line, category_name, name, None, new_keys, attributes, stated, True)
         )
         return "create", f"New part {name} in {category_name}"
-
-    changes = {f: v for f, v in stated.items() if getattr(part, f) != v}
-    if ("unit" in changes or "tracked_individually" in changes) and (
-        part.pk in db.stocked_parts
-    ):
-        raise ValueError("unit and tracking cannot change once stock exists")
-    set_attributes = bool(new_keys) or cleaned != _visible_attributes(part, defs)
-    if not changes and not set_attributes:
-        return "unchanged", f"{name} already matches"
     plan.ops.append(
         PartOp(
             line, category_name, name, part.pk, new_keys, attributes, changes,
@@ -562,8 +555,6 @@ def _split_path(text: str) -> list[str]:
     names = [n.strip() for n in text.split(PATH_SEPARATOR)]
     if not all(names):
         raise ValueError("location_path has an empty name")
-    if len(names) > MAX_PATH_DEPTH:
-        raise ValueError(f"location_path is nested more than {MAX_PATH_DEPTH} deep")
     for name in names:
         if message := _field_error(Location, "name", name):
             raise ValueError(f"location_path {message}")
@@ -578,6 +569,7 @@ class _StockState:
     names_of: Callable[[Location], list[str]]
     lots: set[tuple[int, tuple[str, ...]]]  # (part id, folded path) with a bulk lot
     on_hand: dict[int, int]  # running on_hand per part
+    children: dict[int | None, list[Location]]  # by parent id
     seen_codes: dict[str, int] = field(default_factory=dict)
 
     @classmethod
@@ -594,7 +586,20 @@ class _StockState:
             for i in StockItem.objects.filter(code__in=codes).select_related("location")
         }
         on_hand = {p.pk: p.on_hand for p in db.parts.values()}
-        return cls(items, names_of, lots, on_hand)
+        children: dict[int | None, list[Location]] = {}
+        for loc in Location.objects.order_by("pk"):
+            children.setdefault(loc.parent_id, []).append(loc)
+        return cls(items, names_of, lots, on_hand, children)
+
+    def check_depth(self, path: list[str]) -> None:
+        """Refuse in the preview what `locations.ensure_path` would refuse on confirm."""
+        parent, found = locations.match_path(
+            path, lambda p: self.children.get(p.pk if p else None, [])
+        )
+        try:
+            locations.check_room(parent, len(path) - found)
+        except catalog.InvalidMove as exc:
+            raise ValueError(f"location_path: {exc}") from None
 
 
 def _plan_stock(
@@ -646,6 +651,7 @@ def _plan_stock(
                     "file): add the code column from an export, or adjust stock in the UI"
                 )
             state.lots.add(lot)
+        state.check_depth(path)
         state.on_hand[part.pk] += quantity
         plan.ops.append(
             StockOp(line, part.pk, quantity, None, path, row.get("label") or "")

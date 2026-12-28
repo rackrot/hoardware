@@ -458,6 +458,114 @@ def test_undo_location_delete_conflicts_when_the_name_is_taken_again() -> None:
     assert Location.objects.filter(name="Shelf").count() == 1
 
 
+def test_undo_location_move_is_refused_when_a_later_child_would_go_stale() -> None:
+    a = locations.create_location("A")
+    b = locations.create_location("B")
+    locations.move_location(a, b)
+    move_event = last_event()
+    child = locations.create_location("Child", a)
+
+    with pytest.raises(UndoConflict):
+        undo(move_event)
+
+    child.refresh_from_db()
+    assert child.path == f"/{b.pk}/{a.pk}/{child.pk}/"
+
+
+def test_undo_of_an_older_location_move_cannot_create_a_parent_cycle() -> None:
+    b = locations.create_location("B")
+    a = locations.create_location("A", b)
+    locations.move_location(a, None)
+    first_move = last_event()
+    locations.move_location(b, a)
+
+    with pytest.raises(UndoConflict):
+        undo(first_move)
+
+    assert Location.objects.get(pk=a.pk).parent_id is None
+
+
+@pytest.mark.parametrize(
+    "change", [{"unit": "g"}, {"tracked_individually": True}], ids=["unit", "tracking"]
+)
+def test_undo_cannot_revert_a_locked_part_field_once_stock_exists(change) -> None:
+    part = make_part()
+    catalog.update_part_type(part, **change)
+    change_event = last_event()
+    stock.receive(PartType.objects.get(pk=part.pk), make_location(), 500)
+
+    with pytest.raises(UndoConflict):
+        undo(change_event)
+
+    part.refresh_from_db()
+    assert all(getattr(part, name) == value for name, value in change.items())
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "value"),
+    [
+        ({"type": "text"}, {"type": "integer"}, "240"),
+        (
+            {"type": "choice", "choices": ["red"]},
+            {"choices": ["red", "blue"]},
+            "blue",
+        ),
+    ],
+    ids=["type", "choice"],
+)
+def test_undo_of_an_attribute_change_cannot_invalidate_stored_values(
+    before, after, value
+) -> None:
+    cat = make_category()
+    defn = catalog.add_attribute(cat, "a", "A", **before)
+    catalog.update_attribute(defn, **after)
+    change_event = last_event()
+    catalog.create_part_type(cat, "P", "count", {"a": value})
+
+    with pytest.raises(UndoConflict):
+        undo(change_event)
+
+
+def test_undo_is_not_blocked_by_an_invalid_value_it_did_not_introduce() -> None:
+    cat = make_category()
+    defn = catalog.add_attribute(cat, "a", "A", "choice", choices=["red", "green"])
+    part = catalog.create_part_type(cat, "P", "count", {"a": "red"})
+    catalog.update_attribute(defn, choices=["red"])
+    change_event = last_event()
+    PartType.objects.filter(pk=part.pk).update(attributes={"a": "blue"})  # old data
+
+    undo(change_event)
+
+    defn.refresh_from_db()
+    assert defn.choices == ["red", "green"]
+
+
+def test_undo_is_not_blocked_by_a_stale_path_elsewhere_in_the_tree() -> None:
+    stale = locations.create_location("Stale")
+    Location.objects.filter(pk=stale.pk).update(path="/999/")  # old data
+    loc = locations.create_location("Shelf")
+    locations.rename_location(loc, "Renamed")
+
+    undo(last_event())
+
+    assert Location.objects.get(pk=loc.pk).name == "Shelf"
+
+
+def test_undo_of_a_part_edit_cannot_restore_a_removed_choice() -> None:
+    cat = make_category()
+    defn = catalog.add_attribute(cat, "a", "A", "choice", choices=["red", "blue"])
+    part = catalog.create_part_type(cat, "P", "count", {"a": "blue"})
+    catalog.update_part_type(part, attributes={})
+    clear_event = last_event()
+    catalog.update_attribute(defn, choices=["red"])
+
+    with pytest.raises(UndoConflict):
+        undo(clear_event)
+
+    part.refresh_from_db()
+    assert part.attributes == {}
+
+
 # --- photos --------------------------------------------------------------------------
 
 
@@ -532,6 +640,21 @@ def test_undo_of_a_remove_conflicts_when_a_file_was_purged() -> None:
     photo_service.remove_photo(first)
     remove_event = last_event()
     default_storage.delete(first.file.name)
+
+    with pytest.raises(UndoConflict):
+        undo(remove_event)
+
+    first.refresh_from_db()
+    assert first.removed_at is not None
+
+
+def test_undo_of_a_photo_remove_cannot_exceed_the_photo_limit(settings) -> None:
+    settings.HOARDWARE_PHOTO_MAX_PER_PART = 2
+    part = make_part()
+    first, _ = two_photos(part)
+    photo_service.remove_photo(first)
+    remove_event = last_event()
+    photo_service.add_photo(part, photo_upload(3))
 
     with pytest.raises(UndoConflict):
         undo(remove_event)

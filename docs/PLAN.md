@@ -144,6 +144,7 @@ Shopping list (`shopping/services.py`, computed, nothing stored): per part type,
   - Success writes `AuditEvent(action="undo", undoes=event)` (through the same recorder, so the undo itself is auditable) and sets `undone_at`/`undone_by` on the original; a second undo of an event is refused. Undoing an undo event is allowed (it is an ordinary event).
 - Admin edits are not audited because admin is read-only for audited models (2.1).
 - Undo and files: before applying an inverse, `undo` checks that every `FileField` value on each row it will leave live (restored, re-created or updated) still exists in `default_storage`, and raises `UndoConflict` ("file missing") if not. This is generic (no photo-specific code in `audit`).
+- Undo and service rules: `undo` raises `UndoConflict` for cached stock counter drift and for a unit or tracking revert once stock exists. It also raises it when applying would newly break one of these (violations already there do not block): a stored attribute value valid for its definition; the per-part live photo limit; every `Location.path` matching its parent's (which also rules out a cycle).
 
 ### 2.7 Part photos
 
@@ -156,7 +157,7 @@ Limits (settings with defaults, defined in S0): upload at most `HOARDWARE_PHOTO_
 Processing (`inventory/photos.py`, pure functions, runs before any DB write):
 
 1. Read at most `max_bytes + 1` bytes from the upload; more than `max_bytes` is rejected without decoding.
-2. `PIL.Image.open` on the bytes, `Image.MAX_IMAGE_PIXELS = HOARDWARE_PHOTO_MAX_PIXELS`; `Image.DecompressionBombError` is a rejection. Format must be one of JPEG, PNG or WEBP by Pillow's detected `format` (the client filename and Content-Type are never trusted or stored). GIF, SVG, HEIC, animated images (`n_frames > 1`) and everything else are rejected (SVG in particular is a script vector).
+2. `PIL.Image.open` on the bytes, `Image.MAX_IMAGE_PIXELS = HOARDWARE_PHOTO_MAX_PIXELS`; `Image.DecompressionBombError` is a rejection. Format must be one of JPEG, PNG or WEBP by Pillow's detected `format` (the client filename and Content-Type are never trusted or stored); a multi-picture JPEG (`MPO`) counts as JPEG and only its first picture is kept. GIF, SVG, HEIC, animated images (`n_frames > 1`) and everything else are rejected (SVG in particular is a script vector).
 3. `ImageOps.exif_transpose`, convert to RGB (or RGBA when the source has alpha), downscale so the long edge is at most `HOARDWARE_PHOTO_STORE_SIDE = 2048`, and **re-encode as WebP** (quality 85) into a fresh image object. Re-encoding drops all metadata, so EXIF, GPS and ICC blocks are stripped by construction. A thumbnail with long edge `HOARDWARE_PHOTO_THUMB_SIDE = 320` is encoded the same way. The original is not kept.
 4. Output names are `photos/<uuid4 hex[0:2]>/<uuid4 hex>.webp` and `..._thumb.webp`, generated server side. Uploaded names never reach the storage, DB or headers.
 5. `sha256` of the stored (re-encoded) bytes is saved for duplicate detection and ETags.
@@ -434,11 +435,11 @@ Verify: `uv run pytest inventory/tests/test_csvio.py inventory/tests/test_views_
 Owns: `inventory/labels.py`, `inventory/views_labels.py`, `inventory/urls_labels.py`, `inventory/templates/inventory/labels/*`, `inventory/static/inventory/scan.js`, `inventory/tests/test_labels.py`. Depends on S5, S6.
 
 Steps:
-1. Write `labels.py`: `qr_svg(url) -> str` using `segno` (`segno.make(url, error="m").svg_inline(scale=4)`), `scan_url(request, code)` = `settings.HOARDWARE_BASE_URL or request.build_absolute_uri("/")` + `s/<code>/`.
+1. Write `labels.py`: `qr_svg(url) -> str` using `segno` (`segno.make(url, error="m").svg_inline(scale=4, omitsize=True)`), `scan_url(request, code)` = `settings.HOARDWARE_BASE_URL or request.build_absolute_uri("/")` + `s/<code>/`.
 2. Write `/s/<code>/` resolver: prefix `P` redirects to the part page, `L` to the location page, `I` to the stock item page (which is the part page anchored to the instance); unknown code 404. The target pages already offer receive/adjust forms (S8), so scanning needs no separate adjust UI.
 3. Write `/labels/` printable sheet: query `?kind=location|part|item&ids=1,2,3` (cap 200) renders a CSS grid of labels (QR SVG, name, location path) with `@media print` page breaks and a "print" button (`window.print()`); with no ids it shows a picker listing locations and parts.
 4. Write `/scan/` page: `scan.js` uses `BarcodeDetector` + `getUserMedia` when available and otherwise shows a text input; on a code containing `/s/<code>/` it navigates there. Document in README that phone cameras can open the URL directly.
-5. Tests: resolver redirects for each prefix, unknown 404, anonymous redirected to login; `qr_svg(url)` returns an `<svg` string and equals `segno.make(url, error="m").svg_inline(scale=4)` for the same URL; labels page requires login, caps ids at 200 and ignores ids that do not exist.
+5. Tests: resolver redirects for each prefix, unknown 404, anonymous redirected to login; `qr_svg(url)` returns an `<svg` string and equals `segno.make(url, error="m").svg_inline(scale=4, omitsize=True)` for the same URL; labels page requires login, caps ids at 200 and ignores ids that do not exist.
 
 Verify: `uv run pytest inventory/tests/test_labels.py`.
 
@@ -517,7 +518,7 @@ Goal: authenticated image delivery and htmx upload/remove/reorder on the part pa
 
 Steps:
 1. Write `inventory/views_photos.py` `serve(request, pk, variant)` for `/photos/<id>/` and `/photos/<id>/thumb/`: load the live photo (404 if missing or removed), `default_storage.open(name, "rb")`, return `FileResponse` with headers exactly as in 2.7 (`Content-Type: image/webp`, `X-Content-Type-Options: nosniff`, `Cache-Control: private, max-age=86400`, `Vary: Cookie`, `Content-Disposition: inline`); compute `ETag` as `"<sha256>-<variant>"` and answer `If-None-Match` matches with 304 before opening the file (use `django.views.decorators.http.condition(etag_func=...)`). A missing file in storage returns 404.
-2. Write `part_thumb(request, part_id)` for `/photos/part/<part_id>/thumb/`: serve the primary live thumbnail through the same code path, or the static `placeholder.svg` (read with `django.contrib.staticfiles.finders` or `open` from the app's static dir; `Content-Type: image/svg+xml`, `Cache-Control: private, max-age=60`, nosniff) when none exists.
+2. Write `part_thumb(request, part_id)` for `/photos/part/<part_id>/thumb/`: serve the primary live thumbnail (else the first live photo's) through the same code path, or the static `placeholder.svg` (read with `django.contrib.staticfiles.finders` or `open` from the app's static dir; `Content-Type: image/svg+xml`, `Cache-Control: private, max-age=60`, nosniff) when none exists.
 3. Write `forms_photos.py` `PhotoUploadForm` (`image = forms.ImageField(required=True)` is not used: Pillow validation lives in the service, so use `forms.FileField` and `caption = forms.CharField(max_length=200, required=False)`).
 4. Write the gallery views: `gallery(request, part_id)` (GET fragment `inventory/photos/_gallery.html` listing live photos by position with thumbnail `<img>`s, upload form `hx-post` with `hx-encoding="multipart/form-data"`, per-photo caption edit, "make primary", remove and move up/down controls, all with `data-testid`), and POST endpoints `upload/`, `<id>/remove/`, `<id>/primary/`, `<id>/caption/`, `reorder/` under `/photos/part/<part_id>/`; each calls `inventory.services.photos`, maps `PhotoRejected` (including `PhotoLimit`, `DuplicatePhoto`) to an inline message in the returned fragment with status 422, `OperationalError` to 503, and on success returns the refreshed gallery with `HX-Trigger: photos-changed`. Require POST for state changes; the project's CSRF header from `base.html` applies.
 5. Fill `inventory/urls_photos.py` (names `inventory:photo`, `photo_thumb`, `part_thumb`, `part_gallery`, `photo_upload`, ...). Add `inventory/static/inventory/placeholder.svg` (a plain grey rectangle, no scripts).

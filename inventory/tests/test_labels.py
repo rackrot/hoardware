@@ -4,6 +4,7 @@ from django.urls import reverse
 
 from inventory.labels import is_valid_code, qr_svg
 from inventory.models import PartType
+from inventory.services import stock
 from inventory.tests.factories import make_location, make_part, make_stock
 
 pytestmark = pytest.mark.django_db
@@ -29,6 +30,16 @@ def test_resolver_redirects_by_prefix(client_logged_in) -> None:
     r = client_logged_in.get(f"/s/{item.code}/")
     assert r["Location"].startswith(part_url(part.pk))
     assert str(item.pk) in r["Location"].split("#")[1]
+
+
+def test_scanning_an_emptied_spool_shows_its_row(client_logged_in) -> None:
+    part = make_part(tracked_individually=True)
+    spool = stock.receive(part, make_location(), 5)
+    stock.set_quantity(spool, 0)
+
+    page = client_logged_in.get(f"/s/{spool.code}/", follow=True)
+
+    assert f'id="stock-{spool.pk}"' in page.content.decode()
 
 
 @pytest.mark.parametrize(
@@ -80,7 +91,12 @@ def test_qr_svg_matches_segno() -> None:
     url = "http://testserver/s/PABCDEF23/"
     svg = qr_svg(url)
     assert svg.startswith("<svg")
-    assert svg == segno.make(url, error="m").svg_inline(scale=4)
+    assert svg == segno.make(url, error="m").svg_inline(scale=4, omitsize=True)
+
+
+def test_qr_svg_scales_to_the_printed_box() -> None:
+    # Without a viewBox the CSS size on the label sheet crops a long URL's code.
+    assert "viewBox=" in qr_svg("https://hoardware.homelab.monster/s/PABCDEF23/")
 
 
 def test_sheet_encodes_scan_url_per_code(client_logged_in, settings) -> None:
