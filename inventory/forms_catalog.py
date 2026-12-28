@@ -262,7 +262,8 @@ class _ItemForm(CatalogForm):
         paths = location_paths([item.location for item in items])
         self.fields["item"].queryset = items
         self.fields["item"].label_from_instance = lambda item: (
-            paths[item.location_id]
+            # The choices are queried again at render time and may hold a newer bin.
+            paths.get(item.location_id, item.location.name)
             + (f" ({item.label})" if item.label else "")
             + f": {format_quantity(item.quantity, part.unit)}"
         )

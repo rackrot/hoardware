@@ -107,7 +107,7 @@ def _posted(prefix: str, posted: Any) -> dict[str, str]:
 
 
 def _stock_context(
-    part: PartType, *, posted: Any = None, **forms: Any
+    part: PartType, *, posted: Any = None, scanned: str | None = None, **forms: Any
 ) -> dict[str, Any]:
     """Everything the stock section shows; forms not given are unbound, refilled from `posted`."""
     part = PartType.objects.select_related("category").get(pk=part.pk)
@@ -125,7 +125,7 @@ def _stock_context(
             ),
         }
         for item in rows
-        if item.quantity
+        if item.quantity or str(item.pk) == scanned
     ]
     holders = [
         {"line": line, "reserved": _qty(line.reserved, part)}
@@ -159,7 +159,8 @@ def _stock_context(
 @busy_503
 def part_detail(request: HttpRequest, pk: int) -> HttpResponse:
     part = get_object_or_404(PartType, pk=pk)
-    return render(request, T + "part_detail.html", _stock_context(part))
+    context = _stock_context(part, scanned=request.GET.get("stock"))
+    return render(request, T + "part_detail.html", context)
 
 
 def _category_for_new_part(request: HttpRequest) -> Category | None:

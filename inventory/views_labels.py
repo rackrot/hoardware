@@ -31,7 +31,8 @@ def resolve(request: HttpRequest, code: str) -> HttpResponse:
         item = StockItem.objects.filter(code=code).first()
         if item:
             url = reverse("inventory:part_detail", args=[item.part_type_id])
-            return HttpResponseRedirect(f"{url}#stock-{item.pk}")
+            # `stock` shows the row even when emptied; the fragment never reaches us.
+            return HttpResponseRedirect(f"{url}?stock={item.pk}#stock-{item.pk}")
     raise Http404
 
 

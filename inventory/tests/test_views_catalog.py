@@ -743,7 +743,9 @@ def test_stock_rows_in_like_named_bins_show_full_paths(
     for text in (
         " ".join(str(label) for _, label in choices),
         " ".join(c["name"] for c in labels.context["choices"]),
-        response.content.decode().split('data-testid="stock-table"')[1],
+        response.content.decode()
+        .split('data-testid="stock-table"')[1]
+        .split("</table>")[0],
     ):
         text = text.replace("&gt;", ">")
         assert "Shelf 1 > Bin A" in text
