@@ -738,3 +738,11 @@ def test_part_edit_shows_a_round_price_in_plain_notation(
     assert response.context["form"]["price"].value() == "2500"
 
 
+def test_categories_are_listed_by_name_ignoring_case(client_logged_in: Client) -> None:
+    for name in ("sensors", "Cables", "bolts"):
+        make_category(name)
+
+    response = client_logged_in.get(reverse("inventory:category_list"))
+
+    names = [c.name for c in response.context["categories"]]
+    assert names == ["bolts", "Cables", "sensors"]

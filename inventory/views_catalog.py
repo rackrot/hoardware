@@ -14,6 +14,7 @@ from django.core.exceptions import ObjectDoesNotExist, PermissionDenied
 from django.core.paginator import Paginator
 from django.db import OperationalError
 from django.db.models import Count
+from django.db.models.functions import Lower
 from django.http import HttpRequest, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
@@ -315,7 +316,9 @@ def category_list(request: HttpRequest) -> HttpResponse:
         else:
             messages.success(request, f"Added category {cat.name}.")
             return redirect("inventory:category_detail", pk=cat.pk)
-    categories = Category.objects.annotate(part_count=Count("part_types"))
+    categories = Category.objects.annotate(part_count=Count("part_types")).order_by(
+        Lower("name")
+    )
     context = {"categories": categories, "form": form}
     return render(request, T + "category_list.html", context)
 
