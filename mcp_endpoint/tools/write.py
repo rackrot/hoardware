@@ -113,7 +113,9 @@ def _stock_target(
         return StockItem.objects.filter(
             part_type=part, location=location, is_instance=False
         ).first()
-    rows = list(StockItem.objects.filter(part_type=part)[:2])
+    items = StockItem.objects.filter(part_type=part)
+    # Emptied rows are not places: they only count when nothing else is left.
+    rows = list(items.filter(quantity__gt=0)[:2]) or list(items[:2])
     if len(rows) > 1:
         raise ToolError(
             "This part has stock in several places; give location_id or "

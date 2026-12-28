@@ -846,3 +846,15 @@ def test_registry_imports_first_in_a_fresh_process() -> None:
     )
     assert done.returncode == 0, done.stderr
     assert done.stdout.strip() == "16"
+
+
+def test_adjust_stock_ignores_emptied_rows_when_picking_the_target() -> None:
+    part = make_part()
+    old = stock.receive(part, make_location(), 5)
+    stock.set_quantity(old, 0)
+    lot = stock.receive(part, make_location(), 5)
+
+    call("adjust_stock", part_id=part.pk, delta="-2")
+
+    lot.refresh_from_db()
+    assert lot.quantity == 3
