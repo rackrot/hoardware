@@ -29,4 +29,7 @@ class ApiTokenAdmin(admin.ModelAdmin):
         return False
 
     def has_delete_permission(self, request, obj=None):
-        return False
+        # Only as the cascade of deleting its user (docs/PLAN.md 2.2); the admin asks
+        # this for every cascaded row and refuses the user otherwise.
+        match = request.resolver_match
+        return match is not None and match.url_name.startswith("auth_user_")
