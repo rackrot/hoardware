@@ -29,6 +29,7 @@ from inventory.forms_catalog import (
     ReceiveForm,
     SetQuantityForm,
 )
+from inventory.labels import location_paths
 from inventory.models import AttributeDefinition, Category, PartType
 from inventory.services import catalog, stock
 from inventory.units import format_quantity
@@ -106,13 +107,16 @@ def _posted(prefix: str, posted: Any) -> dict[str, str]:
 
 
 def _stock_context(
-    part: PartType, *, posted: Any = None, **forms: Any
+    part: PartType, *, posted: Any = None, scanned: str | None = None, **forms: Any
 ) -> dict[str, Any]:
     """Everything the stock section shows; forms not given are unbound, refilled from `posted`."""
     part = PartType.objects.select_related("category").get(pk=part.pk)
+    rows = part.stock_items.select_related("location")
+    paths = location_paths([item.location for item in rows])
     items = [
         {
             "item": item,
+            "where": paths[item.location_id],
             "quantity": _qty(item.quantity, part),
             "initial": (
                 None
@@ -120,7 +124,8 @@ def _stock_context(
                 else _qty(item.initial_quantity, part)
             ),
         }
-        for item in part.stock_items.select_related("location")
+        for item in rows
+        if item.quantity or str(item.pk) == scanned
     ]
     holders = [
         {"line": line, "reserved": _qty(line.reserved, part)}
@@ -139,6 +144,7 @@ def _stock_context(
             if defn.key in part.attributes
         ],
         "items": items,
+        "has_rows": bool(rows),  # emptied rows can still be adjusted or recounted
         "holders": holders,
         **{
             key: forms.get(key) or cls(part, prefix=kind, initial=_posted(kind, posted))
@@ -153,7 +159,8 @@ def _stock_context(
 @busy_503
 def part_detail(request: HttpRequest, pk: int) -> HttpResponse:
     part = get_object_or_404(PartType, pk=pk)
-    return render(request, T + "part_detail.html", _stock_context(part))
+    context = _stock_context(part, scanned=request.GET.get("stock"))
+    return render(request, T + "part_detail.html", context)
 
 
 def _category_for_new_part(request: HttpRequest) -> Category | None:

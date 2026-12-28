@@ -727,3 +727,26 @@ def test_anonymous_cannot_write_stock(client: Client) -> None:
     assert response.status_code == 302
     assert response["Location"].startswith("/accounts/login/")
     assert not StockItem.objects.exists()
+
+
+def test_stock_rows_in_like_named_bins_show_full_paths(
+    client_logged_in: Client,
+) -> None:
+    part = make_part()
+    for shelf in ("Shelf 1", "Shelf 2"):
+        stock.receive(part, make_location("Bin A", make_location(shelf)), 10)
+
+    response = client_logged_in.get(reverse("inventory:part_detail", args=[part.pk]))
+    choices = response.context["adjust_form"].fields["item"].choices
+    labels = client_logged_in.get(reverse("inventory:labels"), {"kind": "item"})
+
+    for text in (
+        " ".join(str(label) for _, label in choices),
+        " ".join(c["name"] for c in labels.context["choices"]),
+        response.content.decode()
+        .split('data-testid="stock-table"')[1]
+        .split("</table>")[0],
+    ):
+        text = text.replace("&gt;", ">")
+        assert "Shelf 1 > Bin A" in text
+        assert "Shelf 2 > Bin A" in text

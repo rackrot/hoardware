@@ -88,7 +88,7 @@ def delete_location(loc: Location) -> None:
         if loc.children.exists():
             raise InUse(f"{loc.name!r} has child locations.")
         if loc.stock_items.exists():
-            raise InUse(f"{loc.name!r} holds stock rows.")
+            raise InUse(f"{loc.name!r} holds stock rows (empty ones count too).")
         a.deleted(loc)
         loc.delete()
 
