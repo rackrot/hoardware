@@ -29,6 +29,7 @@ from inventory.forms_catalog import (
     ReceiveForm,
     SetQuantityForm,
 )
+from inventory.labels import location_paths
 from inventory.models import AttributeDefinition, Category, PartType
 from inventory.services import catalog, stock
 from inventory.units import format_quantity
@@ -110,9 +111,12 @@ def _stock_context(
 ) -> dict[str, Any]:
     """Everything the stock section shows; forms not given are unbound, refilled from `posted`."""
     part = PartType.objects.select_related("category").get(pk=part.pk)
+    rows = part.stock_items.select_related("location")
+    paths = location_paths([item.location for item in rows])
     items = [
         {
             "item": item,
+            "where": paths[item.location_id],
             "quantity": _qty(item.quantity, part),
             "initial": (
                 None
@@ -120,7 +124,7 @@ def _stock_context(
                 else _qty(item.initial_quantity, part)
             ),
         }
-        for item in part.stock_items.select_related("location")
+        for item in rows
     ]
     holders = [
         {"line": line, "reserved": _qty(line.reserved, part)}

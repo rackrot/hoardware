@@ -24,7 +24,7 @@
     <tbody>
       {% for entry in items %}
       <tr id="stock-{{ entry.item.pk }}" class="border-b border-stone-300" data-testid="stock-row">
-        <td class="p-2"><a class="underline" href="/locations/{{ entry.item.location_id }}/">{{ entry.item.location.name }}</a></td>
+        <td class="p-2"><a class="underline" href="/locations/{{ entry.item.location_id }}/">{{ entry.where }}</a></td>
         <td class="p-2 font-mono" data-testid="stock-quantity">{{ entry.quantity }}{% if entry.initial %} of {{ entry.initial }}{% endif %}</td>
         <td class="p-2">{{ entry.item.label }}</td>
       </tr>

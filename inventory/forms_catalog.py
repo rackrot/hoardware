@@ -7,6 +7,7 @@ from django.core.exceptions import ValidationError
 from django.forms.models import ModelChoiceIterator
 
 from inventory import attributes as attribute_rules
+from inventory.labels import location_paths
 from inventory.models import AttributeDefinition, Category, Location, PartType
 from inventory.services.catalog import CatalogError
 from inventory.services.stock import StockError
@@ -257,9 +258,11 @@ class _ItemForm(CatalogForm):
 
     def __init__(self, part: PartType, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
-        self.fields["item"].queryset = part.stock_items.select_related("location")
+        items = part.stock_items.select_related("location")
+        paths = location_paths([item.location for item in items])
+        self.fields["item"].queryset = items
         self.fields["item"].label_from_instance = lambda item: (
-            item.location.name
+            paths[item.location_id]
             + (f" ({item.label})" if item.label else "")
             + f": {format_quantity(item.quantity, part.unit)}"
         )

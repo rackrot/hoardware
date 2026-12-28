@@ -89,9 +89,11 @@ def _choice_rows(kind: str) -> list[dict]:
             for o in PartType.objects.all()[: MAX_LABELS + 1]
         ]
     items = StockItem.objects.select_related("part_type", "location").order_by("-pk")
+    items = list(items[: MAX_LABELS + 1])
+    paths = location_paths([o.location for o in items])
     return [
-        {"pk": o.pk, "name": f"{o.part_type.name} ({o.location.name})"}
-        for o in items[: MAX_LABELS + 1]
+        {"pk": o.pk, "name": f"{o.part_type.name} ({paths[o.location_id]})"}
+        for o in items
     ]
 
 
