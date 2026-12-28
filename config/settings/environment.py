@@ -2,6 +2,9 @@
 
 import importlib.util
 import os
+import tomllib
+
+from config.sentry import init_sentry
 
 
 def env_bool(name: str, default: bool) -> bool:
@@ -73,6 +76,22 @@ HOARDWARE_PHOTO_MAX_PER_PART = int(os.environ.get("HOARDWARE_PHOTO_MAX_PER_PART"
 HOARDWARE_PHOTO_STORE_SIDE = int(os.environ.get("HOARDWARE_PHOTO_STORE_SIDE", 2048))
 HOARDWARE_PHOTO_THUMB_SIDE = int(os.environ.get("HOARDWARE_PHOTO_THUMB_SIDE", 320))
 HOARDWARE_PHOTO_PURGE_DAYS = int(os.environ.get("HOARDWARE_PHOTO_PURGE_DAYS", 30))
+
+# Error monitoring; a no-op without a DSN. The image does not install the project, so the
+# default release is read from pyproject.toml.
+SENTRY_RELEASE = (
+    os.environ.get("SENTRY_RELEASE")
+    or "hoardware@"
+    + tomllib.loads(
+        (BASE_DIR / "pyproject.toml").read_text()  # noqa: F821
+    )["project"]["version"]
+)
+init_sentry(
+    dsn=os.environ.get("SENTRY_DSN", ""),
+    environment=os.environ.get("SENTRY_ENVIRONMENT", ""),
+    release=SENTRY_RELEASE,
+    traces_sample_rate=float(os.environ.get("SENTRY_TRACES_SAMPLE_RATE", "0.1")),
+)
 
 # Debug toolbar is a dev-only dependency; enable it only when installed.
 if DEBUG and importlib.util.find_spec("debug_toolbar"):

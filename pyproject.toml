@@ -17,6 +17,7 @@ dependencies = [
     "pillow>=13.0.0",
     "psycopg[binary]>=3.3.11",
     "segno>=1.6.6",
+    "sentry-sdk>=3.1.0",
     "tzdata>=2026.6",
     "uvicorn>=0.54.0",
     "whitenoise>=6.12.0",
@@ -39,7 +40,8 @@ DJANGO_SETTINGS_MODULE = "config.settings"
 testpaths = ["core", "accounts", "audit", "inventory", "projects", "shopping", "mcp_endpoint", "tests"]
 addopts = "-ra"
 # Debug is off by default; the suite opts in so settings load without a secret key.
-env = ["D:DJANGO_DEBUG=true"]
+# An empty SENTRY_DSN keeps a developer's own DSN from receiving test errors.
+env = ["D:DJANGO_DEBUG=true", "SENTRY_DSN="]
 markers = ["e2e: browser tests run against a live server"]
 
 [tool.coverage.run]
