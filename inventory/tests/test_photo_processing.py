@@ -73,6 +73,14 @@ def test_16_bit_greyscale_png_keeps_its_grey() -> None:
     assert abs(out.convert("L").getpixel((0, 0)) - 0x60) <= 2
 
 
+def test_multi_picture_jpeg_keeps_the_first_picture() -> None:
+    first, second = (Image.new("RGB", (40, 20), c) for c in ("red", "blue"))
+    buf = io.BytesIO()
+    first.save(buf, "MPO", save_all=True, append_images=[second])
+    r, _, b = reopen(process(buf.getvalue()).full).convert("RGB").getpixel((0, 0))
+    assert r > 150 and b < 80
+
+
 def animated(fmt: str) -> bytes:
     frames = [Image.new("RGB", (10, 10), c) for c in ("red", "blue")]
     buf = io.BytesIO()

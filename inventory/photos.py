@@ -46,9 +46,11 @@ def process(data: bytes) -> ProcessedPhoto:
     store = settings.HOARDWARE_PHOTO_STORE_SIDE
     try:
         with Image.open(io.BytesIO(data)) as img:
-            if img.format not in ACCEPTED_FORMATS:
+            # A multi-picture (MPF) JPEG opens as "MPO"; its first picture is kept.
+            fmt = "JPEG" if img.format == "MPO" else img.format
+            if fmt not in ACCEPTED_FORMATS:
                 raise PhotoRejected("Photo must be a JPEG, PNG or WebP image.")
-            if getattr(img, "n_frames", 1) > 1:
+            if fmt != "JPEG" and getattr(img, "n_frames", 1) > 1:
                 raise PhotoRejected("Animated images are not supported.")
             width, height = img.size
             if (
@@ -56,7 +58,7 @@ def process(data: bytes) -> ProcessedPhoto:
                 or width * height > settings.HOARDWARE_PHOTO_MAX_PIXELS
             ):
                 raise PhotoRejected("Photo dimensions are too large.")
-            if img.format == "JPEG":
+            if fmt == "JPEG":
                 img.draft(None, (store, store))  # decode at a reduced scale
             img.load()
             ImageOps.exif_transpose(img, in_place=True)
