@@ -31,7 +31,8 @@ def resolve(request: HttpRequest, code: str) -> HttpResponse:
         item = StockItem.objects.filter(code=code).first()
         if item:
             url = reverse("inventory:part_detail", args=[item.part_type_id])
-            return HttpResponseRedirect(f"{url}#stock-{item.pk}")
+            # `stock` shows the row even when emptied; the fragment never reaches us.
+            return HttpResponseRedirect(f"{url}?stock={item.pk}#stock-{item.pk}")
     raise Http404
 
 
@@ -89,9 +90,11 @@ def _choice_rows(kind: str) -> list[dict]:
             for o in PartType.objects.all()[: MAX_LABELS + 1]
         ]
     items = StockItem.objects.select_related("part_type", "location").order_by("-pk")
+    items = list(items[: MAX_LABELS + 1])
+    paths = location_paths([o.location for o in items])
     return [
-        {"pk": o.pk, "name": f"{o.part_type.name} ({o.location.name})"}
-        for o in items[: MAX_LABELS + 1]
+        {"pk": o.pk, "name": f"{o.part_type.name} ({paths[o.location_id]})"}
+        for o in items
     ]
 
 

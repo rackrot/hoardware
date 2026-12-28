@@ -104,6 +104,13 @@ def _lot(part_id: int, location_id: int) -> StockItem | None:
     ).first()
 
 
+def _add_label(item: StockItem, label: str) -> None:
+    """Keep the serial or note of stock joining a lot, next to the notes already there."""
+    if label and label not in item.label.split("; "):
+        item.label = f"{item.label}; {label}" if item.label else label
+        item.save(update_fields=["label", "updated_at"])
+
+
 def _fresh_part(a: AuditAction, part_id: int) -> PartType:
     part = PartType.objects.get(pk=part_id)
     a.track(part)
@@ -119,8 +126,8 @@ def receive(
     initial_quantity: int | None = None,
 ) -> StockItem:
     """Add stock. Bulk parts merge into the one lot per location; tracked parts get a new
-    instance row. `label` applies only to a newly created row; `initial_quantity` only to
-    tracked parts."""
+    instance row. `label` is added to the lot's existing notes; `initial_quantity` applies
+    only to tracked parts."""
     with transaction.atomic(), audit_action("stock.receive") as a:
         a.require_write()
         _require_int(quantity, "quantity", minimum=1)
@@ -153,6 +160,7 @@ def receive(
                 a.created(item)
             else:
                 a.track(item)
+                _add_label(item, label)
                 _add_to_item(item.pk, quantity)
         _add_to_part(part, quantity)
         item.refresh_from_db()
@@ -202,8 +210,8 @@ def move(
     """Move stock to another location without changing `on_hand`.
 
     An instance moves whole. A lot moves `quantity` (default all) into the destination lot,
-    created if missing; the source row stays at its remainder. Returns the row now holding
-    the moved stock.
+    created if missing; the source row stays at its remainder. The serial or note goes
+    with the stock. Returns the row now holding the moved stock.
     """
     with transaction.atomic(), audit_action("stock.move") as a:
         a.require_write()
@@ -233,12 +241,19 @@ def move(
         destination = _lot(part.pk, to_location.pk)
         if destination is None:
             destination = StockItem.objects.create(
-                part_type=part, location=to_location, quantity=quantity
+                part_type=part,
+                location=to_location,
+                quantity=quantity,
+                label=item.label,
             )
             a.created(destination)
         else:
             a.track(destination)
+            _add_label(destination, item.label)
             _add_to_item(destination.pk, quantity)
+        if quantity == item.quantity and item.label:  # the note left with the stock
+            item.label = ""
+            item.save(update_fields=["label", "updated_at"])
         _add_to_item(item.pk, -quantity)
         destination.refresh_from_db()
         return destination

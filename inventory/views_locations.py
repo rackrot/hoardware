@@ -84,7 +84,9 @@ def _tree_nodes() -> list[dict]:
     locs = list(Location.objects.all())
     parts: dict[int, set[int]] = defaultdict(set)
     rows: dict[int, int] = defaultdict(int)
-    held = StockItem.objects.values_list("location__path", "part_type_id")
+    held = StockItem.objects.filter(quantity__gt=0).values_list(
+        "location__path", "part_type_id"
+    )
     for path, part_id in held:
         for loc_id in (int(i) for i in path.strip("/").split("/")):
             parts[loc_id].add(part_id)
@@ -128,7 +130,12 @@ def _detail_page(
     )
     labels = _labels()
     below = Location.objects.filter(path__startswith=loc.path).values("pk")
-    candidates = StockItem.objects.exclude(location=loc).select_related("part_type")
+    candidates = (
+        StockItem.objects.exclude(location=loc)
+        # An empty tracked item (a spool) can still be moved; an empty lot cannot.
+        .exclude(quantity=0, is_instance=False)
+        .select_related("part_type")
+    )
     if q:
         candidates = candidates.filter(part_type__name__icontains=q)
     found = list(
@@ -143,9 +150,9 @@ def _detail_page(
         "children": sorted(loc.children.all(), key=lambda c: c.name.casefold()),
         "lots": [
             {"item": i, "quantity": format_quantity(i.quantity, i.part_type.unit)}
-            for i in loc.stock_items.select_related("part_type").order_by(
-                "part_type__name", "id"
-            )
+            for i in loc.stock_items.filter(quantity__gt=0)
+            .select_related("part_type")
+            .order_by("part_type__name", "id")
         ],
         "move_targets": sorted(
             (
