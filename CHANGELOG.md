@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.2.0] - 2026-12-28
+
+### Features
+
+- Support PostgreSQL
+
+### Bug fixes
+
+- Send session and CSRF cookies only over https behind an https base URL
+
+### Documentation
+
+- Describe the container deployment
 ## [0.1.0] - 2026-12-18
 
 ### Features
