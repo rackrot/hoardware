@@ -30,9 +30,9 @@ jobs:
       # mise itself, plus gitleaks; the other tools come from setup-uv below, and the scanner scripts install theirs
       # with `mise exec`. check-mise-lock.sh fails when mise.lock does not match mise.toml: the agents' toolchains are
       # built from the lock.
-      - uses: https://github.com/jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - uses: https://github.com/jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
-          version: 2026.12.12
+          version: 2026.12.17
           install_args: gitleaks
       - run: .forgejo/scripts/check-mise-lock.sh
 
@@ -49,6 +49,34 @@ jobs:
       - run: uv run python manage.py makemigrations --check --dry-run
       # coverage.xml is the report the SonarQube step below reads.
       - run: uv run pytest -m "not e2e" --cov --cov-report=xml
+      # config/postgresql only runs on PostgreSQL: add its tests' coverage to that report. Host mode, so the Postgres is a
+      # container on the daemon DOCKER_HOST names, on a port Docker picks. Keep the image in step with the `postgres` job.
+      - name: Coverage of the PostgreSQL write lock
+        env:
+          IMAGE: postgres:18.7@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc # postgres:18.7
+          DJANGO_DB_NAME: hoardware
+          DJANGO_DB_USER: hoardware
+          DJANGO_DB_PASSWORD: ci-only-not-a-secret
+        run: |
+          set -euo pipefail
+          id=$(docker run -d -p 5432 -e POSTGRES_USER="$DJANGO_DB_USER" -e POSTGRES_PASSWORD="$DJANGO_DB_PASSWORD" "$IMAGE")
+          trap 'docker rm -f -v "$id" >/dev/null' EXIT
+          for _ in $(seq 60); do
+            docker exec "$id" pg_isready -q -h 127.0.0.1 -U "$DJANGO_DB_USER" && break
+            sleep 1
+          done
+          daemon=${DOCKER_HOST:-tcp://127.0.0.1:2375}
+          daemon=${daemon#tcp://}
+          port=$(docker port "$id" 5432/tcp)
+          port=${port%%$'\n'*}
+          export DJANGO_DB_HOST=${daemon%:*} DJANGO_DB_PORT=${port##*:}
+          log="$RUNNER_TEMP/postgres-coverage.log"
+          uv run pytest core/tests/test_write_lock.py --cov --cov-append --cov-report=xml | tee "$log"
+          # The test skips itself on any other database, which pytest reports as success.
+          if grep -q skipped "$log"; then
+            echo "The PostgreSQL tests were skipped." >&2
+            exit 1
+          fi
 
       - name: Scan for secrets
         run: gitleaks git --redact --no-banner
@@ -69,6 +97,39 @@ jobs:
         env:
           SONAR_HOST_URL: ${{ vars.SONAR_HOST_URL || 'https://sonarqube.homelab.monster' }}
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+
+  # The unit suite again, against the PostgreSQL that production runs. A required check: no `needs` or `if`, which
+  # would let it be skipped.
+  postgres:
+    # `dind`, in a container, so the service is reachable by its name on the job's network.
+    runs-on: dind
+    # JS actions (checkout, setup-uv) need node in the container; uv installs python.
+    container: node:26-trixie@sha256:92161bd46fb90ae229ff170d73c37f231bb152f52d2264b72b8ac5d00c760f21 # node:26-trixie
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:19.0@sha256:a3b48114862b375a73475637947e96ac529f8833eb805f85e9b3c7257e5f03e8 # postgres:18.7
+        env:
+          POSTGRES_USER: hoardware
+          POSTGRES_PASSWORD: ci-only-not-a-secret
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U hoardware" --health-interval 2s --health-retries 30
+    env:
+      DJANGO_DB_HOST: postgres
+      DJANGO_DB_PORT: "5432"
+      DJANGO_DB_NAME: hoardware
+      DJANGO_DB_USER: hoardware
+      DJANGO_DB_PASSWORD: ci-only-not-a-secret
+    steps:
+      - uses: https://code.forgejo.org/actions/checkout@v7
+
+      - uses: https://github.com/astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - run: uv sync --frozen
+      - run: uv run pytest -m "not e2e"
 
   e2e:
     # `dind` runs the job in a container on the runner pod's Docker daemon (host-mode labels have no sudo and no

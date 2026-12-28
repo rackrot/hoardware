@@ -40,7 +40,7 @@ UNIT_LABELS = {"count": "pcs", "g": "g", "m": "m"}
 
 
 def busy_503[**P](view: Callable[P, HttpResponse]) -> Callable[P, HttpResponse]:
-    """A locked SQLite database is a retryable 503, not a crash."""
+    """A locked database is a retryable 503, not a crash."""
 
     @wraps(view)
     def wrapper(*args: P.args, **kwargs: P.kwargs) -> HttpResponse:

@@ -1,6 +1,5 @@
-# CHANGE when the factory base image is published: replace this one default with
-# git.voidrot.dev/containers/base-python:3.15.2-slim@sha256:<published digest>
-ARG BASE_IMAGE=python:3.15.2-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e
+# The factory base: upstream python:3.15.2-slim with OS upgrades. Renovate tracks the digest.
+ARG BASE_IMAGE=git.voidrot.dev/containers/base-python:3.15.2-slim@sha256:0812770bfb16bdac5af97421126f5237416a445b09280c5ebfef2c3edabd3606
 
 FROM ${BASE_IMAGE} AS build
 ENV UV_PYTHON_DOWNLOADS=never UV_PYTHON_PREFERENCE=only-system UV_LINK_MODE=copy

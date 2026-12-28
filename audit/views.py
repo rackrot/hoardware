@@ -93,7 +93,8 @@ def event_undo(request: HttpRequest, pk: int) -> HttpResponse:
         messages.error(request, "This session is read-only, so it cannot undo changes.")
         return _detail_page(request, event, status=403)
     except OperationalError as exc:
-        if not any(word in str(exc).lower() for word in ("locked", "busy")):
+        # "lock timeout" is PostgreSQL's wording, the other two SQLite's.
+        if not any(w in str(exc).lower() for w in ("locked", "busy", "lock timeout")):
             raise
         messages.error(request, "The database is busy. Try again in a moment.")
         return _detail_page(request, event, status=503)

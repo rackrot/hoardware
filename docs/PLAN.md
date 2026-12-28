@@ -1,6 +1,6 @@
 # hoardware build plan
 
-Source of truth for product decisions: `docs/VISION.md` (not re-litigated here). Stack is fixed: Django 6.1, SQLite, htmx (vendored 2.0.11), django-tailwind, pytest + pytest-playwright, Python 3.15.
+Source of truth for product decisions: `docs/VISION.md` (not re-litigated here). Stack is fixed: Django 6.1, SQLite (production uses PostgreSQL: owner decision, supersedes "SQLite only", see 2.4), htmx (vendored 2.0.11), django-tailwind, pytest + pytest-playwright, Python 3.15.
 
 Scaffold today (read this session): `config/settings/{base,environment}.py` via django-split-settings (apps: contenttypes, whitenoise.runserver_nostatic, staticfiles, tailwind, theme, django_htmx, core; **no** auth, sessions, messages or admin yet; WhiteNoise middleware, `STATIC_ROOT = BASE_DIR / "staticfiles"` and `STORAGES` with `FileSystemStorage` as `default` are already in place, and WhiteNoise serves static files only, never uploads), `core` (home view plus an example htmx partial), `theme/templates/base.html`, `tests/e2e` (live_server smoke tests, `DJANGO_ALLOW_ASYNC_UNSAFE`), CI (`checks` runs `pytest core` only; `e2e` runs `pytest tests/e2e`), `mise.toml` tasks, ruff rules `E F I UP B DJ S SIM`.
 
@@ -121,7 +121,9 @@ Concurrency on SQLite:
 - The CHECK constraints are the backstop if a service bug skips a check.
 - `OperationalError: database is locked` after the timeout maps to HTTP 503 (web) or a tool error (MCP). No silent retry.
 - Tests run on a file-backed SQLite test DB (`DATABASES["default"]["TEST"]["NAME"]`) so WAL and IMMEDIATE behave as in production.
-- Deployment assumption: one host, one SQLite file, any number of worker processes.
+- Deployment assumption: one host, one SQLite file, any number of worker processes. Superseded for production, see below.
+
+Production runs on PostgreSQL (CloudNativePG, set by `DJANGO_DB_HOST`); SQLite stays for local development, agent pods and e2e. `config/postgresql` keeps the rule above: every outermost `transaction.atomic()` takes one transaction-scoped advisory lock at `BEGIN`, with the same 20 s timeout, so services need no change. Autocommit writes do not wait for that lock (SQLite's would): keep every read-check-write inside `atomic()`.
 
 ### 2.5 Project lifecycle
 

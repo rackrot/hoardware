@@ -4,7 +4,7 @@
 
 # hoardware
 
-A Django web app that uses htmx for partial page updates and Tailwind CSS for styling, backed by SQLite.
+A Django web app that uses htmx for partial page updates and Tailwind CSS for styling, backed by SQLite (PostgreSQL in production).
 
 > [!NOTE]
 > Early development. The app is still being built; see [docs/PLAN.md](docs/PLAN.md).
@@ -43,7 +43,9 @@ Settings read these environment variables; `.env.example` lists them. Django doe
 | `DJANGO_DEBUG` | `false` | Debug mode. Set `true` for local development only. |
 | `DJANGO_SECRET_KEY` | none | Required unless `DJANGO_DEBUG=true` (which falls back to an insecure dev key). |
 | `DJANGO_ALLOWED_HOSTS` | `localhost,127.0.0.1,[::1]` | Comma-separated host names. |
-| `DJANGO_DB_NAME` | `db.sqlite3` | SQLite file, relative to the repo root. |
+| `DJANGO_DB_HOST` | empty | Set it to use PostgreSQL; empty means SQLite. |
+| `DJANGO_DB_PORT`, `DJANGO_DB_USER`, `DJANGO_DB_PASSWORD` | empty | PostgreSQL connection (CloudNativePG app secret keys `port`, `user`, `password`; `host` and `dbname` feed `DJANGO_DB_HOST` and `DJANGO_DB_NAME`). |
+| `DJANGO_DB_NAME` | `db.sqlite3` | SQLite file, relative to the repo root; with `DJANGO_DB_HOST`, the database name (required). |
 | `DJANGO_MEDIA_ROOT` | `media` | Uploaded photos, relative to the repo root (absolute overrides). |
 | `HOARDWARE_BASE_URL` | empty | Public base URL printed into QR labels. Set it for real use: when empty, labels use the request host, and with a wildcard `ALLOWED_HOSTS` a forged Host header would end up in printed codes. Phone cameras open the label URL directly (`/s/<code>/`), so the phone must reach this address. |
 | `HOARDWARE_CURRENCY` | `USD` | Currency for part prices. |
@@ -54,8 +56,8 @@ Settings read these environment variables; `.env.example` lists them. Django doe
 - Run `uv run python manage.py collectstatic --noinput` on every deploy; WhiteNoise serves only `STATIC_ROOT`.
 - Set a request body limit on the reverse proxy (for example `client_max_body_size 12m` in nginx). Under ASGI, Django buffers the whole upload before the photo size check runs.
 - Serve with `uv run uvicorn config.asgi:application` (required for `/mcp`; `runserver` is WSGI only).
-- Back up `DJANGO_MEDIA_ROOT` together with the SQLite database and restore both from the same moment.
-- Set `DJANGO_MEDIA_ROOT` and `DJANGO_DB_NAME` to persistent paths.
+- Back up the database and `DJANGO_MEDIA_ROOT` together. With PostgreSQL, back up the database first and the media after it, so every photo row in the backup has its file.
+- Set `DJANGO_MEDIA_ROOT` (and, on SQLite, `DJANGO_DB_NAME`) to persistent paths.
 
 ### Container image
 

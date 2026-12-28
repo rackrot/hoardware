@@ -2,13 +2,14 @@
 
 ## Purpose
 
-hoardware is a Django web app (htmx for partial updates, Tailwind CSS for styling, SQLite) that tracks a hardware parts inventory, project BOMs and shopping lists, and exposes an MCP endpoint. The release workflow builds its container image from `Dockerfile` (see the README's deploy notes); the Kubernetes manifests live in `homelab/hoardware-deploy`, not here.
+hoardware is a Django web app (htmx for partial updates, Tailwind CSS for styling, SQLite; PostgreSQL in production) that tracks a hardware parts inventory, project BOMs and shopping lists, and exposes an MCP endpoint. The release workflow builds its container image from `Dockerfile` (see the README's deploy notes); the Kubernetes manifests live in `homelab/hoardware-deploy`, not here.
 
 ## Commands
 
 - Install: `uv sync --frozen`
 - Lint: `uv run ruff check && uv run ruff format --check`
 - Test: `uv run pytest -m "not e2e"`
+- Test on PostgreSQL (CI's `postgres` job): the same command with `DJANGO_DB_HOST`, `DJANGO_DB_PORT`, `DJANGO_DB_NAME`, `DJANGO_DB_USER` and `DJANGO_DB_PASSWORD` set; the user needs `CREATEDB`.
 - Build: none (the compiled Tailwind CSS `theme/static/css/dist/styles.css` is committed; `uv run python manage.py tailwind build` rebuilds it and needs `npm ci` in `theme/static_src`)
 - Django checks: `uv run python manage.py check` and `uv run python manage.py makemigrations --check --dry-run`
 - Format and autofix: `uv run ruff format && uv run ruff check --fix`

@@ -117,7 +117,10 @@ def to_tool_error(exc: Exception) -> ToolError:
         return ToolError(_validation_message(exc))
     if isinstance(exc, PermissionDenied):
         return ToolError("This token is read-only; write tools are disabled.")
-    if isinstance(exc, DatabaseError) and "locked" in str(exc):
+    # SQLite says "database is locked", PostgreSQL "canceling statement due to lock timeout".
+    if isinstance(exc, DatabaseError) and any(
+        words in str(exc) for words in ("locked", "lock timeout")
+    ):
         return ToolError(_BUSY)
     logger.error("MCP tool failed unexpectedly", exc_info=exc)
     return ToolError(_INTERNAL)

@@ -37,10 +37,20 @@ if not SECRET_KEY:
 
 ALLOWED_HOSTS = env_list("DJANGO_ALLOWED_HOSTS", ALLOWED_HOSTS)  # noqa: F821
 
-DATABASES["default"]["NAME"] = BASE_DIR / os.environ.get(  # noqa: F821
-    "DJANGO_DB_NAME",
-    DB_NAME,  # noqa: F821
-)
+# PostgreSQL when a host is given (production), otherwise the SQLite file from base.py.
+if os.environ.get("DJANGO_DB_HOST"):
+    DATABASES["default"] = {  # noqa: F821
+        "ENGINE": "config.postgresql",
+        **{
+            key: os.environ.get(f"DJANGO_DB_{key}", "")
+            for key in ("HOST", "PORT", "NAME", "USER", "PASSWORD")
+        },
+    }
+else:
+    DATABASES["default"]["NAME"] = BASE_DIR / os.environ.get(  # noqa: F821
+        "DJANGO_DB_NAME",
+        DB_NAME,  # noqa: F821
+    )
 
 HOARDWARE_BASE_URL = os.environ.get("HOARDWARE_BASE_URL", HOARDWARE_BASE_URL)  # noqa: F821
 # TLS ends at the gateway; an https base URL means browsers only ever use https.

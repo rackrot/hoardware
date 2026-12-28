@@ -277,7 +277,7 @@ def _apply(a, steps: list[_Step]) -> None:
             raise UndoConflict([f"{step.label}: {exc}"]) from exc
     tables = sorted({s.model._meta.db_table for s in steps})
     try:
-        connection.check_constraints(table_names=tables)  # SQLite defers FK checks
+        connection.check_constraints(table_names=tables)  # FK checks are deferred
     except IntegrityError as exc:
         raise UndoConflict([f"a restored row points at a missing row: {exc}"]) from exc
 
@@ -324,7 +324,7 @@ def undo(event: AuditEvent) -> AuditEvent:
     """Revert `event`; returns the new `undo` event. Raises `PermissionDenied` for a
     read-only actor, `AlreadyUndone`, or `UndoConflict`."""
     with transaction.atomic():
-        # IMMEDIATE mode holds the write lock from BEGIN, so this read and the writes below
+        # The write lock is held from BEGIN (PLAN 2.4), so this read and the writes below
         # are serialized with any competing undo.
         floor = AuditEvent.objects.aggregate(m=Max("id"))["m"] or 0
         with audit_action("undo", "") as a:
