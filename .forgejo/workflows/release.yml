@@ -206,7 +206,7 @@ jobs:
       # pins the digest, which is printed only for a signed image. The tools are pinned in mise.toml.
       - name: Trivy image scan
         if: steps.image.outputs.digest != ''
-        uses: https://git.voidrot.dev/actions/oci/scan-image@0a30a58608dec1e54d684fa67fd230df41c2b3c9 # v0.1.0
+        uses: https://git.voidrot.dev/actions/oci/scan-image@c1eed3d59bc9464d46ec3f0c6bd48eb27d0c54cc # v0.2.0
         with:
           image: git.voidrot.dev/rackrot/hoardware@${{ steps.image.outputs.digest }}
         env:
@@ -214,7 +214,7 @@ jobs:
           REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
       - name: Syft SBOM
         if: steps.image.outputs.digest != ''
-        uses: https://git.voidrot.dev/actions/oci/sbom@0a30a58608dec1e54d684fa67fd230df41c2b3c9 # v0.1.0
+        uses: https://git.voidrot.dev/actions/oci/sbom@c1eed3d59bc9464d46ec3f0c6bd48eb27d0c54cc # v0.2.0
         with:
           image: git.voidrot.dev/rackrot/hoardware@${{ steps.image.outputs.digest }}
           sbom-path: ${{ runner.temp }}/sbom.cdx.json
@@ -223,7 +223,7 @@ jobs:
           REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
       - name: Cosign sign and attest
         if: steps.image.outputs.digest != ''
-        uses: https://git.voidrot.dev/actions/oci/sign@0a30a58608dec1e54d684fa67fd230df41c2b3c9 # v0.1.0
+        uses: https://git.voidrot.dev/actions/oci/sign@c1eed3d59bc9464d46ec3f0c6bd48eb27d0c54cc # v0.2.0
         with:
           image: git.voidrot.dev/rackrot/hoardware@${{ steps.image.outputs.digest }}
           sbom-path: ${{ runner.temp }}/sbom.cdx.json
@@ -237,7 +237,7 @@ jobs:
       # private key would otherwise publish a version every re-run rejects) or one already published under it.
       - name: Verify the image is signed
         if: steps.release.outputs.tag != ''
-        uses: https://git.voidrot.dev/actions/oci/verify@0a30a58608dec1e54d684fa67fd230df41c2b3c9 # v0.1.0
+        uses: https://git.voidrot.dev/actions/oci/verify@c1eed3d59bc9464d46ec3f0c6bd48eb27d0c54cc # v0.2.0
         with:
           image: git.voidrot.dev/rackrot/hoardware@${{ steps.image.outputs.digest || steps.image.outputs.existing }}
           wait-seconds: "0"
