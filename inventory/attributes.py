@@ -73,12 +73,12 @@ def is_stored_form(definition: AttributeDefinition, value: object) -> bool:
         return False
 
 
-def validate(category: Category, raw: dict) -> dict:
+def validate(category: Category, raw: dict, *, require: bool = True) -> dict:
     """Validate raw against the category's definitions and return the cleaned dict.
 
     Unknown keys are rejected, required keys enforced, values coerced to their
     type. Blank values are treated as absent and omitted. Raises ValidationError
-    keyed by attribute key.
+    keyed by attribute key. `require=False` leaves required keys to the caller.
     """
     definitions = {d.key: d for d in category.attribute_definitions.all()}
     errors: dict[str, str] = {
@@ -88,7 +88,7 @@ def validate(category: Category, raw: dict) -> dict:
     for key, definition in definitions.items():
         value = raw.get(key)
         if _is_blank(value):
-            if definition.required:
+            if require and definition.required:
                 errors[key] = "required"
             continue
         try:

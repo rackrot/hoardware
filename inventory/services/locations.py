@@ -4,7 +4,9 @@
 rewrites the whole subtree here, in one UPDATE inside the audited transaction.
 """
 
-from django.db import transaction
+from collections.abc import Callable, Iterable
+
+from django.db import connection, transaction
 from django.db.models import Value
 from django.db.models.functions import Concat, Substr
 from django.utils import timezone
@@ -20,10 +22,53 @@ def _fresh(loc: Location) -> Location:
     return Location.objects.get(pk=loc.pk)
 
 
-def _check_depth(parent: Location | None) -> None:
+def _check_depth(parent_path: str) -> None:
     """The new row's id is unknown until insert; reserve room for 20 digits and a slash."""
-    if len(parent.path if parent else "/") + 21 > _MAX_PATH:
+    if len(parent_path) + 21 > _MAX_PATH:
         raise InvalidMove("Locations are nested too deeply.")
+
+
+def check_room(parent: Location | None, levels: int) -> None:
+    """Raise InvalidMove if `levels` new locations would not fit below `parent`.
+
+    Their ids are not known before they exist, so assume six digits each: that errs
+    towards refusing, never towards accepting what the insert would refuse.
+    """
+    path = parent.path if parent else "/"
+    for _ in range(levels):
+        _check_depth(path)
+        path += "999999/"
+
+
+def fold(text: str) -> str:
+    """Lower-case the way the database's LOWER() does, so preview and apply agree.
+
+    SQLite folds ASCII only; PostgreSQL follows the database's locale, so ask it.
+    """
+    if text.isascii():
+        return text.lower()
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT LOWER(%s)", [text])
+        return cursor.fetchone()[0]
+
+
+def match_path(
+    names: list[str], children_of: Callable[[Location | None], Iterable[Location]]
+) -> tuple[Location | None, int]:
+    """The deepest existing location along `names`, ignoring case, and its depth.
+
+    Every case variant is followed; an exact name wins a tie.
+    """
+    parents: list[Location | None] = [None]
+    depth = 0
+    for name in names:
+        wanted = fold(name)
+        matches = [c for p in parents for c in children_of(p) if fold(c.name) == wanted]
+        if not matches:
+            break
+        parents = sorted(matches, key=lambda c: c.name != name)
+        depth += 1
+    return parents[0], depth
 
 
 def _save(loc: Location) -> None:
@@ -36,7 +81,7 @@ def create_location(name: str, parent: Location | None = None) -> Location:
     with audit_action("location.create", name) as a:
         a.require_write()
         parent = _fresh(parent) if parent else None
-        _check_depth(parent)
+        _check_depth(parent.path if parent else "/")
         loc = Location(name=name, parent=parent)
         _save(loc)
         a.created(loc)
@@ -100,13 +145,12 @@ def ensure_path(names: list[str]) -> Location:
         raise ValueError("ensure_path needs at least one name")
     with audit_action("location.ensure_path", "/".join(names)) as a:
         a.require_write()
-        parent: Location | None = None
-        for name in names:
-            loc = Location.objects.filter(parent=parent, name=name).first()
-            if loc is None:
-                _check_depth(parent)
-                loc = Location(name=name, parent=parent)
-                _save(loc)
-                a.created(loc)
-            parent = loc
+        loc, found = match_path(
+            names, lambda p: Location.objects.filter(parent=p).order_by("pk")
+        )
+        for name in names[found:]:
+            _check_depth(loc.path if loc else "/")
+            loc = Location(name=name, parent=loc)
+            _save(loc)
+            a.created(loc)
         return loc

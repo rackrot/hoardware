@@ -152,10 +152,8 @@ def test_detail_shows_stock_totals_holders_and_gallery_container(
     assert response.context["row"]["low"] is True
     assert [h["line"].project for h in response.context["holders"]] == [project]
     assert 'data-testid="low-stock-flag"' in page
-    assert (
-        f'hx-get="/photos/part/{part.pk}/gallery/" '
-        'hx-trigger="load, photos-changed from:body"' in page
-    )
+    # A reload on "photos-changed" would erase the gallery's success message.
+    assert f'hx-get="/photos/part/{part.pk}/gallery/" hx-trigger="load" ' in page
 
 
 @pytest.mark.django_db
@@ -285,6 +283,19 @@ def test_edit_updates_part_and_keeps_unit_locked_once_stocked(
     part.refresh_from_db()
     assert response.status_code == 302
     assert (part.name, part.unit, part.notes) == ("New", "count", "hi")
+
+
+@pytest.mark.django_db
+def test_notes_too_long_for_a_csv_cell_are_refused(client_logged_in: Client) -> None:
+    part = stocked_part(3, name="Old", unit="count")
+
+    response = client_logged_in.post(
+        reverse("inventory:part_edit", args=[part.pk]),
+        {"name": "Old", "unit": "count", "notes": "x" * 10_001},
+    )
+
+    part.refresh_from_db()
+    assert response.status_code != 302 and part.notes == ""
 
 
 # --- stock forms -------------------------------------------------------------

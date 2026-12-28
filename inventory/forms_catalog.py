@@ -7,6 +7,7 @@ from django.core.exceptions import ValidationError
 from django.forms.models import ModelChoiceIterator
 
 from inventory import attributes as attribute_rules
+from inventory.csvio import MAX_CELL_CHARS
 from inventory.labels import location_paths
 from inventory.models import AttributeDefinition, Category, Location, PartType
 from inventory.services.catalog import CatalogError
@@ -101,7 +102,11 @@ class PartTypeForm(CatalogForm):
         label="Price per unit",
     )
     supplier_url = forms.URLField(required=False, max_length=500, assume_scheme="https")
-    notes = forms.CharField(required=False, widget=forms.Textarea(attrs={"rows": 3}))
+    notes = forms.CharField(
+        required=False,
+        max_length=MAX_CELL_CHARS,  # longer notes could not be imported again
+        widget=forms.Textarea(attrs={"rows": 3}),
+    )
 
     def __init__(
         self,
