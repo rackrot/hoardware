@@ -102,7 +102,11 @@ def ensure_path(names: list[str]) -> Location:
         a.require_write()
         parent: Location | None = None
         for name in names:
-            loc = Location.objects.filter(parent=parent, name=name).first()
+            siblings = Location.objects.filter(parent=parent)
+            loc = (
+                siblings.filter(name=name).first()
+                or siblings.filter(name__iexact=name).first()
+            )
             if loc is None:
                 _check_depth(parent)
                 loc = Location(name=name, parent=parent)

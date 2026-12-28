@@ -623,6 +623,13 @@ def test_changing_rows_are_capped_but_unchanged_rows_are_not(db, monkeypatch):
     assert csvio.plan_import(ok, "parts").ok
 
 
+def test_stock_import_reuses_locations_that_differ_only_in_case(shop):
+    before = Location.objects.count()
+    row = ["Fasteners", "Wire", "shop > shelf 2 > BIN A3", "1"]
+    run("stock", to_bytes([csvio.STOCK_COLUMNS[:4], row]))
+    assert Location.objects.count() == before
+
+
 def test_non_ascii_names_are_matched_the_way_the_database_lowers_them(db):
     """PostgreSQL's LOWER() folds "Ü" (SQLite's does not), and the plan must agree with it."""
     catalog.create_part_type(catalog.create_category("Übrig"), "Écrou", "count", {})
