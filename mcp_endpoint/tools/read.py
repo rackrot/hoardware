@@ -291,7 +291,7 @@ def check_project_availability(project_id: Id) -> dict:
     lines = project_lines(project)
     rows = shopping.build(project)
     return {
-        "project": project_dict(project),
+        "project": project_dict(project, _short_lines(project)),
         "can_complete": not any(s.shortfall for s in availability.check(project)),
         "lines": lines,
         "to_buy": [_to_buy(r) for r in rows],

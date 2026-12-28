@@ -872,3 +872,11 @@ def test_adjust_stock_tracked_item_by_location_asks_for_the_item(change) -> None
 
     assert "stock_item_id" in message
     assert counters(part) == (500, 0)
+
+
+def test_check_project_availability_reports_short_lines() -> None:
+    project = planned((stocked(3), 10))
+
+    check = call("check_project_availability", project_id=project.pk)
+
+    assert check["project"]["short_lines"] == 1
