@@ -434,11 +434,11 @@ Verify: `uv run pytest inventory/tests/test_csvio.py inventory/tests/test_views_
 Owns: `inventory/labels.py`, `inventory/views_labels.py`, `inventory/urls_labels.py`, `inventory/templates/inventory/labels/*`, `inventory/static/inventory/scan.js`, `inventory/tests/test_labels.py`. Depends on S5, S6.
 
 Steps:
-1. Write `labels.py`: `qr_svg(url) -> str` using `segno` (`segno.make(url, error="m").svg_inline(scale=4)`), `scan_url(request, code)` = `settings.HOARDWARE_BASE_URL or request.build_absolute_uri("/")` + `s/<code>/`.
+1. Write `labels.py`: `qr_svg(url) -> str` using `segno` (`segno.make(url, error="m").svg_inline(scale=4, omitsize=True)`), `scan_url(request, code)` = `settings.HOARDWARE_BASE_URL or request.build_absolute_uri("/")` + `s/<code>/`.
 2. Write `/s/<code>/` resolver: prefix `P` redirects to the part page, `L` to the location page, `I` to the stock item page (which is the part page anchored to the instance); unknown code 404. The target pages already offer receive/adjust forms (S8), so scanning needs no separate adjust UI.
 3. Write `/labels/` printable sheet: query `?kind=location|part|item&ids=1,2,3` (cap 200) renders a CSS grid of labels (QR SVG, name, location path) with `@media print` page breaks and a "print" button (`window.print()`); with no ids it shows a picker listing locations and parts.
 4. Write `/scan/` page: `scan.js` uses `BarcodeDetector` + `getUserMedia` when available and otherwise shows a text input; on a code containing `/s/<code>/` it navigates there. Document in README that phone cameras can open the URL directly.
-5. Tests: resolver redirects for each prefix, unknown 404, anonymous redirected to login; `qr_svg(url)` returns an `<svg` string and equals `segno.make(url, error="m").svg_inline(scale=4)` for the same URL; labels page requires login, caps ids at 200 and ignores ids that do not exist.
+5. Tests: resolver redirects for each prefix, unknown 404, anonymous redirected to login; `qr_svg(url)` returns an `<svg` string and equals `segno.make(url, error="m").svg_inline(scale=4, omitsize=True)` for the same URL; labels page requires login, caps ids at 200 and ignores ids that do not exist.
 
 Verify: `uv run pytest inventory/tests/test_labels.py`.
 

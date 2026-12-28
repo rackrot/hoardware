@@ -18,7 +18,8 @@ def is_valid_code(code: str) -> bool:
 
 
 def qr_svg(url: str) -> str:
-    return segno.make(url, error="m").svg_inline(scale=4)
+    # omitsize: emit a viewBox so the label's CSS size scales the code instead of cropping it.
+    return segno.make(url, error="m").svg_inline(scale=4, omitsize=True)
 
 
 def scan_url(request: HttpRequest, code: str) -> str:
