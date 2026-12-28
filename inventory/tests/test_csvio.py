@@ -630,6 +630,18 @@ def test_stock_import_reuses_locations_that_differ_only_in_case(shop):
     assert Location.objects.count() == before
 
 
+def test_untouched_export_imports_after_adding_a_required_attribute(shop):
+    catalog.add_attribute(
+        shop["bolt"].category, "volt", "Volt", "integer", required=True
+    )
+    data = exported(csvio.export_parts())
+    plan = csvio.plan_import(data, "parts")
+    assert plan.ok and plan.changes == 0, plan.rows
+    # An actual change to such a part still needs the required value.
+    edited = data.replace(b"zinc", b"brass")
+    assert "volt: required" in csvio.plan_import(edited, "parts").errors[0].text
+
+
 def test_non_ascii_names_are_matched_the_way_the_database_lowers_them(db):
     """PostgreSQL's LOWER() folds "Ü" (SQLite's does not), and the plan must agree with it."""
     catalog.create_part_type(catalog.create_category("Übrig"), "Écrou", "count", {})

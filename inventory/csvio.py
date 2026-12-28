@@ -519,7 +519,7 @@ def _plan_part(
     cleaned: dict = {}
     if category:
         try:
-            cleaned = attribute_rules.validate(category, raw)
+            cleaned = attribute_rules.validate(category, raw, require=False)
         except ValidationError as exc:
             problems.extend(
                 f"attribute {k}: {' '.join(msgs)}"
@@ -534,20 +534,25 @@ def _plan_part(
     plan.new_attributes.update((_ci(category_name), k) for k in new_keys)
     attributes = {**raw, **{k: cells[k] for k in new_keys}}
 
+    changes, set_attributes = {}, True
+    if part is not None:
+        changes = {f: v for f, v in stated.items() if getattr(part, f) != v}
+        if ("unit" in changes or "tracked_individually" in changes) and (
+            part.pk in db.stocked_parts
+        ):
+            raise ValueError("unit and tracking cannot change once stock exists")
+        set_attributes = bool(new_keys) or cleaned != _visible_attributes(part, defs)
+        if not changes and not set_attributes:
+            return "unchanged", f"{name} already matches"
+    # Only for rows that write: an untouched export must still import.
+    if missing := [k for k, d in defs.items() if d.required and k not in cleaned]:
+        raise ValueError("; ".join(f"attribute {k}: required" for k in missing))
+
     if part is None:
         plan.ops.append(
             PartOp(line, category_name, name, None, new_keys, attributes, stated, True)
         )
         return "create", f"New part {name} in {category_name}"
-
-    changes = {f: v for f, v in stated.items() if getattr(part, f) != v}
-    if ("unit" in changes or "tracked_individually" in changes) and (
-        part.pk in db.stocked_parts
-    ):
-        raise ValueError("unit and tracking cannot change once stock exists")
-    set_attributes = bool(new_keys) or cleaned != _visible_attributes(part, defs)
-    if not changes and not set_attributes:
-        return "unchanged", f"{name} already matches"
     plan.ops.append(
         PartOp(
             line, category_name, name, part.pk, new_keys, attributes, changes,
