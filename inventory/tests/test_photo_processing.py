@@ -68,6 +68,11 @@ def test_alpha_is_kept() -> None:
     assert "A" in out.getbands()
 
 
+def test_16_bit_greyscale_png_keeps_its_grey() -> None:
+    out = reopen(process(image_bytes("PNG", mode="I;16", color=0x6000)).full)
+    assert abs(out.convert("L").getpixel((0, 0)) - 0x60) <= 2
+
+
 def animated(fmt: str) -> bytes:
     frames = [Image.new("RGB", (10, 10), c) for c in ("red", "blue")]
     buf = io.BytesIO()
