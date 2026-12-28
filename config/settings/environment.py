@@ -92,6 +92,7 @@ init_sentry(
     release=SENTRY_RELEASE,
     traces_sample_rate=float(os.environ.get("SENTRY_TRACES_SAMPLE_RATE", "0.1")),
 )
+
 # Debug toolbar is a dev-only dependency; enable it only when installed.
 if DEBUG and importlib.util.find_spec("debug_toolbar"):
     INSTALLED_APPS.append("debug_toolbar")  # noqa: F821
