@@ -524,4 +524,5 @@ def test_serial_or_note_survives_a_second_receive_and_a_move() -> None:
     assert refreshed(lot).label == ""
     assert stock.move(moved, here, 5).label == "batch 1; batch 2"
     stock.set_quantity(refreshed(moved), 0)
-    assert stock.receive(part, there, 1, label="batch 3").label == "batch 3"
+    refilled = stock.receive(part, there, 1, label="batch 3")
+    assert refilled.label == "batch 1; batch 2; batch 3"

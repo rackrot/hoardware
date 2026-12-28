@@ -105,13 +105,9 @@ def _lot(part_id: int, location_id: int) -> StockItem | None:
 
 
 def _add_label(item: StockItem, label: str) -> None:
-    """Keep the serial or note of stock joining a lot, next to the notes already there.
-
-    An emptied lot's notes belonged to stock that is gone, so a new one replaces them.
-    """
-    old = item.label if item.quantity else ""
-    if label and label not in old.split("; "):
-        item.label = f"{old}; {label}" if old else label
+    """Keep the serial or note of stock joining a lot, next to the notes already there."""
+    if label and label not in item.label.split("; "):
+        item.label = f"{item.label}; {label}" if item.label else label
         item.save(update_fields=["label", "updated_at"])
 
 
