@@ -9,7 +9,7 @@
   <a href="{% url 'inventory:part_edit' part.pk %}" data-testid="part-edit-link" class="inline-flex min-h-11 items-center rounded border border-stone-500 px-4 py-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-700">Edit</a>
 </div>
 
-<div data-testid="gallery" hx-get="/photos/part/{{ part.pk }}/gallery/" hx-trigger="load, photos-changed from:body" class="mt-4"></div>
+<div data-testid="gallery" hx-get="/photos/part/{{ part.pk }}/gallery/" hx-trigger="load" class="mt-4"></div>
 
 <dl class="mt-4 grid max-w-xl grid-cols-[max-content_1fr] gap-x-4 gap-y-1" data-testid="part-attributes">
   {% for label, value in attributes %}

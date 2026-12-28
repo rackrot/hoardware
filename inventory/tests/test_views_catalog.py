@@ -152,10 +152,8 @@ def test_detail_shows_stock_totals_holders_and_gallery_container(
     assert response.context["row"]["low"] is True
     assert [h["line"].project for h in response.context["holders"]] == [project]
     assert 'data-testid="low-stock-flag"' in page
-    assert (
-        f'hx-get="/photos/part/{part.pk}/gallery/" '
-        'hx-trigger="load, photos-changed from:body"' in page
-    )
+    # A reload on "photos-changed" would erase the gallery's success message.
+    assert f'hx-get="/photos/part/{part.pk}/gallery/" hx-trigger="load" ' in page
 
 
 @pytest.mark.django_db
