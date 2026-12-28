@@ -81,6 +81,12 @@ def test_multi_picture_jpeg_keeps_the_first_picture() -> None:
     assert r > 150 and b < 80
 
 
+def test_16_bit_transparency_key_does_not_hit_other_greys() -> None:
+    # The key 0x0060 must not make the pixels of value 0x6000 (8-bit 0x60) transparent.
+    data = image_bytes("PNG", mode="I;16", color=0x6000, transparency=0x60)
+    assert reopen(process(data).full).convert("RGBA").getpixel((0, 0))[3] == 255
+
+
 def animated(fmt: str) -> bytes:
     frames = [Image.new("RGB", (10, 10), c) for c in ("red", "blue")]
     buf = io.BytesIO()

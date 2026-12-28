@@ -64,6 +64,7 @@ def process(data: bytes) -> ProcessedPhoto:
             ImageOps.exif_transpose(img, in_place=True)
             if img.mode.startswith("I"):  # 16-bit grey: convert() clips it to white
                 img = img.point(lambda v: v * (1 / 256)).convert("L")
+                img.info.pop("transparency", None)  # a 16-bit key, meaningless now
             target = (
                 "RGBA" if "A" in img.getbands() or "transparency" in img.info else "RGB"
             )

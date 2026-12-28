@@ -18,7 +18,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
 
 from django.core.exceptions import ValidationError
-from django.db import IntegrityError, connection, models, transaction
+from django.db import IntegrityError, models, transaction
 from django.db.models.functions import Lower
 
 from audit.context import actor, use_actor
@@ -33,6 +33,7 @@ from inventory.models import (
     StockItem,
 )
 from inventory.services import catalog, locations, stock
+from inventory.services.locations import fold as _ci
 from inventory.units import MAX_QUANTITY, SCALE, format_quantity, parse_quantity
 from projects.models import ProjectLine
 
@@ -147,18 +148,6 @@ class ImportPlan:
 
 # ---------------------------------------------------------------------------
 # Export
-
-
-def _ci(text: str) -> str:
-    """Lower-case the way the database's LOWER() does, so plan and database agree.
-
-    SQLite folds ASCII only; PostgreSQL follows the database's locale, so ask it.
-    """
-    if text.isascii():
-        return text.lower()
-    with connection.cursor() as cursor:
-        cursor.execute("SELECT LOWER(%s)", [text])
-        return cursor.fetchone()[0]
 
 
 def _is_escaped(text: str) -> bool:
@@ -580,6 +569,7 @@ class _StockState:
     names_of: Callable[[Location], list[str]]
     lots: set[tuple[int, tuple[str, ...]]]  # (part id, folded path) with a bulk lot
     on_hand: dict[int, int]  # running on_hand per part
+    children: dict[int | None, list[Location]]  # by parent id
     seen_codes: dict[str, int] = field(default_factory=dict)
 
     @classmethod
@@ -596,7 +586,20 @@ class _StockState:
             for i in StockItem.objects.filter(code__in=codes).select_related("location")
         }
         on_hand = {p.pk: p.on_hand for p in db.parts.values()}
-        return cls(items, names_of, lots, on_hand)
+        children: dict[int | None, list[Location]] = {}
+        for loc in Location.objects.order_by("pk"):
+            children.setdefault(loc.parent_id, []).append(loc)
+        return cls(items, names_of, lots, on_hand, children)
+
+    def check_depth(self, path: list[str]) -> None:
+        """Refuse in the preview what `locations.ensure_path` would refuse on confirm."""
+        parent, found = locations.match_path(
+            path, lambda p: self.children.get(p.pk if p else None, [])
+        )
+        try:
+            locations.check_room(parent, len(path) - found)
+        except catalog.InvalidMove as exc:
+            raise ValueError(f"location_path: {exc}") from None
 
 
 def _plan_stock(
@@ -648,6 +651,7 @@ def _plan_stock(
                     "file): add the code column from an export, or adjust stock in the UI"
                 )
             state.lots.add(lot)
+        state.check_depth(path)
         state.on_hand[part.pk] += quantity
         plan.ops.append(
             StockOp(line, part.pk, quantity, None, path, row.get("label") or "")

@@ -649,6 +649,32 @@ def test_stock_export_of_a_deep_location_tree_imports_again(shop):
     assert plan.ok and plan.changes == 0, plan.rows
 
 
+def test_stock_import_never_adds_to_a_lot_the_preview_called_new(shop):
+    stock.receive(shop["bolt"], locations.ensure_path(["ς"]), 1)  # final sigma
+    row = ["Fasteners", "Bolt M3", "Σ", "2"]  # capital sigma
+    run("stock", to_bytes([csvio.STOCK_COLUMNS[:4], row]))
+    assert StockItem.objects.get(location__name="ς").quantity == 1
+
+
+def test_stock_import_finds_the_case_variant_that_holds_the_child(shop):
+    locations.ensure_path(["Bench"])
+    lower = locations.create_location("bench")
+    locations.create_location("Spare", lower)
+    before = Location.objects.count()
+    row = ["Fasteners", "Wire", "BENCH > Spare", "1"]
+    run("stock", to_bytes([csvio.STOCK_COLUMNS[:4], row]))
+    assert Location.objects.count() == before
+
+
+def test_stock_preview_flags_a_path_too_deep_to_store(shop):
+    def rows(depth):
+        path = " > ".join(["x"] * depth)
+        return to_bytes([csvio.STOCK_COLUMNS[:4], ["Fasteners", "Wire", path, "1"]])
+
+    assert "too deeply" in csvio.plan_import(rows(150), "stock").errors[0].text
+    run("stock", rows(30))  # what the preview accepts, confirm can store
+
+
 def test_non_ascii_names_are_matched_the_way_the_database_lowers_them(db):
     """PostgreSQL's LOWER() folds "Ü" (SQLite's does not), and the plan must agree with it."""
     catalog.create_part_type(catalog.create_category("Übrig"), "Écrou", "count", {})
