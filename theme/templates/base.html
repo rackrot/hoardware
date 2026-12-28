@@ -6,7 +6,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{% block title %}hoardware{% endblock %}</title>
     {# htmx 2 discards 4xx/5xx by default. Swap the error statuses our views return (validation 422, conflict 409, forbidden 403, busy 503) so users see the message. #}
-    <meta name="htmx-config" content='{"responseHandling":[{"code":"204","swap":false},{"code":"[23]..","swap":true},{"code":"(409|422|403|503)","swap":true,"error":false},{"code":"[45]..","swap":false,"error":true}]}'>
+    <meta name="htmx-config" content='{"refreshOnHistoryMiss":true,"responseHandling":[{"code":"204","swap":false},{"code":"[23]..","swap":true},{"code":"(409|422|403|503)","swap":true,"error":false},{"code":"[45]..","swap":false,"error":true}]}'>
     {% tailwind_css %}
     <script src="{% static 'core/htmx-2.0.11.min.js' %}" defer></script>
 </head>
