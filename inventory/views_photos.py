@@ -41,10 +41,8 @@ def _etag(request, pk: int, variant: str = "full") -> str | None:
 
 def _primary_photo(part_id: int) -> PartPhoto | None:
     return (
-        PartPhoto.objects.filter(
-            part_type_id=part_id, removed_at__isnull=True, is_primary=True
-        )
-        .order_by("position", "id")
+        PartPhoto.objects.filter(part_type_id=part_id, removed_at__isnull=True)
+        .order_by("-is_primary", "position", "id")
         .first()
     )
 

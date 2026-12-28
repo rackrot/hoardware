@@ -10,17 +10,25 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from django.apps import apps
+from django.conf import settings
 from django.contrib.admin.utils import NestedObjects
 from django.core.exceptions import SuspiciousOperation, ValidationError
 from django.core.files.storage import default_storage
 from django.db import IntegrityError, connection, models, transaction
-from django.db.models import F, Max, ProtectedError, RestrictedError
+from django.db.models import F, Max, ProtectedError, Q, RestrictedError
 from django.db.models.fields.files import FileField
 from django.utils import timezone
 
 from audit.models import AuditChange, AuditEvent
 from audit.recorder import audit_action, snapshot
-from inventory.models import PartType, StockItem
+from inventory import attributes as attribute_rules
+from inventory.models import (
+    AttributeDefinition,
+    Location,
+    PartPhoto,
+    PartType,
+    StockItem,
+)
 from inventory.services.stock import HOLDING_STATUSES, recompute
 from projects.models import Project, ProjectLine
 
@@ -320,6 +328,62 @@ def _stock_drift(steps: list[_Step]) -> list[str]:
     return problems
 
 
+def _broken_rules(steps: list[_Step]) -> dict[tuple, str]:
+    """Service rules currently broken around the rows in `steps`, keyed by the offence.
+
+    Evaluated before and after applying, so that only what the undo introduces counts.
+    """
+    part_ids: set[int] = set()
+    category_ids: set[int] = set()
+    photo_part_ids: set[int] = set()
+    for step in steps:
+        match step.obj:
+            case PartType() if step.kind != "delete":
+                part_ids.add(step.obj.pk)
+            case AttributeDefinition() if step.kind != "delete":
+                category_ids.add(step.obj.category_id)
+            case PartPhoto():
+                photo_part_ids.add(step.obj.part_type_id)
+    broken: dict[tuple, str] = {}
+    parts = PartType.objects.filter(
+        Q(pk__in=part_ids) | Q(category_id__in=category_ids)
+    )
+    for part in parts.prefetch_related("category__attribute_definitions"):
+        for defn in part.category.attribute_definitions.all():
+            value = part.attributes.get(defn.key)
+            if value is not None and not attribute_rules.is_stored_form(defn, value):
+                broken["attribute", part.pk, defn.key, repr(value)] = (
+                    f"{part.name}: {value!r} would not be a valid {defn.label}"
+                )
+    for part in PartType.objects.filter(pk__in=photo_part_ids):
+        live = part.photos.filter(removed_at__isnull=True).count()
+        for n in range(settings.HOARDWARE_PHOTO_MAX_PER_PART, live):
+            broken["photo", part.pk, n] = (
+                f"{part.name}: it would exceed the photo limit"
+            )
+    if any(isinstance(step.obj, Location) for step in steps):
+        # `Location.path` is trusted by the tree and the move form; a path that matches
+        # its parent's also rules out a parent cycle.
+        for loc in Location.objects.select_related("parent"):
+            parent_path = loc.parent.path if loc.parent else "/"
+            if loc.path != f"{parent_path}{loc.pk}/":
+                broken["location", loc.pk, loc.parent_id, loc.path, parent_path] = (
+                    f"{loc.name}: the location tree changed after this event"
+                )
+    return broken
+
+
+def _newly_locked(steps: list[_Step]) -> list[str]:
+    """A rule about the change itself, not the resulting rows (catalog's locked fields)."""
+    return [
+        f"{step.obj.name}: unit and tracking are locked once stock exists"
+        for step in steps
+        if isinstance(step.obj, PartType)
+        and step.values.keys() & {"unit", "tracked_individually"}
+        and StockItem.objects.filter(part_type_id=step.obj.pk).exists()
+    ]
+
+
 def undo(event: AuditEvent) -> AuditEvent:
     """Revert `event`; returns the new `undo` event. Raises `PermissionDenied` for a
     read-only actor, `AlreadyUndone`, or `UndoConflict`."""
@@ -334,9 +398,16 @@ def undo(event: AuditEvent) -> AuditEvent:
                 raise AlreadyUndone(f"event {event.pk} was already undone")
             steps = _plan(event)
             a.summary = f"Undid {event.action}: {event.summary}".strip()[:500]
+            broken_before = _broken_rules(steps)
             _apply(a, steps)
-            if drift := _stock_drift(steps):
-                raise UndoConflict(drift)
+            problems = _stock_drift(steps) + _newly_locked(steps)
+            problems += [
+                message
+                for key, message in _broken_rules(steps).items()
+                if key not in broken_before
+            ]
+            if problems:
+                raise UndoConflict(problems)
         undo_event = AuditEvent.objects.filter(id__gt=floor).order_by("id").first()
         if undo_event is None:
             raise UndoConflict(["undoing this event would change nothing"])
