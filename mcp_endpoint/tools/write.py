@@ -165,8 +165,8 @@ def adjust_stock(
     # No row yet: only receiving creates one.
     if location is None:
         raise ToolError("This part has no stock yet; give location_id to receive it.")
-    if set_to is not None and part.tracked_individually:
-        raise ToolError("Give stock_item_id to recount a tracked item.")
+    if part.tracked_individually and (set_to is not None or amount <= 0):
+        raise ToolError("Give stock_item_id to remove from or recount a tracked item.")
     if amount <= 0:
         raise ToolError(
             "There is no matching stock row to remove from or recount; "

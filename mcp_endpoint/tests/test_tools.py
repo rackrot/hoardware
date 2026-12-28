@@ -858,3 +858,17 @@ def test_adjust_stock_ignores_emptied_rows_when_picking_the_target() -> None:
 
     lot.refresh_from_db()
     assert lot.quantity == 3
+
+
+@pytest.mark.parametrize("change", [{"delta": "-10"}, {"set_to": "10"}])
+def test_adjust_stock_tracked_item_by_location_asks_for_the_item(change) -> None:
+    part = make_part(tracked_individually=True)
+    place = make_location()
+    stock.receive(part, place, 500)
+
+    message = tool_error(
+        "adjust_stock", part_id=part.pk, location_id=place.pk, **change
+    )
+
+    assert "stock_item_id" in message
+    assert counters(part) == (500, 0)
