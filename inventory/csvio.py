@@ -42,7 +42,6 @@ MAX_CHANGES = 2000  # rows that create or update; bounds the one write transacti
 MAX_COLUMNS = 100
 MAX_CELL_CHARS = 10_000
 MAX_ERRORS = 200  # per-row errors collected before the plan stops looking
-MAX_PATH_DEPTH = 10  # Location.path is 255 characters; a segment needs up to 21
 PATH_SEPARATOR = ">"
 DELIMITERS = ",;\t"
 
@@ -567,8 +566,6 @@ def _split_path(text: str) -> list[str]:
     names = [n.strip() for n in text.split(PATH_SEPARATOR)]
     if not all(names):
         raise ValueError("location_path has an empty name")
-    if len(names) > MAX_PATH_DEPTH:
-        raise ValueError(f"location_path is nested more than {MAX_PATH_DEPTH} deep")
     for name in names:
         if message := _field_error(Location, "name", name):
             raise ValueError(f"location_path {message}")

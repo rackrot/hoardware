@@ -444,7 +444,7 @@ def test_stock_rows_need_known_parts_and_sane_paths(shop):
         ["Fasteners", "Bolt M3", "Shop >  > Bin", "1", "", ""],
         ["Fasteners", "Bolt M3", "Shop", "1.5", "", ""],
         ["Fasteners", "Bolt M3", "Shop", "0", "", ""],
-        ["Fasteners", "Bolt M3", " > ".join(["x"] * 11), "1", "", ""],
+        ["Fasteners", "Bolt M3", "x" * 101, "1", "", ""],
         ["Fasteners", "Bolt M3", "Shop", "1", "", "ZZZ"],
         ["Fasteners", "Bolt M3", "Shop", "1", "", "ZZZ"],
     ]
@@ -640,6 +640,13 @@ def test_untouched_export_imports_after_adding_a_required_attribute(shop):
     # An actual change to such a part still needs the required value.
     edited = data.replace(b"zinc", b"brass")
     assert "volt: required" in csvio.plan_import(edited, "parts").errors[0].text
+
+
+def test_stock_export_of_a_deep_location_tree_imports_again(shop):
+    deep = locations.ensure_path([f"L{i}" for i in range(12)])
+    stock.receive(shop["bolt"], deep, 1)
+    plan = csvio.plan_import(exported(csvio.export_stock()), "stock")
+    assert plan.ok and plan.changes == 0, plan.rows
 
 
 def test_non_ascii_names_are_matched_the_way_the_database_lowers_them(db):
