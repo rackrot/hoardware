@@ -21,6 +21,12 @@ base=$(git symbolic-ref --short HEAD)
 branch=promote/$tag
 pin=$tag@$digest
 
+# A re-run of an older release must not roll the deployment back.
+pinned=$(sed -n "\#- name: $image\$#{n;s#.*newTag: \([^@]*\).*#\1#p}" kustomization.yaml)
+if [[ $pinned != "$tag" && $(printf '%s\n' "$pinned" "$tag" | sort -V | tail -n1) == "$pinned" ]]; then
+  echo "$base already pins the newer $pinned; not going back to $tag."
+  exit 0
+fi
 # The newTag line right under the image's name; the rest of the file, comments included, stays as it is.
 sed -i "\#- name: $image\$#{n;s#newTag: .*#newTag: $pin#}" kustomization.yaml
 grep -qF "newTag: $pin" kustomization.yaml || { echo "No newTag for $image in kustomization.yaml." >&2; exit 1; }
