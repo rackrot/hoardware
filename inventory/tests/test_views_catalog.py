@@ -726,3 +726,15 @@ def test_anonymous_cannot_write_stock(client: Client) -> None:
 
     assert response.headers["HX-Redirect"] == "/accounts/login/"
     assert not StockItem.objects.exists()
+
+
+def test_part_edit_shows_a_round_price_in_plain_notation(
+    client_logged_in: Client,
+) -> None:
+    part = make_part(price_micros=2500_000_000)
+
+    response = client_logged_in.get(reverse("inventory:part_edit", args=[part.pk]))
+
+    assert response.context["form"]["price"].value() == "2500"
+
+
