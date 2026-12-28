@@ -3,7 +3,7 @@ import re
 import pytest
 from django.core.exceptions import ValidationError
 
-from inventory.models import Location, make_code
+from inventory.models import Category, Location, PartType, make_code
 from inventory.tests.factories import make_location, make_part, make_stock
 
 CODE = r"{prefix}[A-Z2-7]{{8}}"
@@ -72,3 +72,20 @@ def test_supplier_url_allows_only_http_and_https(db, url):
 @pytest.mark.parametrize("url", ["http://example.com/x", "https://example.com/x"])
 def test_supplier_url_accepts_http_and_https(db, url):
     make_part(supplier_url=url).full_clean(exclude=["category"], validate_unique=False)
+
+
+def test_duplicate_names_are_refused_without_naming_the_constraint(db):
+    part = make_part(name="Resistor")
+    make_location("Shelf")
+    duplicates = [
+        Category(name=part.category.name.upper()),
+        PartType(category=part.category, name="resistor", unit=part.unit),
+        Location(name="Shelf"),
+    ]
+
+    for duplicate in duplicates:
+        with pytest.raises(ValidationError) as refused:
+            duplicate.validate_constraints()
+
+        (message,) = refused.value.messages
+        assert "already" in message and "_unique" not in message

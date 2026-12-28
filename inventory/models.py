@@ -48,7 +48,11 @@ class Category(TimeStampedModel):
         verbose_name_plural = "categories"
         ordering = [Lower("name")]
         constraints = [
-            models.UniqueConstraint(Lower("name"), name="category_name_ci_unique"),
+            models.UniqueConstraint(
+                Lower("name"),
+                name="category_name_ci_unique",
+                violation_error_message="A category with this name already exists.",
+            ),
         ]
 
     def __str__(self) -> str:
@@ -124,7 +128,10 @@ class PartType(TimeStampedModel):
         ordering = [Lower("name"), "id"]
         constraints = [
             models.UniqueConstraint(
-                Lower("name"), "category", name="parttype_category_name_ci_unique"
+                Lower("name"),
+                "category",
+                name="parttype_category_name_ci_unique",
+                violation_error_message="This category already has a part with this name.",
             ),
             models.CheckConstraint(
                 condition=Q(on_hand__gte=0), name="parttype_on_hand_gte_0"
@@ -214,6 +221,7 @@ class Location(TimeStampedModel):
                 fields=["name"],
                 condition=Q(parent__isnull=True),
                 name="location_root_name_unique",
+                violation_error_message="A top-level location with this name already exists.",
             ),
         ]
 
