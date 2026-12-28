@@ -287,6 +287,19 @@ def test_edit_updates_part_and_keeps_unit_locked_once_stocked(
     assert (part.name, part.unit, part.notes) == ("New", "count", "hi")
 
 
+@pytest.mark.django_db
+def test_notes_too_long_for_a_csv_cell_are_refused(client_logged_in: Client) -> None:
+    part = stocked_part(3, name="Old", unit="count")
+
+    response = client_logged_in.post(
+        reverse("inventory:part_edit", args=[part.pk]),
+        {"name": "Old", "unit": "count", "notes": "x" * 10_001},
+    )
+
+    part.refresh_from_db()
+    assert response.status_code != 302 and part.notes == ""
+
+
 # --- stock forms -------------------------------------------------------------
 
 
