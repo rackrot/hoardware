@@ -2,6 +2,7 @@ import pytest
 from django.test import Client
 from django.urls import reverse
 
+from inventory.filters import PartTypeFilter
 from inventory.models import Location, PartType, StockItem
 from inventory.services import locations as location_service
 from inventory.services import stock
@@ -345,3 +346,27 @@ def test_detail_create_error_keeps_typed_value(client_logged_in) -> None:
     )
     assert response.status_code == 400
     assert response.context["forms"]["create"].data["name"] == "Dup"
+
+
+def test_emptied_stock_rows_are_hidden(client_logged_in) -> None:
+    part, spools = make_part(), make_part(tracked_individually=True)
+    src = location_service.create_location("Src")
+    dst = location_service.create_location("Dst")
+    lot = stock.receive(part, src, 5)
+    spool = stock.receive(spools, src, 5)
+    stock.set_quantity(lot, 0)
+    stock.set_quantity(spool, 0)
+
+    tree = client_logged_in.get(url("location_tree")).context["roots"]
+    assert {(n["part_count"], n["row_count"]) for n in tree} == {(0, 0)}
+    assert client_logged_in.get(url("location_detail", src.pk)).context["lots"] == []
+    # An empty tracked item can still be moved; an empty lot cannot.
+    move_here = client_logged_in.get(url("location_detail", dst.pk))
+    assert [c["item"] for c in move_here.context["candidates"]] == [spool]
+    assert not PartTypeFilter({"location": src.pk}).qs.exists()
+
+    detail = client_logged_in.get(reverse("inventory:part_detail", args=[part.pk]))
+    assert detail.context["items"] == []
+    # An emptied row can still be recounted.
+    assert list(detail.context["set_form"].fields["item"].queryset) == [lot]
+    assert tid(detail, "set-form")

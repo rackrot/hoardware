@@ -125,6 +125,7 @@ def _stock_context(
             ),
         }
         for item in rows
+        if item.quantity
     ]
     holders = [
         {"line": line, "reserved": _qty(line.reserved, part)}
@@ -143,6 +144,7 @@ def _stock_context(
             if defn.key in part.attributes
         ],
         "items": items,
+        "has_rows": bool(rows),  # emptied rows can still be adjusted or recounted
         "holders": holders,
         **{
             key: forms.get(key) or cls(part, prefix=kind, initial=_posted(kind, posted))
