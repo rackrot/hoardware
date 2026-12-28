@@ -508,3 +508,20 @@ def test_random_operations_keep_counters_consistent() -> None:
 
     assert succeeded > 20 and refused > 5  # both outcomes were actually exercised
     verify()
+
+
+def test_serial_or_note_survives_a_second_receive_and_a_move() -> None:
+    part = make_part()
+    here, there = make_location(), make_location()
+    stock.receive(part, here, 5)
+    stock.receive(part, here, 5, label="batch 1")
+    lot = stock.receive(part, here, 5, label="batch 2")
+    assert lot.label == "batch 1; batch 2"
+
+    moved = stock.move(lot, there)
+
+    assert moved.label == "batch 1; batch 2"
+    assert refreshed(lot).label == ""
+    assert stock.move(moved, here, 5).label == "batch 1; batch 2"
+    stock.set_quantity(refreshed(moved), 0)
+    assert stock.receive(part, there, 1, label="batch 3").label == "batch 3"
