@@ -80,7 +80,12 @@ def test_qr_svg_matches_segno() -> None:
     url = "http://testserver/s/PABCDEF23/"
     svg = qr_svg(url)
     assert svg.startswith("<svg")
-    assert svg == segno.make(url, error="m").svg_inline(scale=4)
+    assert svg == segno.make(url, error="m").svg_inline(scale=4, omitsize=True)
+
+
+def test_qr_svg_scales_to_the_printed_box() -> None:
+    # Without a viewBox the CSS size on the label sheet crops a long URL's code.
+    assert "viewBox=" in qr_svg("https://hoardware.homelab.monster/s/PABCDEF23/")
 
 
 def test_sheet_encodes_scan_url_per_code(client_logged_in, settings) -> None:
