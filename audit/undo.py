@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from django.apps import apps
+from django.conf import settings
 from django.contrib.admin.utils import NestedObjects
 from django.core.exceptions import SuspiciousOperation, ValidationError
 from django.core.files.storage import default_storage
@@ -20,7 +21,13 @@ from django.utils import timezone
 
 from audit.models import AuditChange, AuditEvent
 from audit.recorder import audit_action, snapshot
-from inventory.models import PartType, StockItem
+from inventory.models import (
+    AttributeDefinition,
+    Location,
+    PartPhoto,
+    PartType,
+    StockItem,
+)
 from inventory.services.stock import HOLDING_STATUSES, recompute
 from projects.models import Project, ProjectLine
 
@@ -320,6 +327,55 @@ def _stock_drift(steps: list[_Step]) -> list[str]:
     return problems
 
 
+def _broken_rules(steps: list[_Step]) -> list[str]:
+    """Service rules a restored row can break, re-checked once everything is applied."""
+    problems = []
+    photo_parts: set[int] = set()
+    for step in steps:
+        if step.kind == "delete":
+            continue
+        match step.obj:
+            case PartType() if step.values.keys() & {"unit", "tracked_individually"}:
+                if StockItem.objects.filter(part_type_id=step.obj.pk).exists():
+                    problems.append(
+                        f"{step.obj.name}: unit and tracking are locked once stock exists"
+                    )
+            case AttributeDefinition() if step.values.keys() & {"type", "choices"}:
+                defn = AttributeDefinition.objects.get(pk=step.obj.pk)
+                stored = [
+                    part.attributes[defn.key]
+                    for part in PartType.objects.filter(
+                        category_id=defn.category_id, attributes__has_key=defn.key
+                    )
+                ]
+                if stored and "type" in step.values:
+                    problems.append(
+                        f"{defn.label}: parts store a value; type is locked"
+                    )
+                elif defn.type == AttributeDefinition.Type.CHOICE and set(stored) - set(
+                    defn.choices
+                ):
+                    problems.append(
+                        f"{defn.label}: a removed choice is still stored on a part"
+                    )
+            case PartPhoto() if step.kind == "create" or "removed_at" in step.values:
+                if step.result.get("removed_at") is None:  # it came back to life
+                    photo_parts.add(step.obj.part_type_id)
+    for part in PartType.objects.filter(pk__in=photo_parts):
+        live = part.photos.filter(removed_at__isnull=True).count()
+        if live > settings.HOARDWARE_PHOTO_MAX_PER_PART:
+            problems.append(f"{part.name}: it would exceed the photo limit")
+    if any(isinstance(step.obj, Location) for step in steps):
+        # `Location.path` is trusted by the tree and the move form; a path that matches
+        # its parent's also rules out a parent cycle.
+        problems.extend(
+            f"{loc.name}: the location tree changed after this event"
+            for loc in Location.objects.select_related("parent")
+            if loc.path != f"{loc.parent.path if loc.parent else '/'}{loc.pk}/"
+        )
+    return problems
+
+
 def undo(event: AuditEvent) -> AuditEvent:
     """Revert `event`; returns the new `undo` event. Raises `PermissionDenied` for a
     read-only actor, `AlreadyUndone`, or `UndoConflict`."""
@@ -335,8 +391,8 @@ def undo(event: AuditEvent) -> AuditEvent:
             steps = _plan(event)
             a.summary = f"Undid {event.action}: {event.summary}".strip()[:500]
             _apply(a, steps)
-            if drift := _stock_drift(steps):
-                raise UndoConflict(drift)
+            if problems := _stock_drift(steps) + _broken_rules(steps):
+                raise UndoConflict(problems)
         undo_event = AuditEvent.objects.filter(id__gt=floor).order_by("id").first()
         if undo_event is None:
             raise UndoConflict(["undoing this event would change nothing"])
