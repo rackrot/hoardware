@@ -5,7 +5,9 @@ name: release
 # that tag, push it as cand-<sha7>, scan it, write its SBOM, sign it, verify the signature, and only then tag that
 # digest as git.voidrot.dev/rackrot/hoardware:v<version>.
 # Vendored from service-common (templates/service-django): this repository has no dev image to retag, so it builds
-# here, and the retag, Sentry and promotion-PR steps are left out (the deploy repo pins the digest by hand).
+# here, and the retag and Sentry steps are left out. A last job (promote) opens a pull request on
+# homelab/hoardware-deploy that pins the signed digest; its failure leaves the release and image as they are, and
+# re-running it retries.
 #
 # Every step can be re-run: the release creates the tag (at the release commit); an existing tag must already point
 # there, and the release is created only if missing. A failed build, scan, signing or verification leaves no v<version> image
@@ -20,7 +22,8 @@ name: release
 # and COSIGN_PASSWORD, plus the variable COSIGN_PUBLIC_KEY, for the image.
 # RELEASE_TOKEN (see release-pr.yml) creates the release and its tag: a repo that
 # protects v* tags lets only certain users create them, and the automatic token
-# is not one of them.
+# is not one of them. It also pushes the branch and opens the pull request on
+# homelab/hoardware-deploy, so its user needs write access there.
 # The checkouts keep no credentials; each token reaches only the step that uses it
 # (git through scripts/with-git-token.sh), never the build.
 on:
@@ -36,6 +39,9 @@ concurrency:
 jobs:
   release:
     runs-on: docker
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+      digest: ${{ steps.image.outputs.digest || steps.image.outputs.existing }}
     steps:
       # First, before any setup: what follows holds the release, registry and signing secrets. The full ref, since a
       # tag or another ref can also be named main.
@@ -276,3 +282,28 @@ jobs:
         env:
           IMAGE: git.voidrot.dev/rackrot/hoardware:${{ steps.release.outputs.tag }}@${{ steps.image.outputs.digest || steps.image.outputs.existing }}
         run: echo "Signed image $IMAGE"
+
+  # A separate job: it starts only when release succeeded, signature verification included, and its failure undoes
+  # nothing there.
+  promote:
+    needs: release
+    if: needs.release.outputs.tag != ''
+    runs-on: docker
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: https://github.com/jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
+        with:
+          version: 2026.12.18
+          install_args: node
+      - name: Open the deploy pull request
+        env:
+          GIT_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          API: ${{ github.server_url }}/api/v1/repos/homelab/hoardware-deploy
+          DEPLOY_URL: ${{ github.server_url }}/homelab/hoardware-deploy.git
+          RELEASE_URL: ${{ github.server_url }}/${{ github.repository }}/releases/tag/${{ needs.release.outputs.tag }}
+          TAG: ${{ needs.release.outputs.tag }}
+          DIGEST: ${{ needs.release.outputs.digest }}
+        run: .forgejo/scripts/promote.sh "$DEPLOY_URL" git.voidrot.dev/rackrot/hoardware "$TAG" "$DIGEST"

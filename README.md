@@ -65,7 +65,7 @@ Settings read these environment variables; `.env.example` lists them. Django doe
 
 ### Container image
 
-A release publishes `git.voidrot.dev/rackrot/hoardware:vX.Y.Z` (scanned and signed; the digest is in the release job's log). It serves <https://hoardware.homelab.monster> (LAN only) from the manifests in `homelab/hoardware-deploy`.
+A release publishes `git.voidrot.dev/rackrot/hoardware:vX.Y.Z` (scanned and signed) and opens a pull request on `homelab/hoardware-deploy` that pins its digest; merging it deploys. It serves <https://hoardware.homelab.monster> (LAN only) from the manifests in that repo.
 
 - The image runs uvicorn on port 8000 as uid 1000; static files are already collected. Migrate in an initContainer: `python manage.py migrate --noinput`.
 - With a read-only root filesystem, mount writable `/data/media` (uploaded photos, persistent), `/app/var` (CSV previews) and `/tmp`.
