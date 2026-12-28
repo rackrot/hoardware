@@ -6,6 +6,9 @@ gitleaks = "8.30.1"
 git-cliff = "2.14.2"
 # CI scanner: .forgejo/scripts/trivy-fs.sh runs it through `mise exec`.
 "aqua:aquasecurity/trivy" = "0.77.0"
+# Release image: release.yml's scan, SBOM and sign steps (actions/oci) run these and trivy through `mise exec`.
+"aqua:anchore/syft" = "1.57.2"
+"aqua:sigstore/cosign" = "3.1.6"
 
 # The lock (mise.lock, made by `mise lock`) pins every tool to a checksum. The agents' toolchain image is built from it
 # and CI fails when it disagrees with this file (.forgejo/scripts/check-mise-lock.sh). Run `mise lock` after changing a

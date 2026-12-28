@@ -6,13 +6,14 @@ from pathlib import Path
 BASE_DIR = Path(__file__).resolve().parents[2]
 
 
-def _load_settings(**env: str) -> subprocess.CompletedProcess:
+def _load_settings(
+    code: str = "from config import settings; print(settings.DEBUG)", **env: str
+) -> subprocess.CompletedProcess:
     clean = {
         k: v
         for k, v in os.environ.items()
         if k not in {"DJANGO_DEBUG", "DJANGO_SECRET_KEY"}
     }
-    code = "from config import settings; print(settings.DEBUG)"
     return subprocess.run(  # noqa: S603
         [sys.executable, "-c", code],
         env=clean | env,
@@ -21,6 +22,13 @@ def _load_settings(**env: str) -> subprocess.CompletedProcess:
         text=True,
         check=False,
     )
+
+
+def test_cookies_are_secure_only_behind_an_https_base_url():
+    code = "from config import settings as s; print(s.SESSION_COOKIE_SECURE, s.CSRF_COOKIE_SECURE)"
+    for url, expected in [("https://h.example", "True True"), ("", "False False")]:
+        result = _load_settings(code, DJANGO_DEBUG="true", HOARDWARE_BASE_URL=url)
+        assert result.stdout.strip() == expected
 
 
 def test_debug_defaults_off_and_requires_secret_key():

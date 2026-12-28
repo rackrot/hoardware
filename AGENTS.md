@@ -2,7 +2,7 @@
 
 ## Purpose
 
-hoardware is a Django web app (htmx for partial updates, Tailwind CSS for styling, SQLite; PostgreSQL in production) that tracks a hardware parts inventory, project BOMs and shopping lists, and exposes an MCP endpoint. It is not deployed from this repository: there is no image or `deploy/` directory.
+hoardware is a Django web app (htmx for partial updates, Tailwind CSS for styling, SQLite; PostgreSQL in production) that tracks a hardware parts inventory, project BOMs and shopping lists, and exposes an MCP endpoint. The release workflow builds its container image from `Dockerfile` (see the README's deploy notes); the Kubernetes manifests live in `homelab/hoardware-deploy`, not here.
 
 ## Commands
 

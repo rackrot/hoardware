@@ -59,6 +59,15 @@ Settings read these environment variables; `.env.example` lists them. Django doe
 - Back up the database and `DJANGO_MEDIA_ROOT` together. With PostgreSQL, back up the database first and the media after it, so every photo row in the backup has its file.
 - Set `DJANGO_MEDIA_ROOT` (and, on SQLite, `DJANGO_DB_NAME`) to persistent paths.
 
+### Container image
+
+A release publishes `git.voidrot.dev/rackrot/hoardware:vX.Y.Z` (scanned and signed; the digest is in the release job's log). It serves <https://hoardware.homelab.monster> (LAN only) from the manifests in `homelab/hoardware-deploy`.
+
+- The image runs uvicorn on port 8000 as uid 1000; static files are already collected. Migrate in an initContainer: `python manage.py migrate --noinput`.
+- With a read-only root filesystem, mount writable `/data/media` (uploaded photos, persistent), `/app/var` (CSV previews) and `/tmp`.
+- Set `HOARDWARE_BASE_URL` to the https URL (it also makes the session and CSRF cookies `Secure`), and `FORWARDED_ALLOW_IPS` to cover the gateway's addresses; otherwise logins fail the CSRF origin check.
+- Probes: `GET /accounts/login/` with a `Host` header from `DJANGO_ALLOWED_HOSTS`.
+
 ## Development
 
 | Task | Command |
