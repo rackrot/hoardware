@@ -1,5 +1,41 @@
 # Changelog
 
+## [0.3.2] - 2026-12-28
+
+### Bug fixes
+
+- Keep the grey levels of 16-bit PNG photos
+- Accept multi-picture (MPF) JPEG photos
+- Reuse locations that differ only in case on stock import
+- Import an untouched parts export after adding a required attribute
+- Import stock exports of locations nested more than 10 deep
+- Refuse part notes too long to import again
+- Keep the success message after a photo action
+- Make the stock import do what its preview showed
+- *(labels)* Printed QR codes are no longer cropped and unscannable
+- *(audit)* Refuse undos that would break location, part, attribute or photo rules
+- *(photos)* Keep a thumbnail after undoing a part's first upload
+- *(audit)* Only refuse an undo for problems it would itself introduce
+- Show the full location path on stock rows, stock selects and label choices
+- Hide emptied stock rows from locations, part pages and the location filter
+- Keep the serial or note on a second receive and on a move
+- Let MCP adjust_stock find the only row that still has stock
+- Tell MCP callers to name the tracked item when removing stock by location
+- Report short_lines from MCP check_project_availability
+- Keep the note of an emptied lot when labelled stock refills it
+- Show the scanned stock row even when it is empty
+- Send an expired session to a working login page
+- Let the admin delete a user who has created an API token
+- Show BOM quantities in the part unit in the activity log
+- Do not log an activity entry when a BOM quantity is unchanged
+- Show the price in plain digits on the part edit form
+- List categories by name
+- Explain duplicate names instead of naming the database constraint
+- Reach a working login page with Back after the session expired
+
+### Documentation
+
+- Note the memory limit large photos need
 ## [0.3.1] - 2026-12-28
 
 ### Bug fixes
