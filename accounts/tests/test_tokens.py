@@ -179,3 +179,13 @@ def test_lone_surrogate_secret_is_rejected_not_raised(user) -> None:
     assert (
         tokens.verify(f"hw_{token.prefix}_" + "\ud800" * tokens.SECRET_LENGTH) is None
     )
+
+
+def test_admin_can_delete_a_user_who_has_a_token(admin_client: Client, user) -> None:
+    tokens.create_token(user, "old laptop")
+
+    response = admin_client.post(f"/admin/auth/user/{user.pk}/delete/", {"post": "yes"})
+
+    assert response.status_code == 302
+    assert not get_user_model().objects.filter(pk=user.pk).exists()
+    assert not ApiToken.objects.exists()

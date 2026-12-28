@@ -192,6 +192,8 @@ def set_line(project: Project, part: PartType, quantity: int) -> ProjectLine:
             a.created(line)
             a.summary = f"Added {part.name} to {project.name}"
             return line
+        if quantity == line.quantity:
+            return line  # nothing to write, and no activity entry
         if quantity < line.consumed:
             raise ProjectError(
                 f"{part.name}: {line.consumed} is already consumed, so the line "
@@ -203,7 +205,8 @@ def set_line(project: Project, part: PartType, quantity: int) -> ProjectLine:
             release_hold(a, line, excess)
         line.quantity = quantity
         line.save(update_fields=["quantity", "updated_at"])
-        a.summary = f"Set {part.name} in {project.name} to {quantity}"
+        shown = f"{format_quantity(quantity, part.unit)} {part.unit}"
+        a.summary = f"Set {part.name} in {project.name} to {shown}"
         line.refresh_from_db()
         return line
 

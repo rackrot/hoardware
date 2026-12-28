@@ -735,8 +735,7 @@ def test_anonymous_cannot_write_stock(client: Client) -> None:
         client, "receive", part, {"receive-location": where.pk, "receive-quantity": "3"}
     )
 
-    assert response.status_code == 302
-    assert response["Location"].startswith("/accounts/login/")
+    assert response.headers["HX-Redirect"] == "/accounts/login/"
     assert not StockItem.objects.exists()
 
 
@@ -761,3 +760,23 @@ def test_stock_rows_in_like_named_bins_show_full_paths(
         text = text.replace("&gt;", ">")
         assert "Shelf 1 > Bin A" in text
         assert "Shelf 2 > Bin A" in text
+
+
+def test_part_edit_shows_a_round_price_in_plain_notation(
+    client_logged_in: Client,
+) -> None:
+    part = make_part(price_micros=2500_000_000)
+
+    response = client_logged_in.get(reverse("inventory:part_edit", args=[part.pk]))
+
+    assert response.context["form"]["price"].value() == "2500"
+
+
+def test_categories_are_listed_by_name_ignoring_case(client_logged_in: Client) -> None:
+    for name in ("sensors", "Cables", "bolts"):
+        make_category(name)
+
+    response = client_logged_in.get(reverse("inventory:category_list"))
+
+    names = [c.name for c in response.context["categories"]]
+    assert names == ["bolts", "Cables", "sensors"]

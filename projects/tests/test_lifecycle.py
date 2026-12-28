@@ -607,3 +607,23 @@ def test_update_project_works_on_a_done_project() -> None:
     assert (done.status, done.description) == ("done", "shipped")
     assert counters(part) == (3, 0)
     verify_clean()
+
+
+def test_set_line_summary_uses_the_parts_display_unit() -> None:
+    part = make_part(name="Wire", unit="m")
+    project = planned()
+
+    service.set_line(project, part, 500)
+    service.set_line(project, part, 1500)
+
+    event = AuditEvent.objects.filter(action="project.set_line").latest("pk")
+    assert event.summary == "Set Wire in Robot to 1.5 m"
+
+
+def test_set_line_with_the_same_quantity_writes_no_audit_event() -> None:
+    part = make_part()
+    project = planned((part, 3))
+
+    service.set_line(project, part, 3)
+
+    assert not AuditEvent.objects.filter(action="project.set_line").exists()

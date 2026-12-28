@@ -7,7 +7,7 @@ from django.core.exceptions import ValidationError
 from django.forms.models import ModelChoiceIterator
 
 from inventory import attributes as attribute_rules
-from inventory.csvio import MAX_CELL_CHARS
+from inventory.csvio import MAX_CELL_CHARS, format_price
 from inventory.labels import location_paths
 from inventory.models import AttributeDefinition, Category, Location, PartType
 from inventory.services.catalog import CatalogError
@@ -142,7 +142,7 @@ class PartTypeForm(CatalogForm):
             "min_stock": None
             if min_stock is None
             else format_quantity(min_stock, part.unit),
-            "price": None if price is None else (Decimal(price) / MICROS).normalize(),
+            "price": None if price is None else format_price(price),
             "supplier_url": part.supplier_url,
             "notes": part.notes,
         }
