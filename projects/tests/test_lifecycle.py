@@ -620,3 +620,10 @@ def test_set_line_summary_uses_the_parts_display_unit() -> None:
     assert event.summary == "Set Wire in Robot to 1.5 m"
 
 
+def test_set_line_with_the_same_quantity_writes_no_audit_event() -> None:
+    part = make_part()
+    project = planned((part, 3))
+
+    service.set_line(project, part, 3)
+
+    assert not AuditEvent.objects.filter(action="project.set_line").exists()

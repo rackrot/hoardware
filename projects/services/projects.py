@@ -192,6 +192,8 @@ def set_line(project: Project, part: PartType, quantity: int) -> ProjectLine:
             a.created(line)
             a.summary = f"Added {part.name} to {project.name}"
             return line
+        if quantity == line.quantity:
+            return line  # nothing to write, and no activity entry
         if quantity < line.consumed:
             raise ProjectError(
                 f"{part.name}: {line.consumed} is already consumed, so the line "
