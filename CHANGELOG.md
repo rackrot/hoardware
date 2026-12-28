@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.3.0] - 2026-12-28
+
+### Features
+
+- Report errors to Sentry when SENTRY_DSN is set
 ## [0.2.0] - 2026-12-28
 
 ### Features
