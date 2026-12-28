@@ -724,6 +724,5 @@ def test_anonymous_cannot_write_stock(client: Client) -> None:
         client, "receive", part, {"receive-location": where.pk, "receive-quantity": "3"}
     )
 
-    assert response.status_code == 302
-    assert response["Location"].startswith("/accounts/login/")
+    assert response.headers["HX-Redirect"] == "/accounts/login/"
     assert not StockItem.objects.exists()
