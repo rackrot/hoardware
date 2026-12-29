@@ -156,7 +156,10 @@ jobs:
 
       - run: npm ci
         working-directory: theme/static_src
+      # The built CSS is committed, so it must match a fresh build.
+      - run: cp theme/static/css/dist/styles.css "$RUNNER_TEMP/styles.css"
       - run: uv run python manage.py tailwind build
+      - run: cmp theme/static/css/dist/styles.css "$RUNNER_TEMP/styles.css"
       - run: uv run python manage.py collectstatic --noinput
 
       # The image ships the browser and its system libraries; this only checks the browser matches the playwright pin.
