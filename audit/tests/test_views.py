@@ -1,5 +1,6 @@
 """Audit list, detail and undo views (PLAN S14)."""
 
+import re
 from datetime import datetime
 from unittest import mock
 
@@ -12,7 +13,7 @@ from django.utils import timezone
 
 from audit.models import AuditEvent
 from inventory.models import StockItem
-from inventory.services import stock
+from inventory.services import catalog, stock
 from projects.tests.helpers import counters, stocked, verify_clean
 
 pytestmark = pytest.mark.django_db
@@ -107,6 +108,21 @@ def test_detail_shows_before_and_after_for_each_change(client_logged_in) -> None
     }
     assert rows[("inventory.StockItem", "quantity")] == ("10", "6")
     assert rows[("inventory.PartType", "on_hand")] == ("10", "6")
+
+
+def test_detail_tells_absent_null_and_empty_apart(client_logged_in) -> None:
+    catalog.create_part_type(catalog.create_category("Bits"), "Peg", "count", {})
+    event = AuditEvent.objects.order_by("-pk")[0]
+
+    html = client_logged_in.get(reverse("audit:detail", args=[event.pk])).content
+
+    def cells(field: str) -> list[str]:
+        row = html.decode().split(f'class="hw-data">{field}</th>')[1].split("</tr>")[0]
+        return re.findall(r'<td role="cell" data-label="\w+">(.*?)</td>', row)
+
+    absent = '<span class="hw-muted">n/a</span>'
+    assert cells("min_stock") == [absent, '<span class="hw-muted">Not set</span>']
+    assert cells("notes") == [absent, "<ins></ins>"]
 
 
 def test_detail_of_a_missing_event_is_404(client_logged_in) -> None:

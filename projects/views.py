@@ -271,7 +271,7 @@ def _hold_action(request: HttpRequest, pk: int, action, verb: str) -> HttpRespon
         return _after_action(
             request, project, f"Nothing to {verb}.", "info", toast=True
         )
-    notice = f"{verb.capitalize()}d stock."
+    notice = f"{a.summary}."
     return _after_action(request, project, notice, toast=True, event_id=a.event_id)
 
 

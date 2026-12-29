@@ -1,1 +1,1 @@
-{% if error %}<div role="alert" class="hw-notice" data-status="error" data-testid="stock-error"><svg class="hw-icon" aria-hidden="true"><use href="#i-octagon-x"/></svg><p><span class="hw-sr">Error:</span> {{ error }}</p></div>{% endif %}
+{% if error %}<div role="alert" class="hw-notice{% if oob %} hw-appear{% endif %}" data-status="error" data-testid="stock-error"><svg class="hw-icon" aria-hidden="true"><use href="#i-octagon-x"/></svg><p><span class="hw-sr">Error:</span> {{ error }}</p></div>{% endif %}

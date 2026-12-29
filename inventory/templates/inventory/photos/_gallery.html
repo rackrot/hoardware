@@ -1,7 +1,8 @@
 <div id="photo-gallery-{{ part.pk }}" data-testid="photo-gallery" class="hw-panel"
      hx-target="#photo-body-{{ part.pk }}" hx-swap="outerHTML"
-     hx-select="#photo-body-{{ part.pk }}" hx-select-oob="#photo-status-{{ part.pk }}:innerHTML">
-  <div class="hw-panel-head"><h2 id="photo-gallery-{{ part.pk }}-h" class="hw-holder">Photos</h2></div>
+     hx-select="#photo-body-{{ part.pk }}" hx-select-oob="#photo-status-{{ part.pk }}:innerHTML"
+     hx-on::after-settle="if (event.detail.requestConfig.verb === 'post' && document.activeElement === document.body) document.getElementById('photo-gallery-{{ part.pk }}-h').focus()">
+  <div class="hw-panel-head"><h2 id="photo-gallery-{{ part.pk }}-h" class="hw-holder" tabindex="-1">Photos</h2></div>
   <p id="photo-status-{{ part.pk }}" role="status" aria-live="polite" data-testid="photo-status" class="hw-small px-4 pt-2">{% if message %}{% if ok %}{{ message }}{% else %}<span class="hw-error"><svg class="hw-icon" aria-hidden="true"><use href="#i-octagon-x"/></svg>{{ message }}</span>{% endif %}{% endif %}</p>
 <section id="photo-body-{{ part.pk }}" aria-labelledby="photo-gallery-{{ part.pk }}-h" class="hw-panel-body"
          hx-on::before-swap="if ([422, 403, 503].includes(event.detail.xhr.status)) { event.detail.shouldSwap = true; event.detail.isError = false; }">
@@ -16,30 +17,30 @@
       </a>
       {% if photo.is_primary %}<p><span class="hw-badge" data-testid="photo-primary"><svg class="hw-icon" aria-hidden="true"><use href="#i-check"/></svg>Primary photo</span></p>{% endif %}
 
-      <form hx-post="{% url 'inventory:photo_caption' part.pk photo.pk %}" class="hw-form">
+      <form hx-post="{% url 'inventory:photo_caption' part.pk photo.pk %}" hx-sync="this:drop" class="hw-form">
         <div class="hw-field">
           <label for="caption-{{ photo.pk }}" class="hw-label">Caption</label>
           <input id="caption-{{ photo.pk }}" name="caption" maxlength="200" value="{{ photo.caption }}" data-testid="photo-caption">
         </div>
-        <button type="submit" class="hw-btn hw-btn-small">Save caption</button>
+        <button type="submit" id="photo-save-{{ photo.pk }}" class="hw-btn hw-btn-small hw-btn-wait max-md:min-h-11"><span>Save caption</span>{% include "core/_saving.html" %}</button>
       </form>
 
       <div class="hw-actions">
         {% if not photo.is_primary %}
         <button type="button" hx-post="{% url 'inventory:photo_primary' part.pk photo.pk %}"
-                data-testid="photo-make-primary" class="hw-btn hw-btn-small">Make primary</button>
+                id="photo-primary-{{ photo.pk }}" hx-sync="this:drop" data-testid="photo-make-primary" class="hw-btn hw-btn-small hw-btn-wait max-md:min-h-11"><span>Make primary</span>{% include "core/_saving.html" %}</button>
         {% endif %}
         {% if row.up %}
         <button type="button" hx-post="{% url 'inventory:photo_reorder' part.pk %}" hx-vals='{"order": "{{ row.up }}"}'
-                data-testid="photo-move-up" aria-label="Move photo {{ forloop.counter }} earlier" class="hw-btn hw-btn-small">Move up</button>
+                id="photo-up-{{ photo.pk }}" hx-sync="this:drop" data-testid="photo-move-up" aria-label="Move photo {{ forloop.counter }} earlier" class="hw-btn hw-btn-small hw-btn-wait max-md:min-h-11"><span>Move up</span>{% include "core/_saving.html" %}</button>
         {% endif %}
         {% if row.down %}
         <button type="button" hx-post="{% url 'inventory:photo_reorder' part.pk %}" hx-vals='{"order": "{{ row.down }}"}'
-                data-testid="photo-move-down" aria-label="Move photo {{ forloop.counter }} later" class="hw-btn hw-btn-small">Move down</button>
+                id="photo-down-{{ photo.pk }}" hx-sync="this:drop" data-testid="photo-move-down" aria-label="Move photo {{ forloop.counter }} later" class="hw-btn hw-btn-small hw-btn-wait max-md:min-h-11"><span>Move down</span>{% include "core/_saving.html" %}</button>
         {% endif %}
         <button type="button" hx-post="{% url 'inventory:photo_remove' part.pk photo.pk %}"
                 data-testid="photo-remove" aria-label="Remove photo {{ forloop.counter }}"
-                class="hw-btn hw-btn-small hw-btn-danger"><svg class="hw-icon" aria-hidden="true"><use href="#i-trash-2"/></svg>Remove</button>
+                id="photo-remove-{{ photo.pk }}" hx-sync="this:drop" class="hw-btn hw-btn-small hw-btn-danger hw-btn-wait max-md:min-h-11"><span><svg class="hw-icon" aria-hidden="true"><use href="#i-trash-2"/></svg>Remove</span>{% include "core/_saving.html" %}</button>
       </div>
     </li>
     {% endwith %}
@@ -49,7 +50,7 @@
   <p data-testid="photo-empty">No photos yet.</p>
   {% endif %}
 
-  <form hx-post="{% url 'inventory:photo_upload' part.pk %}" hx-encoding="multipart/form-data" class="hw-form mt-4">
+  <form hx-post="{% url 'inventory:photo_upload' part.pk %}" hx-encoding="multipart/form-data" hx-sync="this:drop" class="hw-form mt-4">
     <div class="hw-field">
       <label for="photo-image-{{ part.pk }}" class="hw-label">Add a photo (JPEG, PNG or WebP)</label>
       <input id="photo-image-{{ part.pk }}" type="file" name="image" accept="image/jpeg,image/png,image/webp" required data-testid="photo-file"{% if at_limit %} disabled{% endif %}>
@@ -58,7 +59,7 @@
       <label for="photo-upload-caption-{{ part.pk }}" class="hw-label">Caption (optional)</label>
       <input id="photo-upload-caption-{{ part.pk }}" name="caption" maxlength="200" data-testid="photo-upload-caption">
     </div>
-    <button type="submit" data-testid="photo-upload" class="hw-btn"{% if at_limit %} disabled{% endif %}><svg class="hw-icon" aria-hidden="true"><use href="#i-upload"/></svg>Upload</button>
+    <button type="submit" id="photo-upload-{{ part.pk }}" data-testid="photo-upload" class="hw-btn hw-btn-wait"{% if at_limit %} disabled{% endif %}><span><svg class="hw-icon" aria-hidden="true"><use href="#i-upload"/></svg>Upload</span>{% include "core/_saving.html" %}</button>
   </form>
 </section>
 </div>

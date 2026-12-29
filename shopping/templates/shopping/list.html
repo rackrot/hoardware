@@ -25,7 +25,7 @@
       <li id="row-{{ row.part.pk }}" data-testid="shopping-row">
         <div class="flex items-center gap-3">
           {% url 'shopping:tick' row.part.pk as tick_url %}
-          <form method="post" action="{{ tick_url }}{% if filtered and project %}?project={{ project.pk }}{% endif %}" hx-post="{{ tick_url }}{% if filtered and project %}?project={{ project.pk }}{% endif %}" hx-trigger="change" hx-target="#row-{{ row.part.pk }}" hx-select="#row-{{ row.part.pk }}" hx-swap="outerHTML">
+          <form method="post" action="{{ tick_url }}{% if filtered and project %}?project={{ project.pk }}{% endif %}" hx-post="{{ tick_url }}{% if filtered and project %}?project={{ project.pk }}{% endif %}" hx-trigger="change" hx-swap="none">
             {% csrf_token %}
             <input type="hidden" name="amount" value="{{ row.to_buy }}">
             <label class="hw-check"><input type="checkbox" name="ticked" id="tick-{{ row.part.pk }}" aria-label="Got {{ row.part.name }}"{% if row.ticked %} checked{% endif %}></label>
@@ -33,17 +33,17 @@
           </form>
           <span class="hw-strike"><a href="{% url 'inventory:part_detail' row.part.pk %}">{{ row.part.name }}</a></span>
         </div>
-        <span class="hw-data hw-qty" data-testid="shopping-to-buy"><span class="hw-sr">To buy: </span>{{ row.to_buy_display }} <span class="hw-unit">{{ row.part.unit_label }}</span></span>
+        <span class="hw-data hw-qty ml-auto" data-testid="shopping-to-buy"><span class="hw-sr">To buy: </span>{{ row.to_buy_display }} <span class="hw-unit">{{ row.part.unit_label }}</span></span>
         <div class="w-full hw-muted">
           <ul data-testid="shopping-reasons">
             {% for reason in row.reasons %}
             <li data-testid="shopping-reason">
               {% if reason.project %}
               <svg class="hw-icon" aria-hidden="true"><use href="#i-folder-kanban"/></svg>
-              Needs <span class="hw-data">{{ reason.amount_display }}</span> for <a href="{% url 'projects:detail' reason.project.pk %}">{{ reason.project.name }}</a>
+              Needs <span class="hw-data hw-qty">{{ reason.amount_display }}</span> for <a href="{% url 'projects:detail' reason.project.pk %}">{{ reason.project.name }}</a>
               {% else %}
               <svg class="hw-icon" aria-hidden="true"><use href="#i-triangle-alert"/></svg>
-              Minimum stock to keep: <span class="hw-data">{{ reason.amount_display }}</span>
+              Minimum stock to keep: <span class="hw-data hw-qty">{{ reason.amount_display }}</span>
               {% endif %}
             </li>
             {% endfor %}

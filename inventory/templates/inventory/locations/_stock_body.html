@@ -12,23 +12,24 @@
 {% endif %}
 
 <div class="hw-panel-body grid max-w-xl grid-cols-[minmax(0,1fr)] gap-4">
-<h3 class="hw-heading">Move stock here</h3>
+<h3 class="hw-heading" id="move-stock-h" tabindex="-1">Move stock here</h3>
 <form method="get" action="{% url 'inventory:location_detail' loc.pk %}" role="search"
       hx-get="{% url 'inventory:location_detail' loc.pk %}" hx-target="#location-stock-body" hx-swap="innerHTML"
-      hx-trigger="submit, input changed delay:300ms from:#move-stock-search"
+      hx-trigger="submit, input changed delay:300ms from:#move-stock-search" hx-indicator="#move-candidates"
       class="flex items-end gap-2" data-testid="stock-search-form">
   <div class="hw-field flex-1">
     <label for="move-stock-search" class="hw-label">Find a part to move</label>
     <input id="move-stock-search" type="search" name="q" value="{{ q }}" class="hw-input">
   </div>
-  <button type="submit" class="hw-btn">Search</button>
+  <button type="submit" id="move-stock-find" class="hw-btn">Search</button>
 </form>
+<div id="move-candidates" class="hw-wait grid grid-cols-[minmax(0,1fr)] gap-4">
 {% if truncated %}<p class="hw-muted" data-testid="candidates-truncated">Showing the first {{ limit }} matches. Refine the search to see others.</p>{% endif %}
 
 {% if candidates %}
 <form method="post" action="{% url 'inventory:location_move_stock' loc.pk %}"
       hx-post="{% url 'inventory:location_move_stock' loc.pk %}" hx-target="#location-stock-body" hx-swap="innerHTML"
-      class="hw-form" data-testid="move-stock-form">
+      hx-sync="this:drop" class="hw-form" data-testid="move-stock-form">
   {% csrf_token %}
   <input type="hidden" name="q" value="{{ q }}">
   <div class="hw-field">
@@ -41,11 +42,13 @@
     <label for="move-stock-qty" class="hw-label">Quantity (empty moves it all; tracked items always move whole)</label>
     <input id="move-stock-qty" name="quantity" inputmode="decimal" value="{{ forms.move_stock.quantity.value|default:'' }}"{% if forms.move_stock.errors %} aria-invalid="true" aria-describedby="move-stock-errors"{% endif %} class="hw-input hw-data">
   </div>
-  <button id="move-stock-submit" type="submit" class="hw-btn hw-btn-primary">Move here</button>
+  <button id="move-stock-submit" type="submit" class="hw-btn hw-btn-primary hw-btn-wait"><span>Move here</span>{% include "core/_saving.html" %}</button>
   {% include "inventory/locations/_errors.html" with form=forms.move_stock testid="move-stock-errors" %}
 </form>
 {% else %}
 <p class="hw-muted" data-testid="no-candidates">No stock elsewhere matches.</p>
 {% include "inventory/locations/_errors.html" with form=forms.move_stock testid="move-stock-errors" %}
 {% endif %}
+{% include "core/_loading.html" %}
+</div>
 </div>

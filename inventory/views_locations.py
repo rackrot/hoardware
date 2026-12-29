@@ -270,11 +270,11 @@ def location_move_stock(request: HttpRequest, pk: int) -> HttpResponse:
             raise ValidationError(str(exc)) from exc
         with transaction.atomic(), audit_action("stock.move") as a:
             stock.move(item, loc, quantity)
-        moved.append(a.event_id)
+        moved.append((a.event_id, a.summary))
 
     if form.is_valid() and _run(form, move):
-        notice = "Stock moved." if moved else "That stock is already stored here."
-        event_id = moved[0] if moved else None
+        event_id, summary = moved[0] if moved else (None, "")
+        notice = f"{summary}." if moved else "That stock is already stored here."
         if request.htmx:
             return _detail_page(
                 request, loc, {"move_stock": None}, notice=notice, event_id=event_id

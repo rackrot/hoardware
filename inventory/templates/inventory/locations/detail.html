@@ -8,7 +8,7 @@
     {% if breadcrumb|length > 1 %}
     <li class="sm:hidden">
       <details data-testid="breadcrumb-collapsed">
-        <summary class="inline-flex min-h-6 cursor-pointer items-center"><span aria-hidden="true">...</span><span class="hw-sr">Show parent locations</span></summary>
+        <summary class="inline-flex min-h-11 min-w-11 cursor-pointer items-center"><span aria-hidden="true">...</span><span class="hw-sr">Show parent locations</span></summary>
         <ul class="ml-2">
           {% for crumb in breadcrumb %}{% if not forloop.last %}<li><a href="{% url 'inventory:location_detail' crumb.pk %}" class="inline-flex min-h-6 items-center">{{ crumb.name }}</a></li>{% endif %}{% endfor %}
         </ul>

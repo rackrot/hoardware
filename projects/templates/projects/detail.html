@@ -29,28 +29,31 @@
 {% endif %}
 
 <div id="notice" role="status" aria-live="polite" data-testid="notice"></div>
-<div id="bom" hx-on::after-swap="document.getElementById('bom-h')?.focus()">
+<div id="bom" hx-on::after-swap="if (document.activeElement === document.body) document.getElementById('bom-h')?.focus()">
 {% include "projects/_bom.html" %}
 </div>
   {% if editable %}
   <section class="hw-panel mt-6" aria-labelledby="add-h">
     <div class="hw-panel-head"><h2 class="hw-holder" id="add-h">Add a part</h2></div>
-    <form method="post" action="{% url 'projects:line_set' project.pk %}" hx-post="{% url 'projects:line_set' project.pk %}" hx-target="#bom" hx-swap="innerHTML" class="hw-filters" data-testid="line-add-form">{% csrf_token %}
+    <form method="post" action="{% url 'projects:line_set' project.pk %}" hx-post="{% url 'projects:line_set' project.pk %}" hx-target="#bom" hx-swap="innerHTML" hx-sync="this:drop" class="hw-filters" data-testid="line-add-form">{% csrf_token %}
       <div class="hw-field">
         <label for="part-search" class="hw-label">Find a part</label>
         <input id="part-search" type="search" autocomplete="off" name="q" class="hw-input"
-               hx-get="{% url 'projects:part_search' %}" hx-trigger="input changed delay:300ms" hx-target="#part-select" hx-swap="innerHTML">
+               hx-get="{% url 'projects:part_search' %}" hx-trigger="input changed delay:300ms" hx-target="#part-select" hx-swap="innerHTML" hx-indicator="#part-wait">
       </div>
       <div class="hw-field">
         <label for="part-select" class="hw-label">Part</label>
-        <select id="part-select" name="part" required class="hw-input"
-                hx-get="{% url 'projects:part_search' %}" hx-trigger="load" hx-target="this" hx-swap="innerHTML"></select>
+        <div id="part-wait" class="hw-wait">
+          <select id="part-select" name="part" required class="hw-input"
+                  hx-get="{% url 'projects:part_search' %}" hx-trigger="load" hx-target="this" hx-swap="innerHTML" hx-indicator="#part-wait"></select>
+          <div class="hw-loading hw-panel grid-cols-1" aria-hidden="true"><div class="hw-skeleton m-3"></div></div>
+        </div>
       </div>
       <div class="hw-field">
         <label for="add-qty" class="hw-label">Quantity</label>
         <input id="add-qty" name="quantity" required inputmode="decimal" class="hw-input">
       </div>
-      <button type="submit" class="hw-btn" data-testid="line-add">Add or update line</button>
+      <button type="submit" class="hw-btn hw-btn-wait" data-testid="line-add"><span>Add or update line</span>{% include "core/_saving.html" %}</button>
     </form>
   </section>
   {% endif %}

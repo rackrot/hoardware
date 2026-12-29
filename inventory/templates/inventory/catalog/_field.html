@@ -7,5 +7,5 @@
   {{ field }}
   {% endif %}
   {% if field.help_text %}<p class="hw-muted hw-small">{{ field.help_text }}</p>{% endif %}
-  {% for error in field.errors %}<p role="alert" class="hw-error" data-testid="error-{{ field.html_name }}"><svg class="hw-icon" aria-hidden="true"><use href="#i-octagon-x"/></svg><span class="hw-sr">Error:</span> {{ error }}</p>{% endfor %}
+  {% for error in field.errors %}<p role="alert" class="hw-error{% if oob %} hw-appear{% endif %}" data-testid="error-{{ field.html_name }}"><svg class="hw-icon" aria-hidden="true"><use href="#i-octagon-x"/></svg><span class="hw-sr">Error:</span> {{ error }}</p>{% endfor %}
 </div>

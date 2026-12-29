@@ -280,7 +280,7 @@ def test_move_to_same_location_is_neutral_and_changes_nothing(
         client_logged_in, url("location_move_stock", here.pk), {"item": item.pk}
     )
     assert response.status_code == 200
-    assert response.context["notice"] != "Stock moved."
+    assert response.context["notice"] == "That stock is already stored here."
     item.refresh_from_db()
     assert (item.location, item.quantity) == (here, 5)
     assert StockItem.objects.count() == 1

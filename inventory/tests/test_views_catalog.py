@@ -339,7 +339,7 @@ def test_quick_use_takes_from_the_chosen_row(client_logged_in: Client) -> None:
     shelf.refresh_from_db()
     box.refresh_from_db()
     assert (shelf.quantity, box.quantity) == (4, 2)
-    assert response.context["notice"] == "Used 1 pcs from Shelf."
+    assert response.context["notice"] == f"Used 1 pcs of {part.name} from Shelf."
     assert response.context["selected"] == shelf
     assert response.context["moved"] == {
         "on_hand": "hw-down",
@@ -368,6 +368,24 @@ def test_quick_use_of_reserved_stock_is_refused_on_the_page(
     assert b"reserved by Amp" in response.content
     item.refresh_from_db()
     assert item.quantity == 2
+
+
+@pytest.mark.django_db
+def test_quick_use_of_another_parts_row_says_why(client_logged_in: Client) -> None:
+    part = stocked_part(2)
+    other = stocked_part(3).stock_items.get()
+
+    response = post_stock(
+        client_logged_in,
+        "quick",
+        part,
+        {"quick-item": other.pk, "quick-do": "use-step"},
+    )
+
+    assert response.status_code == 422
+    assert b'data-testid="error-quick-item"' in response.content
+    other.refresh_from_db()
+    assert other.quantity == 3
 
 
 @pytest.mark.django_db

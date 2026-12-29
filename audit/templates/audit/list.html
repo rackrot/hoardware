@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load amounts %}
 {% block title %}Audit log{% endblock %}
 {% block content %}
 <div class="hw-pagehead">
@@ -43,7 +44,7 @@
       {% for event in page.object_list %}
       <tr role="row" data-testid="audit-row">
         <td role="cell" data-label="When"><time class="whitespace-nowrap" datetime="{{ event.at|date:'c' }}">{{ event.at|date:"Y-m-d H:i" }}</time></td>
-        <th role="rowheader" scope="row"><a class="hw-rowlink" href="{% url 'audit:detail' event.pk %}">{{ event.summary|default:event.action }}</a></th>
+        <th role="rowheader" scope="row"><a class="hw-rowlink" href="{% url 'audit:detail' event.pk %}">{{ event.summary|default:event.action|nbsp_units }}</a></th>
         <td role="cell" class="hw-data" data-label="Action">{{ event.action }}</td>
         <td role="cell" data-label="User">{{ event.username|default:"system" }}</td>
         <td role="cell" data-label="Token"{% if not event.token_name %} class="hw-cell-empty"{% endif %}>{{ event.token_name }}</td>

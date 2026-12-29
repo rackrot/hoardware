@@ -1,6 +1,6 @@
 <p class="hw-heading"><span data-testid="summary-covered">{{ summary.covered }}</span> of <span data-testid="summary-lines">{{ summary.lines }} line{{ summary.lines|pluralize }}</span> covered</p>
 {% if summary.lines %}
-<div class="hw-bar" aria-hidden="true">{% if summary.held %}<span class="hw-fill-held" style="flex: {{ summary.held }}"></span>{% endif %}{% if summary.available %}<span class="hw-fill-free" style="flex: {{ summary.available }}"></span>{% endif %}{% if summary.elsewhere %}<span class="hw-fill-elsewhere" style="flex: {{ summary.elsewhere }}"></span>{% endif %}{% if summary.short %}<span class="hw-fill-short" style="flex: {{ summary.short }}"></span>{% endif %}</div>
+<div class="hw-bar{% if toast %} hw-appear{% endif %}" aria-hidden="true">{% if summary.held %}<span class="hw-fill-held" style="flex: {{ summary.held }}"></span>{% endif %}{% if summary.available %}<span class="hw-fill-free" style="flex: {{ summary.available }}"></span>{% endif %}{% if summary.elsewhere %}<span class="hw-fill-elsewhere" style="flex: {{ summary.elsewhere }}"></span>{% endif %}{% if summary.short %}<span class="hw-fill-short" style="flex: {{ summary.short }}"></span>{% endif %}</div>
 <ul class="hw-legend">
   {% if summary.held %}<li data-testid="summary-held"><i class="hw-fill-held"></i>{{ summary.held }} reserved</li>{% endif %}
   {% if summary.available %}<li data-testid="summary-available"><i class="hw-fill-free"></i>{{ summary.available }} available</li>{% endif %}

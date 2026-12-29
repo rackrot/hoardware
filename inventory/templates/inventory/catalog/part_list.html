@@ -13,7 +13,7 @@
 <div class="hw-panel">
   <form method="get" action="{% url 'inventory:catalog_list' %}" role="search" data-testid="part-filters" class="hw-filters"
         hx-get="{% url 'inventory:catalog_list' %}" hx-target="#part-results" hx-swap="innerHTML"
-        hx-push-url="true" hx-sync="this:replace"
+        hx-push-url="true" hx-sync="this:replace" hx-indicator="#part-wait"
         hx-trigger="input changed delay:300ms from:#id_q, change from:#id_category, change from:#id_location, change from:#id_low_stock">
     {% include "inventory/catalog/_field.html" with field=filter.form.q %}
     {% include "inventory/catalog/_field.html" with field=filter.form.category %}
@@ -24,7 +24,10 @@
 </div>
 
 <p id="result-status" role="status" aria-live="polite" class="hw-muted hw-small my-3" data-testid="result-count"><span id="result-count">{{ page.paginator.count }} part{{ page.paginator.count|pluralize }}</span></p>
-<div id="part-results" data-testid="part-results">
-  {% include "inventory/catalog/_part_results.html" %}
+<div id="part-wait" class="hw-wait">
+  <div id="part-results" data-testid="part-results">
+    {% include "inventory/catalog/_part_results.html" %}
+  </div>
+  {% include "core/_loading.html" %}
 </div>
 {% endblock %}

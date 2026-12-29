@@ -26,10 +26,10 @@
         <td role="cell" data-label="Required">{{ defn.required|yesno:"Yes,No" }}</td>
         <td role="cell">
           <div class="hw-actions">
-            <a class="hw-btn hw-btn-small" href="{% url 'inventory:attribute_edit' defn.pk %}" data-testid="attribute-edit">Edit<span class="hw-sr"> {{ defn.label }}</span></a>
+            <a class="hw-btn hw-btn-small max-md:min-h-11" href="{% url 'inventory:attribute_edit' defn.pk %}" data-testid="attribute-edit">Edit<span class="hw-sr"> {{ defn.label }}</span></a>
             <form method="post" action="{% url 'inventory:attribute_delete' defn.pk %}">
               {% csrf_token %}
-              <button type="submit" class="hw-btn hw-btn-small hw-btn-danger" data-testid="attribute-delete">Delete<span class="hw-sr"> {{ defn.label }}</span></button>
+              <button type="submit" class="hw-btn hw-btn-small hw-btn-danger max-md:min-h-11" data-testid="attribute-delete">Delete<span class="hw-sr"> {{ defn.label }}</span></button>
             </form>
           </div>
         </td>

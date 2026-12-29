@@ -31,8 +31,8 @@
 {% endif %}
 
 <div id="stock-status" role="status" aria-live="polite" data-testid="stock-status" class="mt-4">{% include "inventory/catalog/_stock_message.html" %}</div>
-{# A one-tap button keeps the focus, so the next tap lands; other forms move it to the heading. #}
-<div id="stock-region" hx-on::after-swap="if (event.detail.requestConfig.verb === 'post' && !event.detail.requestConfig.elt.hasAttribute('data-quick')) document.getElementById('stock-heading').focus()">
+{# htmx keeps the focus on a control with an id. If the used one is gone, a one-tap button takes it back and any other form hands it to the heading. #}
+<div id="stock-region" hx-on::after-swap="if (event.detail.requestConfig.verb === 'post' && document.activeElement === document.body) { const used = event.detail.requestConfig.elt; (used.hasAttribute('data-quick') && used.isConnected ? used : document.getElementById('stock-heading')).focus(); }">
   {% include "inventory/catalog/_stock_section.html" %}
 </div>
 {% endblock %}

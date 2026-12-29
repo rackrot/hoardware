@@ -1,1 +1,1 @@
-<button type="submit" data-testid="{{ testid }}" class="hw-btn{% if primary %} hw-btn-primary{% endif %}">{{ label }}</button>
+<button type="submit" data-testid="{{ testid }}" class="hw-btn hw-btn-wait{% if primary %} hw-btn-primary{% endif %}"><span>{{ label }}</span>{% include "core/_saving.html" %}</button>

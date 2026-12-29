@@ -1,4 +1,4 @@
 <section aria-labelledby="stock-heading" class="hw-panel">
   <div class="hw-panel-head"><h2 id="stock-heading" class="hw-holder">Stock here</h2></div>
-  <div id="location-stock-body">{% include "inventory/locations/_stock_body.html" %}</div>
+  <div id="location-stock-body" hx-on::after-swap="if (document.activeElement === document.body) document.getElementById('move-stock-h').focus()">{% include "inventory/locations/_stock_body.html" %}</div>
 </section>

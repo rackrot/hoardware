@@ -57,7 +57,7 @@ def tick(request: HttpRequest, pk: int) -> HttpResponse:
     if not form.is_valid():
         return HttpResponseBadRequest("Invalid amount.")
     services.set_tick(part, **form.cleaned_data)
-    # htmx follows this too and picks the ticked row out of the page.
+    # Without scripts the form reloads the list; htmx ignores the page it lands on.
     query = request.GET.urlencode()
     return redirect(reverse("shopping:list") + (f"?{query}" if query else ""))
 

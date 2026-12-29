@@ -113,7 +113,9 @@ class PartTypeForm(CatalogForm):
         decimal_places=6,
         label="Price per unit",
     )
-    supplier_url = forms.URLField(required=False, max_length=500, assume_scheme="https")
+    supplier_url = forms.URLField(
+        required=False, max_length=500, assume_scheme="https", label="Supplier URL"
+    )
     notes = forms.CharField(
         required=False,
         max_length=MAX_CELL_CHARS,  # longer notes could not be imported again

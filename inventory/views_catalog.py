@@ -419,12 +419,13 @@ def _receive(part: PartType, data: dict) -> str:
         label=data["label"],
         initial_quantity=data.get("initial_quantity"),
     )
-    return f"Received {_qty(data['quantity'], part)} at {item.location.name}."
+    return f"Received {_qty(data['quantity'], part)} of {part.name} at {item.location.name}."
 
 
 def _adjust(part: PartType, data: dict) -> str:
     stock.adjust(data["item"], data["delta"], reason=data["reason"])
-    return f"Adjusted {part.name} by {_qty(data['delta'], part)}."
+    verb = "Received" if data["delta"] > 0 else "Used"
+    return f"{verb} {_qty(abs(data['delta']), part)} of {part.name}."
 
 
 def _quick(part: PartType, data: dict) -> str:
@@ -432,14 +433,14 @@ def _quick(part: PartType, data: dict) -> str:
     where = location_paths([item.location])[item.location_id]
     if data["do"].startswith("add"):
         stock.receive(part, item.location, quantity)
-        return f"Received {_qty(quantity, part)} at {where}."
+        return f"Received {_qty(quantity, part)} of {part.name} at {where}."
     stock.adjust(item, -quantity)
-    return f"Used {_qty(quantity, part)} from {where}."
+    return f"Used {_qty(quantity, part)} of {part.name} from {where}."
 
 
 def _set(part: PartType, data: dict) -> str:
     stock.set_quantity(data["item"], data["quantity"], reason=data["reason"])
-    return f"Set {part.name} to {_qty(data['quantity'], part)}."
+    return f"Counted {_qty(data['quantity'], part)} of {part.name}."
 
 
 @require_POST

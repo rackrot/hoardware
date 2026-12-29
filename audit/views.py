@@ -23,13 +23,13 @@ from audit.undo import AlreadyUndone, UndoConflict, undo
 PAGE_SIZE = 50
 
 
-def _show(value: Any) -> str:
+def _show(value: Any) -> str | None:
     if value is None:
-        return ""
+        return None
     return value if isinstance(value, str) else json.dumps(value, sort_keys=True)
 
 
-def _change_rows(change: AuditChange) -> list[dict[str, str]]:
+def _change_rows(change: AuditChange) -> list[dict[str, str | bool | None]]:
     """One row per field with its before and after text. `update` changes hold only the
     changed fields; `create` has no before and `delete` no after."""
     before, after = change.before or {}, change.after or {}
@@ -38,6 +38,8 @@ def _change_rows(change: AuditChange) -> list[dict[str, str]]:
             "field": name,
             "before": _show(before.get(name)),
             "after": _show(after.get(name)),
+            "has_before": name in before,
+            "has_after": name in after,
         }
         for name in [*before, *(n for n in after if n not in before)]
     ]

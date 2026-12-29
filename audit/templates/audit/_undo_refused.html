@@ -1,4 +1,4 @@
 {# Stays until the next write: an error must not vanish on a timer. #}
 <div class="hw-toast" data-testid="toast">
-  <span data-testid="toast-error">Could not undo: {{ reason }} <a href="{% url 'audit:detail' event.pk %}">See the change</a></span>
+  <span data-testid="toast-error">Could not undo: {{ reason }} <a href="{% url 'audit:detail' event.pk %}" autofocus>See the change</a></span>
 </div>

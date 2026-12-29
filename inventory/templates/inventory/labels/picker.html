@@ -24,7 +24,7 @@
     <div class="hw-panel-head"><h2 class="hw-holder" id="pick-heading">Pick {{ kind }}s</h2></div>
     <form method="get" action="{% url 'inventory:labels' %}" data-testid="picker-form"
           hx-get="{% url 'inventory:labels' %}" hx-trigger="change" hx-sync="this:replace"
-          hx-target="#label-sheet" hx-select="#label-sheet" hx-swap="outerHTML" hx-select-oob="#print-labels">
+          hx-target="#label-sheet" hx-select="#label-sheet" hx-swap="outerHTML swap:240ms" hx-select-oob="#print-labels">
       <input type="hidden" name="kind" value="{{ kind }}">
       <fieldset>
         <legend class="hw-muted px-4 pt-3">Choose up to {{ max_labels }} to print</legend>

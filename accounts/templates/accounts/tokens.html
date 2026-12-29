@@ -47,7 +47,7 @@
           <td role="cell" data-label="Expires">{{ token.expires_at|default:"never" }}</td>
           <td role="cell">
             {% if token.revoked_at %}<span class="hw-badge"><svg class="hw-icon" aria-hidden="true"><use href="#i-ban"/></svg>Revoked</span>{% else %}
-            <a class="hw-btn hw-btn-small hw-btn-danger" href="{% url 'accounts:token-revoke' token.pk %}">Revoke<span class="hw-sr"> {{ token.name }}</span></a>
+            <a class="hw-btn hw-btn-small hw-btn-danger max-md:min-h-11" href="{% url 'accounts:token-revoke' token.pk %}">Revoke<span class="hw-sr"> {{ token.name }}</span></a>
             {% endif %}
           </td>
         </tr>

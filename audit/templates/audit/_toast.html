@@ -1,7 +1,7 @@
-{# One message in #toast. With `event_id` it offers to undo that write and leaves after 8 seconds, without after 3. #}
+{% load amounts %}{# One message in #toast. With `event_id` it offers to undo that write and leaves after 8 seconds, without after 3. #}
 <div class="hw-toast hw-toast-auto" data-testid="toast">
-  <span data-testid="{{ testid|default:'toast-text' }}">{{ text }}</span>
+  <span data-testid="{{ testid|default:'toast-text' }}">{{ text|nbsp_units }}</span>
   {% if event_id %}
-  <form method="post" action="{% url 'audit:undo' event_id %}" hx-post="{% url 'audit:undo' event_id %}" hx-target="#toast" hx-swap="innerHTML">{% csrf_token %}<button type="submit" class="hw-btn" data-testid="toast-undo"><svg class="hw-icon" aria-hidden="true"><use href="#i-undo-2"/></svg>Undo</button></form>
+  <form method="post" action="{% url 'audit:undo' event_id %}" hx-post="{% url 'audit:undo' event_id %}" hx-target="#toast" hx-swap="innerHTML" hx-sync="this:drop">{% csrf_token %}<button type="submit" class="hw-btn hw-btn-wait" data-testid="toast-undo"><span><svg class="hw-icon" aria-hidden="true"><use href="#i-undo-2"/></svg>Undo</span>{% include "core/_saving.html" %}</button></form>
   {% endif %}
 </div>

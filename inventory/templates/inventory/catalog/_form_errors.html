@@ -1,5 +1,5 @@
 {% if form.non_field_errors %}
-<div role="alert" class="hw-notice" data-status="error" data-testid="form-errors">
+<div role="alert" class="hw-notice{% if oob %} hw-appear{% endif %}" data-status="error" data-testid="form-errors">
   <svg class="hw-icon" aria-hidden="true"><use href="#i-octagon-x"/></svg>
   <div>{% for error in form.non_field_errors %}<p><span class="hw-sr">Error:</span> {{ error }}</p>{% endfor %}</div>
 </div>

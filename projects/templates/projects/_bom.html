@@ -1,4 +1,4 @@
-<div class="grid gap-6">
+{% load amounts %}<div class="grid gap-6">
   {% if editable %}
   <section class="hw-panel" aria-labelledby="ready-h" data-testid="summary-bar">
     <div class="hw-panel-head"><h2 class="hw-holder" id="ready-h">Parts covered</h2></div>
@@ -12,8 +12,8 @@
       <h2 class="hw-holder" id="bom-h" tabindex="-1">Parts list</h2>
       {% if editable and rows %}
       <div class="hw-actions">
-        <form method="post" action="{% url 'projects:release' project.pk %}" hx-post="{% url 'projects:release' project.pk %}" hx-target="#bom" hx-swap="innerHTML">{% csrf_token %}<button type="submit" class="hw-btn" data-testid="release-all">Release all</button></form>
-        <form method="post" action="{% url 'projects:reserve' project.pk %}" hx-post="{% url 'projects:reserve' project.pk %}" hx-target="#bom" hx-swap="innerHTML">{% csrf_token %}<button type="submit" class="hw-btn hw-btn-primary" data-testid="reserve-all">Reserve all</button></form>
+        <form method="post" action="{% url 'projects:release' project.pk %}" hx-post="{% url 'projects:release' project.pk %}" hx-target="#bom" hx-swap="innerHTML" hx-sync="this:drop">{% csrf_token %}<button type="submit" id="release-all" class="hw-btn hw-btn-wait" data-testid="release-all"><span>Release all</span>{% include "core/_saving.html" %}</button></form>
+        <form method="post" action="{% url 'projects:reserve' project.pk %}" hx-post="{% url 'projects:reserve' project.pk %}" hx-target="#bom" hx-swap="innerHTML" hx-sync="this:drop">{% csrf_token %}<button type="submit" id="reserve-all" class="hw-btn hw-btn-primary hw-btn-wait" data-testid="reserve-all"><span>Reserve all</span>{% include "core/_saving.html" %}</button></form>
       </div>
       {% endif %}
     </div>
@@ -29,12 +29,12 @@
         <th role="rowheader" scope="row"><a class="hw-rowlink" href="{% url 'inventory:part_detail' row.part.pk %}">{{ row.part.name }}</a></th>
         <td role="cell" class="hw-num" data-label="Needed" data-testid="line-quantity">
           {% if editable %}
-          <form method="post" action="{% url 'projects:line_set' project.pk %}" hx-post="{% url 'projects:line_set' project.pk %}" hx-target="#bom" hx-swap="innerHTML" class="hw-inline">{% csrf_token %}
+          <form method="post" action="{% url 'projects:line_set' project.pk %}" hx-post="{% url 'projects:line_set' project.pk %}" hx-target="#bom" hx-swap="innerHTML" hx-sync="this:drop" class="hw-inline">{% csrf_token %}
             <input type="hidden" name="part" value="{{ row.part.pk }}">
             <label class="hw-sr" for="qty-{{ row.part.pk }}">Quantity of {{ row.part.name }}</label>
             <input id="qty-{{ row.part.pk }}" name="quantity" value="{{ row.quantity }}" inputmode="decimal" class="hw-input">
             <span class="hw-unit">{{ row.part.unit_label }}</span>
-            <button type="submit" class="hw-btn hw-btn-small" data-testid="line-save">Save<span class="hw-sr"> {{ row.part.name }}</span></button>
+            <button type="submit" id="line-save-{{ row.part.pk }}" class="hw-btn hw-btn-small hw-btn-wait max-md:min-h-11" data-testid="line-save"><span><span>Save<span class="hw-sr"> {{ row.part.name }}</span></span></span>{% include "core/_saving.html" %}</button>
           </form>
           {% else %}<span class="hw-qty">{{ row.quantity }} <span class="hw-unit">{{ row.part.unit_label }}</span></span>{% endif %}
         </td>
@@ -46,15 +46,15 @@
           {% elif row.state == "available" %}<span class="hw-badge" data-status="ok"><svg class="hw-icon" aria-hidden="true"><use href="#i-circle-check"/></svg>Available</span>
           {% elif row.state == "short" %}<span class="hw-badge" data-status="short"><svg class="hw-icon" aria-hidden="true"><use href="#i-package-minus"/></svg>Short by {{ row.shortfall }} {{ row.part.unit_label }}</span>
           {% elif row.state == "elsewhere" %}<span class="hw-badge" data-status="warn"><svg class="hw-icon" aria-hidden="true"><use href="#i-lock"/></svg>Reserved elsewhere</span>
-          <span class="hw-muted hw-small block">{{ row.shortfall }} {{ row.part.unit_label }} more needed</span>
+          <span class="hw-muted hw-small hw-qty block">{{ row.shortfall }} {{ row.part.unit_label }} more needed</span>
           {% endif %}
         </td>
         {% if editable %}
         <td role="cell">
           <div class="hw-actions justify-end">
-            {% if row.can_reserve %}<form method="post" action="{% url 'projects:reserve' project.pk %}" hx-post="{% url 'projects:reserve' project.pk %}" hx-target="#bom" hx-swap="innerHTML">{% csrf_token %}<input type="hidden" name="part" value="{{ row.part.pk }}"><button type="submit" class="hw-btn hw-btn-small" data-testid="line-reserve">Reserve{% if row.reserve_amount %} {{ row.reserve_amount }}{% endif %}<span class="hw-sr"> {{ row.part.name }}</span></button></form>{% endif %}
-            {% if row.can_release %}<form method="post" action="{% url 'projects:release' project.pk %}" hx-post="{% url 'projects:release' project.pk %}" hx-target="#bom" hx-swap="innerHTML">{% csrf_token %}<input type="hidden" name="part" value="{{ row.part.pk }}"><button type="submit" class="hw-btn hw-btn-small" data-testid="line-release">Release<span class="hw-sr"> {{ row.part.name }}</span></button></form>{% endif %}
-            <form method="post" action="{% url 'projects:line_remove' project.pk row.part.pk %}" hx-post="{% url 'projects:line_remove' project.pk row.part.pk %}" hx-target="#bom" hx-swap="innerHTML">{% csrf_token %}<button type="submit" class="hw-btn hw-btn-small" data-testid="line-remove">Remove<span class="hw-sr"> {{ row.part.name }}</span></button></form>
+            {% if row.can_reserve %}<form method="post" action="{% url 'projects:reserve' project.pk %}" hx-post="{% url 'projects:reserve' project.pk %}" hx-target="#bom" hx-swap="innerHTML" hx-sync="this:drop">{% csrf_token %}<input type="hidden" name="part" value="{{ row.part.pk }}"><button type="submit" id="line-reserve-{{ row.part.pk }}" class="hw-btn hw-btn-small hw-btn-wait max-md:min-h-11" data-testid="line-reserve"><span><span>Reserve{% if row.reserve_amount %} {{ row.reserve_amount }}{% endif %}<span class="hw-sr"> {{ row.part.name }}</span></span></span>{% include "core/_saving.html" %}</button></form>{% endif %}
+            {% if row.can_release %}<form method="post" action="{% url 'projects:release' project.pk %}" hx-post="{% url 'projects:release' project.pk %}" hx-target="#bom" hx-swap="innerHTML" hx-sync="this:drop">{% csrf_token %}<input type="hidden" name="part" value="{{ row.part.pk }}"><button type="submit" id="line-release-{{ row.part.pk }}" class="hw-btn hw-btn-small hw-btn-wait max-md:min-h-11" data-testid="line-release"><span><span>Release<span class="hw-sr"> {{ row.part.name }}</span></span></span>{% include "core/_saving.html" %}</button></form>{% endif %}
+            <form method="post" action="{% url 'projects:line_remove' project.pk row.part.pk %}" hx-post="{% url 'projects:line_remove' project.pk row.part.pk %}" hx-target="#bom" hx-swap="innerHTML" hx-sync="this:drop">{% csrf_token %}<button type="submit" id="line-remove-{{ row.part.pk }}" class="hw-btn hw-btn-small hw-btn-wait max-md:min-h-11" data-testid="line-remove"><span><span>Remove<span class="hw-sr"> {{ row.part.name }}</span></span></span>{% include "core/_saving.html" %}</button></form>
           </div>
         </td>
         {% endif %}
@@ -70,4 +70,4 @@
 {% if toast %}
 <div id="notice" role="status" hx-swap-oob="true" data-testid="notice" data-level="{{ level }}"></div>
 <div id="toast" hx-swap-oob="innerHTML">{% include "audit/_toast.html" with text=notice %}</div>
-{% elif oob %}<div id="notice" class="hw-notice mb-6" data-status="{% if level == 'success' %}ok{% else %}{{ level }}{% endif %}" hx-swap-oob="true" role="{% if level == 'error' %}alert{% else %}status{% endif %}" data-testid="notice" data-level="{{ level }}"><svg class="hw-icon" aria-hidden="true"><use href="#i-{% if level == 'success' %}circle-check{% elif level == 'error' %}octagon-x{% else %}info{% endif %}"/></svg><p>{{ notice }}</p></div>{% endif %}
+{% elif oob %}<div id="notice" class="hw-notice mb-6" data-status="{% if level == 'success' %}ok{% else %}{{ level }}{% endif %}" hx-swap-oob="true" role="{% if level == 'error' %}alert{% else %}status{% endif %}" data-testid="notice" data-level="{{ level }}"><svg class="hw-icon" aria-hidden="true"><use href="#i-{% if level == 'success' %}circle-check{% elif level == 'error' %}octagon-x{% else %}info{% endif %}"/></svg><p>{{ notice|nbsp_units }}</p></div>{% endif %}

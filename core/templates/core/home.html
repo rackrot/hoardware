@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load amounts %}
 {% load static %}
 {% block title %}Dashboard{% endblock %}
 {% block content %}
@@ -75,7 +76,7 @@
     {% if events %}
     <ul class="hw-list" data-testid="recent-events">
       {% for event in events %}
-      <li data-testid="event-row"><a class="hw-rowlink" href="/audit/{{ event.pk }}/">{{ event.summary|default:event.action }}</a>
+      <li data-testid="event-row"><a class="hw-rowlink" href="/audit/{{ event.pk }}/">{{ event.summary|default:event.action|nbsp_units }}</a>
         <span class="hw-muted">by {{ event.username|default:"system" }}, <time datetime="{{ event.at|date:'c' }}">{{ event.at|date:"Y-m-d H:i" }}</time></span></li>
       {% endfor %}
     </ul>
