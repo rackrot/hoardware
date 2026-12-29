@@ -19,7 +19,7 @@
 {% if user.is_authenticated %}{% include "core/_nav.html" %}{% endif %}
 <main class="hw-main" id="main" tabindex="-1">
     {% if messages %}
-    <ul class="mb-6 grid gap-2" data-testid="messages">
+    <ul class="hw-no-print mb-6 grid gap-2" data-testid="messages">
       {% for message in messages %}
       <li class="hw-notice" data-status="{% if message.level_tag == 'success' %}ok{% elif message.level_tag == 'warning' %}warn{% elif message.level_tag == 'error' %}error{% else %}info{% endif %}">
         <svg class="hw-icon" aria-hidden="true"><use href="#i-{% if message.level_tag == 'success' %}circle-check{% elif message.level_tag == 'warning' %}triangle-alert{% elif message.level_tag == 'error' %}octagon-x{% else %}info{% endif %}"/></svg>

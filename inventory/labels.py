@@ -17,9 +17,11 @@ def is_valid_code(code: str) -> bool:
     return CODE_RE.fullmatch(code) is not None
 
 
-def qr_svg(url: str) -> str:
+def qr_svg(url: str, code: str) -> str:
     # omitsize: emit a viewBox so the label's CSS size scales the code instead of cropping it.
-    return segno.make(url, error="m").svg_inline(scale=4, omitsize=True)
+    # border=0: the label supplies the 4 mm of white, so all 20 mm carry modules.
+    svg = segno.make(url, error="m").svg_inline(omitsize=True, border=0)
+    return svg.replace("<svg", f'<svg role="img" aria-label="QR code for {code}"', 1)
 
 
 def scan_url(request: HttpRequest, code: str) -> str:
