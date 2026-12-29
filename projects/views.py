@@ -10,10 +10,12 @@ from dataclasses import dataclass
 
 from django.contrib import messages
 from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
+from audit.recorder import audit_action
 from inventory.models import PartType
 from inventory.services.stock import InsufficientStock
 from inventory.units import format_quantity
@@ -118,13 +120,32 @@ def _bom_context(project: Project, **extra) -> dict:
 
 
 def _after_action(
-    request: HttpRequest, project: Project, notice: str, level: str = "success"
+    request: HttpRequest,
+    project: Project,
+    notice: str,
+    level: str = "success",
+    *,
+    toast: bool = False,
+    event_id: int | None = None,
 ) -> HttpResponse:
-    """htmx: re-render the BOM with the notice in the live region. Plain: flash and redirect."""
+    """htmx: re-render the BOM with the notice in the live region, or in the toast for a
+    stock change. Plain: flash and redirect."""
     if _is_htmx(request):
-        context = _bom_context(project, notice=notice, level=level, oob=True)
+        context = _bom_context(
+            project,
+            notice=notice,
+            level=level,
+            oob=True,
+            toast=toast,
+            event_id=event_id,
+        )
         return render(request, "projects/_bom.html", context)
-    messages.add_message(request, getattr(messages, level.upper()), notice)
+    messages.add_message(
+        request,
+        getattr(messages, level.upper()),
+        notice,
+        extra_tags=str(event_id or ""),
+    )
     return redirect("projects:detail", pk=project.pk)
 
 
@@ -242,12 +263,16 @@ def _hold_action(request: HttpRequest, pk: int, action, verb: str) -> HttpRespon
     if isinstance(quantity, str):  # blank: let the service decide how much
         quantity = None
     try:
-        changed = action(project, part, quantity)
+        with transaction.atomic(), audit_action(f"project.{verb}") as a:
+            changed = action(project, part, quantity)
     except SERVICE_ERRORS as exc:
         return _after_action(request, project, str(exc), "error")
     if not changed:
-        return _after_action(request, project, f"Nothing to {verb}.", "info")
-    return _after_action(request, project, f"{verb.capitalize()}d stock.")
+        return _after_action(
+            request, project, f"Nothing to {verb}.", "info", toast=True
+        )
+    notice = f"{verb.capitalize()}d stock."
+    return _after_action(request, project, notice, toast=True, event_id=a.event_id)
 
 
 @require_POST

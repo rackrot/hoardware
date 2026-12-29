@@ -14,10 +14,12 @@ from collections.abc import Callable
 from django import forms
 from django.contrib import messages
 from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.http import HttpRequest, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
+from audit.recorder import audit_action
 from inventory.models import Location, StockItem
 from inventory.services import locations as location_service
 from inventory.services import stock
@@ -121,6 +123,7 @@ def _detail_page(
     status: int = 200,
     notice: str = "",
     q: str | None = None,
+    event_id: int | None = None,
 ) -> HttpResponse:
     bound = bound or {}
     q = (
@@ -174,6 +177,7 @@ def _detail_page(
         "q": q,
         "forms": bound,
         "notice": notice,
+        "event_id": event_id,
     }
     if request.htmx and ("move_stock" in bound or "q" in request.GET):
         return render(
@@ -264,13 +268,19 @@ def location_move_stock(request: HttpRequest, pk: int) -> HttpResponse:
             quantity = parse_quantity(text, item.part_type.unit) if text else None
         except ValueError as exc:
             raise ValidationError(str(exc)) from exc
-        stock.move(item, loc, quantity)
-        moved.append(item)
+        with transaction.atomic(), audit_action("stock.move") as a:
+            stock.move(item, loc, quantity)
+        moved.append(a.event_id)
 
     if form.is_valid() and _run(form, move):
         notice = "Stock moved." if moved else "That stock is already stored here."
+        event_id = moved[0] if moved else None
         if request.htmx:
-            return _detail_page(request, loc, {"move_stock": None}, notice=notice)
-        (messages.success if moved else messages.info)(request, notice)
+            return _detail_page(
+                request, loc, {"move_stock": None}, notice=notice, event_id=event_id
+            )
+        (messages.success if moved else messages.info)(
+            request, notice, extra_tags=str(event_id or "")
+        )
         return redirect("inventory:location_detail", pk)
     return _detail_page(request, loc, {"move_stock": form}, status=400)

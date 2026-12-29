@@ -12,7 +12,7 @@ from typing import Any
 from django.contrib import messages
 from django.core.exceptions import ObjectDoesNotExist, PermissionDenied
 from django.core.paginator import Paginator
-from django.db import OperationalError
+from django.db import OperationalError, transaction
 from django.db.models import Count, Prefetch
 from django.db.models.functions import Lower
 from django.http import HttpRequest, HttpResponse
@@ -21,6 +21,7 @@ from django.urls import reverse
 from django.views.decorators.http import require_POST
 from django.views.decorators.vary import vary_on_headers
 
+from audit.recorder import audit_action
 from inventory.filters import PartTypeFilter
 from inventory.forms_catalog import (
     SERVICE_ERRORS,
@@ -203,6 +204,7 @@ def _stock_context(
             for kind, (key, cls) in STOCK_FORMS.items()
         },
         "notice": forms.get("notice"),
+        "event_id": forms.get("event_id"),
         "error": forms.get("error"),
         "oob": forms.get("oob", False),
     }
@@ -380,8 +382,13 @@ def _stock_write(
     try:
         if form.is_valid():
             before = _amounts(part) if request.htmx else None
+            data = form.cleaned_data
+            receiving = kind == "receive" or data.get("do", "").startswith("add")
+            action = "stock.receive" if receiving else "stock.adjust"
             try:
-                notice = write(part, form.cleaned_data)
+                # The services join this action, so its event is the write to undo.
+                with transaction.atomic(), audit_action(action) as a:
+                    notice = write(part, data)
             except SERVICE_ERRORS as exc:
                 form.add_service_error(exc)
             else:
@@ -390,10 +397,11 @@ def _stock_write(
                         request,
                         part,
                         notice=notice,
+                        event_id=a.event_id,
                         before=before,
                         chosen=request.POST.get("quick-item"),
                     )
-                messages.success(request, notice)
+                messages.success(request, notice, extra_tags=str(a.event_id or ""))
                 return redirect("inventory:part_detail", pk=part.pk)
     except OperationalError:
         error = "The database is busy. Try again in a moment."

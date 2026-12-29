@@ -67,4 +67,7 @@
     {% endif %}
   </section>
 </div>
-{% if oob %}<div id="notice" class="hw-notice mb-6" data-status="{% if level == 'success' %}ok{% else %}{{ level }}{% endif %}" hx-swap-oob="true" role="{% if level == 'error' %}alert{% else %}status{% endif %}" data-testid="notice" data-level="{{ level }}"><svg class="hw-icon" aria-hidden="true"><use href="#i-{% if level == 'success' %}circle-check{% elif level == 'error' %}octagon-x{% else %}info{% endif %}"/></svg><p>{{ notice }}</p></div>{% endif %}
+{% if toast %}
+<div id="notice" role="status" hx-swap-oob="true" data-testid="notice" data-level="{{ level }}"></div>
+<div id="toast" hx-swap-oob="innerHTML">{% include "audit/_toast.html" with text=notice %}</div>
+{% elif oob %}<div id="notice" class="hw-notice mb-6" data-status="{% if level == 'success' %}ok{% else %}{{ level }}{% endif %}" hx-swap-oob="true" role="{% if level == 'error' %}alert{% else %}status{% endif %}" data-testid="notice" data-level="{{ level }}"><svg class="hw-icon" aria-hidden="true"><use href="#i-{% if level == 'success' %}circle-check{% elif level == 'error' %}octagon-x{% else %}info{% endif %}"/></svg><p>{{ notice }}</p></div>{% endif %}

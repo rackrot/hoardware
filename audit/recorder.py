@@ -76,6 +76,7 @@ class AuditAction:
         self.summary = summary
         self.ctx = ctx
         self._entries: dict[Key, _Entry] = {}  # insertion order is first-touch order
+        self.event_id: int | None = None  # set on flush; stays None if nothing changed
 
     def require_write(self) -> None:
         if self.ctx.read_only:
@@ -152,6 +153,7 @@ class AuditAction:
             action=self.action,
             summary=self.summary,
         )
+        self.event_id = event.pk
         AuditChange.objects.bulk_create(
             AuditChange(
                 event=event,

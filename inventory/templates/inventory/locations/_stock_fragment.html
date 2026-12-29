@@ -1,2 +1,2 @@
 {% include "inventory/locations/_stock_body.html" %}
-<div id="move-stock-status" role="status" data-testid="move-stock-status" hx-swap-oob="true" class="px-4 pt-2 font-medium">{{ notice }}</div>
+{% if notice %}<div id="toast" hx-swap-oob="innerHTML">{% include "audit/_toast.html" with text=notice testid="move-stock-status" %}</div>{% endif %}

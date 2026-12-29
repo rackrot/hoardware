@@ -396,6 +396,47 @@ def post_stock(client: Client, name: str, part: PartType, data: dict):
     )
 
 
+def quick_use(client: Client, part: PartType):
+    item = part.stock_items.get()
+    return post_stock(
+        client, "quick", part, {"quick-item": item.pk, "quick-do": "use-step"}
+    )
+
+
+@pytest.mark.django_db
+def test_undo_from_the_toast_reverts_only_that_write(client_logged_in: Client) -> None:
+    part = stocked_part(5)
+    quick_use(client_logged_in, part)
+    second = quick_use(client_logged_in, part)
+    undo_url = reverse("audit:undo", args=[second.context["event_id"]])
+    assert f'hx-post="{undo_url}"'.encode() in second.content
+
+    response = client_logged_in.post(undo_url, headers=HX)
+
+    assert response.headers["HX-Refresh"] == "true"
+    assert part.stock_items.get().quantity == 4
+
+    again = client_logged_in.post(undo_url, headers=HX)
+
+    assert again.status_code == 409
+    detail = reverse("audit:detail", args=[second.context["event_id"]])
+    assert f'href="{detail}"'.encode() in again.content
+
+
+@pytest.mark.django_db
+def test_a_write_that_changed_nothing_offers_no_undo(client_logged_in: Client) -> None:
+    part = stocked_part(5)
+    item = part.stock_items.get()
+
+    response = post_stock(
+        client_logged_in, "set", part, {"set-item": item.pk, "set-quantity": "5"}
+    )
+
+    assert response.context["notice"]
+    assert response.context["event_id"] is None
+    assert b"/undo/" not in response.content
+
+
 @pytest.mark.django_db
 def test_receive_returns_refreshed_stock_section(client_logged_in: Client) -> None:
     part = make_part(unit="g")
