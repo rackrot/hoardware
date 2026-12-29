@@ -26,12 +26,12 @@ def opt_qty(base: int | None, unit: str) -> dict | None:
 
 
 def is_low(part: PartType) -> bool:
-    """Low stock is `on_hand < min_stock`; a part without a minimum is never flagged.
+    """Low stock is `on_hand - reserved < min_stock`; no minimum, never flagged.
 
-    The same rule is written in core/views.py and inventory/filters.py (as queries); keep
-    the three in step.
+    The same rule is written in core/views.py, inventory/filters.py and
+    mcp_endpoint/tools/read.py (as queries) and inventory/views_catalog.py; keep them in step.
     """
-    return part.min_stock is not None and part.on_hand < part.min_stock
+    return part.min_stock is not None and part.on_hand - part.reserved < part.min_stock
 
 
 def price_text(micros: int | None) -> str | None:

@@ -43,4 +43,4 @@ class PartTypeFilter(django_filters.FilterSet):
     def filter_low_stock(self, queryset: QuerySet, name: str, value: bool) -> QuerySet:
         if not value:
             return queryset
-        return queryset.filter(min_stock__isnull=False, on_hand__lt=F("min_stock"))
+        return queryset.filter(min_stock__gt=F("on_hand") - F("reserved"))

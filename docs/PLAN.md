@@ -131,7 +131,7 @@ States Planned, Active, Done, Cancelled. Allowed: Planned to Active, Done or Can
 
 Availability check (read-only, `projects/services/availability.py`): per line, `shortfall = max(0, (quantity - consumed) - (line.reserved + available(P)))`, where `available(P)` already excludes every project's holds, this project's included (so this project's own hold is added back once).
 
-Shopping list (`shopping/services.py`, computed, nothing stored): per part type, `demand = SUM(quantity - consumed - reserved)` over lines of planned/active projects; `to_buy = max(0, demand + (min_stock or 0) - available(P))`, with a per-project breakdown and an estimated cost from `price_micros`. Low stock flag is `on_hand < min_stock` (dashboard and MCP `low_stock`).
+Shopping list (`shopping/services.py`, computed, nothing stored): per part type, `demand = SUM(quantity - consumed - reserved)` over lines of planned/active projects; `to_buy = max(0, demand + (min_stock or 0) - available(P))`, with a per-project breakdown and an estimated cost from `price_micros`. Low stock flag is `on_hand - reserved < min_stock` (dashboard, parts list and MCP `low_stock`).
 
 ### 2.6 Audit recording and undo
 
@@ -210,7 +210,7 @@ Tool list (workflow level, 16 tools: 10 read, 6 write; quantities are display-de
 | `get_part(part_id)` | read | Attributes, stock per location and instance, holding projects, photo metadata (no bytes) |
 | `list_categories()` | read | Categories with attribute schemas (needed before `add_part`) |
 | `list_locations(parent_id?)` | read | Location tree with codes |
-| `low_stock()` | read | Parts below minimum with gap |
+| `low_stock()` | read | Parts with available below minimum, with gap |
 | `list_projects(status?)` | read | Projects with shortfall counts |
 | `get_project(project_id)` | read | BOM, held, consumed, shortfall per line |
 | `check_project_availability(project_id)` | read | Same shortfall data plus what to buy |
@@ -373,7 +373,7 @@ Verify: `uv run pytest projects`; loop the concurrency file 20 times as in S6.
 Owns: `inventory/views_catalog.py`, `inventory/forms_catalog.py`, `inventory/filters.py`, `inventory/urls_catalog.py`, `inventory/templates/inventory/catalog/*`, `inventory/tests/test_views_catalog.py`. Depends on S5, S6.
 
 Steps:
-1. Write `inventory/filters.py` with `PartTypeFilter(django_filters.FilterSet)` on `PartType`: `q` (`CharFilter(method=...)` matching `name__icontains` or `category__name__icontains`), `category` (`ModelChoiceFilter`), `location` (`ModelChoiceFilter`, method filtering parts with a `StockItem` under that location's `path__startswith`), `low_stock` (`BooleanFilter(method=...)`, `on_hand < min_stock` with `min_stock` not null). Attribute filters are not part of the FilterSet in v1.
+1. Write `inventory/filters.py` with `PartTypeFilter(django_filters.FilterSet)` on `PartType`: `q` (`CharFilter(method=...)` matching `name__icontains` or `category__name__icontains`), `category` (`ModelChoiceFilter`), `location` (`ModelChoiceFilter`, method filtering parts with a `StockItem` under that location's `path__startswith`), `low_stock` (`BooleanFilter(method=...)`, `on_hand - reserved < min_stock` with `min_stock` not null). Attribute filters are not part of the FilterSet in v1.
 2. Write `inventory/forms_catalog.py`: `PartTypeForm` builds attribute fields dynamically from `AttributeDefinition` rows of the chosen category (`__init__(category)`), converts the cleaned values with `inventory.attributes.validate`; `QuantityField` (a `CharField` whose `clean` calls `parse_quantity` with the part unit).
 3. Write views in `views_catalog.py`: list (`/catalog/` using `PartTypeFilter`, htmx fragment on `HX-Request` for search/category/location/low-stock, input `hx-get` with `hx-trigger="input changed delay:300ms"`; each row shows `<img src="/photos/part/{{ part.pk }}/thumb/" loading="lazy" alt="">` as a literal path, served by S19 with a placeholder when there is no photo), detail (`/catalog/parts/<id>/` with stock rows, reserved/available, holders, and a `<div data-testid="gallery" hx-get="/photos/part/{{ part.pk }}/gallery/" hx-trigger="load, photos-changed from:body"></div>` that S19 fills), create and edit, category and attribute definition management (`/catalog/categories/`), receive/adjust/set forms posting via htmx and returning the refreshed stock table fragment. All writes call `inventory.services.*`; map `StockError`/`CatalogError` to an inline form error, `OperationalError` to 503.
 4. Write templates; every actionable element has a `data-testid`.
@@ -461,7 +461,7 @@ Verify: `uv run pytest audit`.
 Owns: `core/views.py`, `core/urls.py`, `core/templates/core/home.html`, `core/templates/core/partials/*`, `core/tests/`. Depends on S7. Removes the example partial and its tests and e2e references.
 
 Steps:
-1. Replace `home` with a dashboard context: low-stock parts (`on_hand < min_stock`, top 20), active projects with count of short lines (from `availability.check`), last 10 audit events.
+1. Replace `home` with a dashboard context: low-stock parts (`on_hand - reserved < min_stock`, top 20), active projects with count of short lines (from `availability.check`), last 10 audit events.
 2. Delete `example_partial`, its URL, template and tests; update `tests/e2e/test_smoke.py` to assert the dashboard loads (S17 expands e2e).
 3. Tests: low-stock query returns only parts below minimum; parts without a minimum never flagged.
 
@@ -621,4 +621,4 @@ All 18 slices (S0 to S19) are landed. Where the build differs from the plan abov
 - **Uploads under ASGI:** Django buffers the whole request body before any view runs, so the upload size cap cannot be enforced there. Set a body limit (about 12 MB) on the reverse proxy.
 - **Audit and undo (S14):** the model filter lists models from `AUDITED_APPS` (inventory, projects); add an app there when it becomes audited. The 8-second undo toast from DESIGN.md is not built: undo is a button on the event detail page.
 - **MCP (S16):** 16 tools (10 read, 6 write); tool registration happens in `MCPEndpointConfig.ready()`. Quantities are strict decimal text. The tool argument check reaches into a private field of the pinned `mcp` 2.3.0 and fails loudly at import if that changes.
-- **Low-stock rule** (`on_hand < min_stock`) is written in three places: `core/views.py`, `inventory/filters.py` and `mcp_endpoint/serializers.py`. Consolidate if it ever changes.
+- **Low-stock rule** (`on_hand - reserved < min_stock`) is written in `core/views.py`, `inventory/filters.py`, `inventory/views_catalog.py`, `mcp_endpoint/tools/read.py` and `mcp_endpoint/serializers.py`. Consolidate if it ever changes.

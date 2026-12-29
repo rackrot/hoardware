@@ -16,6 +16,8 @@ from mcp.server.mcpserver.exceptions import ToolError
 from accounts.tokens import create_token, verify
 from audit.context import SYSTEM_ACTOR, use_actor
 from audit.models import AuditChange, AuditEvent
+from core.views import low_stock_parts
+from inventory.filters import PartTypeFilter
 from inventory.models import Category, PartPhoto, PartType, StockItem
 from inventory.services import catalog, stock
 from inventory.tests.factories import (
@@ -24,6 +26,7 @@ from inventory.tests.factories import (
     make_part,
     make_photo,
 )
+from inventory.views_catalog import part_row
 from mcp_endpoint.server import server
 from projects.models import Project, ProjectLine
 from projects.services import reservations
@@ -135,7 +138,7 @@ def test_unknown_tool_and_unexpected_arguments_are_rejected() -> None:
     assert "junk" in message
 
 
-def test_low_stock_uses_on_hand_below_min_stock_and_never_flags_null() -> None:
+def test_low_stock_flags_below_min_stock_and_never_flags_null() -> None:
     cat = make_category()
     below = stocked(5, category=cat, name="below", min_stock=10)
     stocked(10, category=cat, name="at minimum", min_stock=10)
@@ -145,6 +148,24 @@ def test_low_stock_uses_on_hand_below_min_stock_and_never_flags_null() -> None:
     parts = call("low_stock")["parts"]
     assert [p["id"] for p in parts] == [below.pk]
     assert parts[0]["gap"] == {"amount": "5", "unit": "count"}
+
+
+def test_reserving_below_the_minimum_flags_the_part_everywhere() -> None:
+    part = stocked(10, min_stock=5)
+    project = planned((part, 8))
+    assert low_stock_parts() == []
+
+    reservations.reserve(project)
+    part.refresh_from_db()
+
+    assert [row["part"].pk for row in low_stock_parts()] == [part.pk]
+    assert set(PartTypeFilter({"low_stock": "on"}, PartType.objects.all()).qs) == {part}
+    assert part_row(part)["low"] is True
+    listed = call("low_stock")["parts"]
+    assert [p["id"] for p in listed] == [part.pk]
+    assert listed[0]["gap"]["amount"] == "3"
+    assert listed[0]["low_stock"] is True
+    assert call("search_parts", low_stock_only=True)["parts"][0]["id"] == part.pk
 
 
 def test_get_part_lists_live_photo_metadata_only_and_hides_storage_names() -> None:

@@ -63,7 +63,7 @@ def _qty(base: int, part: PartType) -> str:
 
 def part_row(part: PartType) -> dict[str, Any]:
     """A part with its quantities formatted for display."""
-    low = part.min_stock is not None and part.on_hand < part.min_stock
+    low = part.min_stock is not None and part.on_hand - part.reserved < part.min_stock
     return {
         "part": part,
         "on_hand": _qty(part.on_hand, part),

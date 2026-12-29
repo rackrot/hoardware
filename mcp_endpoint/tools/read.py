@@ -39,8 +39,9 @@ def search_parts(
     part_id before any other tool. `query` is split into words; every word must appear in
     the part's name, notes, code or category name (case-insensitive). `category` is an
     exact category name. `location_id` limits to parts with stock in that location or any
-    location under it. `low_stock_only` keeps parts whose on-hand quantity is below their
-    minimum. Results are sorted by name; `truncated` is true when more matched than `limit`
+    location under it. `low_stock_only` keeps parts whose available quantity (on hand minus
+    reserved) is below their minimum. Results are sorted by name; `truncated` is true when
+    more matched than `limit`
     (default 25, max 100). Read only: changes nothing.
     """
     parts = _PART_LIST.all()
@@ -60,7 +61,7 @@ def search_parts(
             stock_items__quantity__gt=0,
         ).distinct()
     if low_stock_only:
-        parts = parts.filter(on_hand__lt=F("min_stock"))
+        parts = parts.filter(min_stock__gt=F("on_hand") - F("reserved"))
     found, truncated = page(parts, limit)
     return {"parts": [part_dict(p) for p in found], "truncated": truncated}
 
@@ -182,20 +183,22 @@ def list_locations(parent_id: Id | None = None, limit: Limit = DEFAULT_LIMIT) ->
 
 @tool(write=False)
 def low_stock(limit: Limit = DEFAULT_LIMIT) -> dict:
-    """List parts whose on-hand quantity is below their minimum stock, largest gap first.
+    """List parts whose available quantity (on hand minus reserved) is below their minimum
+    stock, largest gap first.
 
     Use to answer "what is running low?". A part with no minimum is never listed. `gap`
-    is how much is missing to reach the minimum. Read only.
+    is how much more available stock is needed to reach the minimum. Read only.
     """
     parts, truncated = page(
-        _PART_LIST.filter(on_hand__lt=F("min_stock")).order_by(
-            F("on_hand") - F("min_stock"), Lower("name"), "id"
+        _PART_LIST.filter(min_stock__gt=F("on_hand") - F("reserved")).order_by(
+            F("on_hand") - F("reserved") - F("min_stock"), Lower("name"), "id"
         ),
         limit,
     )
     return {
         "parts": [
-            {**part_dict(p), "gap": qty(p.min_stock - p.on_hand, p.unit)} for p in parts
+            {**part_dict(p), "gap": qty(p.min_stock - p.on_hand + p.reserved, p.unit)}
+            for p in parts
         ],
         "truncated": truncated,
     }

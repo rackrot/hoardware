@@ -51,18 +51,36 @@ def test_empty_workshop_add_location_link_opens_a_page(
     assert client_logged_in.get(href).status_code == 200
 
 
-def test_low_stock_flags_only_parts_with_on_hand_below_minimum(
+def test_low_stock_flags_only_parts_with_available_below_minimum(
     client_logged_in: Client,
 ) -> None:
     make_part("below", on_hand=2, min_stock=5)
     make_part("exactly", on_hand=5, min_stock=5)
     make_part("above", on_hand=9, min_stock=5)
     make_part("no-minimum", on_hand=0)
-    make_part("reserved-away", on_hand=10, reserved=8, min_stock=5)  # not flagged
+    make_part("reserved-away", on_hand=10, reserved=8, min_stock=5)  # 2 available
 
     rows = get_home(client_logged_in).context["low_stock"]
 
-    assert {r["part"].name for r in rows} == {"below"}
+    assert {r["part"].name for r in rows} == {"below", "reserved-away"}
+
+
+def test_dashboard_figures_count_all_low_parts_and_short_projects(
+    client_logged_in: Client,
+) -> None:
+    for i in range(25):
+        make_part(f"low{i:02}", on_hand=0, min_stock=1)
+    scarce = make_part("scarce", on_hand=0)
+    for status in ("active", "planned", "planned", "done"):
+        project = Project.objects.create(name=f"{status}-{scarce.pk}", status=status)
+        if status != "planned":
+            ProjectLine.objects.create(project=project, part_type=scarce, quantity=1)
+
+    context = get_home(client_logged_in).context
+
+    assert context["low_count"] == 25  # not capped like the table
+    assert context["low_stock"][0]["min_stock"] == "1"
+    assert (context["attention_total"], context["open_project_count"]) == (1, 3)
 
 
 def test_low_stock_is_capped_and_worst_first(client_logged_in: Client) -> None:

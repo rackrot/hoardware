@@ -65,7 +65,8 @@ def add_part(
     Use only after search_parts shows the part does not exist yet. `category` is an
     existing category name (see list_categories, which also lists the attribute keys that
     `attributes` may use). `unit` is count, g or m and cannot be changed once stock exists.
-    `min_stock` is the low-stock threshold in that unit. Giving `initial_quantity` AND
+    `min_stock` is the low-stock threshold in that unit (low when on hand
+    minus reserved is below it). Giving `initial_quantity` AND
     `location_id` also receives that much stock into the location, which changes on-hand
     stock; both are given together or not at all. Quantities are decimal text such as
     "12.5". One audit event covers the part and its stock.
