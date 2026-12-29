@@ -63,9 +63,9 @@
     <tbody role="rowgroup">
       {% for entry in items %}
       <tr role="row" id="stock-{{ entry.item.pk }}" data-testid="stock-row">
-        <td role="cell"><a href="/locations/{{ entry.item.location_id }}/">{{ entry.where }}</a></td>
-        <td role="cell" class="hw-num" data-label="Quantity" data-testid="stock-quantity"><span class="inline-block {{ entry.moved }}">{{ entry.quantity }}{% if entry.initial %} of {{ entry.initial }}{% endif %}</span></td>
-        <td role="cell" data-label="Label"{% if not entry.item.label %} class="hw-cell-empty"{% endif %}>{{ entry.item.label }}</td>
+        <td><a href="/locations/{{ entry.item.location_id }}/">{{ entry.where }}</a></td>
+        <td class="hw-num" data-label="Quantity" data-testid="stock-quantity"><span class="inline-block {{ entry.moved }}">{{ entry.quantity }}{% if entry.initial %} of {{ entry.initial }}{% endif %}</span></td>
+        <td data-label="Label"{% if not entry.item.label %} class="hw-cell-empty"{% endif %}>{{ entry.item.label }}</td>
       </tr>
       {% endfor %}
     </tbody>

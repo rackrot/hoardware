@@ -41,11 +41,11 @@
       {% for token in tokens %}
         <tr role="row">
           <th role="rowheader" scope="row">{{ token.name }}</th>
-          <td role="cell" data-label="Prefix"><code class="hw-data">hw_{{ token.prefix }}_...</code></td>
-          <td role="cell" data-label="Scope">{% if token.read_only %}read-only{% else %}read-write{% endif %}</td>
-          <td role="cell" data-label="Last used">{{ token.last_used_at|default:"never" }}</td>
-          <td role="cell" data-label="Expires">{{ token.expires_at|default:"never" }}</td>
-          <td role="cell">
+          <td data-label="Prefix"><code class="hw-data">hw_{{ token.prefix }}_...</code></td>
+          <td data-label="Scope">{% if token.read_only %}read-only{% else %}read-write{% endif %}</td>
+          <td data-label="Last used">{{ token.last_used_at|default:"never" }}</td>
+          <td data-label="Expires">{{ token.expires_at|default:"never" }}</td>
+          <td>
             {% if token.revoked_at %}<span class="hw-badge"><svg class="hw-icon" aria-hidden="true"><use href="#i-ban"/></svg>Revoked</span>{% else %}
             <a class="hw-btn hw-btn-small hw-btn-danger max-md:min-h-11" href="{% url 'accounts:token-revoke' token.pk %}">Revoke<span class="hw-sr"> {{ token.name }}</span></a>
             {% endif %}

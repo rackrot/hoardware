@@ -21,10 +21,10 @@
       {% for defn in definitions %}
       <tr role="row" data-testid="attribute-row">
         <th role="rowheader" scope="row">{{ defn.label }}</th>
-        <td role="cell" class="hw-data" data-label="Key">{{ defn.key }}</td>
-        <td role="cell" data-label="Type">{{ defn.get_type_display }}{% if defn.choices %} ({{ defn.choices|join:", " }}){% endif %}</td>
-        <td role="cell" data-label="Required">{{ defn.required|yesno:"Yes,No" }}</td>
-        <td role="cell">
+        <td class="hw-data" data-label="Key">{{ defn.key }}</td>
+        <td data-label="Type">{{ defn.get_type_display }}{% if defn.choices %} ({{ defn.choices|join:", " }}){% endif %}</td>
+        <td data-label="Required">{{ defn.required|yesno:"Yes,No" }}</td>
+        <td>
           <div class="hw-actions">
             <a class="hw-btn hw-btn-small max-md:min-h-11" href="{% url 'inventory:attribute_edit' defn.pk %}" data-testid="attribute-edit">Edit<span class="hw-sr"> {{ defn.label }}</span></a>
             <form method="post" action="{% url 'inventory:attribute_delete' defn.pk %}">
@@ -34,7 +34,7 @@
           </div>
         </td>
       </tr>
-      {% empty %}<tr role="row"><td role="cell" colspan="5" data-testid="no-attributes">No attributes yet.</td></tr>
+      {% empty %}<tr role="row"><td colspan="5" data-testid="no-attributes">No attributes yet.</td></tr>
       {% endfor %}
     </tbody>
   </table>

@@ -43,13 +43,13 @@
     <tbody role="rowgroup">
       {% for event in page.object_list %}
       <tr role="row" data-testid="audit-row">
-        <td role="cell" data-label="When"><time class="whitespace-nowrap" datetime="{{ event.at|date:'c' }}">{{ event.at|date:"Y-m-d H:i" }}</time></td>
+        <td data-label="When"><time class="whitespace-nowrap" datetime="{{ event.at|date:'c' }}">{{ event.at|date:"Y-m-d H:i" }}</time></td>
         <th role="rowheader" scope="row"><a class="hw-rowlink" href="{% url 'audit:detail' event.pk %}">{{ event.summary|default:event.action|nbsp_units }}</a></th>
-        <td role="cell" class="hw-data" data-label="Action">{{ event.action }}</td>
-        <td role="cell" data-label="User">{{ event.username|default:"system" }}</td>
-        <td role="cell" data-label="Token"{% if not event.token_name %} class="hw-cell-empty"{% endif %}>{{ event.token_name }}</td>
-        <td role="cell" data-label="Source">{{ event.source }}</td>
-        <td role="cell"{% if not event.undone_at %} class="hw-cell-empty"{% endif %}>{% if event.undone_at %}<span class="hw-badge"><svg class="hw-icon" aria-hidden="true"><use href="#i-undo-2"/></svg>Undone</span>{% endif %}</td>
+        <td class="hw-data" data-label="Action">{{ event.action }}</td>
+        <td data-label="User">{{ event.username|default:"system" }}</td>
+        <td data-label="Token"{% if not event.token_name %} class="hw-cell-empty"{% endif %}>{{ event.token_name }}</td>
+        <td data-label="Source">{{ event.source }}</td>
+        <td{% if not event.undone_at %} class="hw-cell-empty"{% endif %}>{% if event.undone_at %}<span class="hw-badge"><svg class="hw-icon" aria-hidden="true"><use href="#i-undo-2"/></svg>Undone</span>{% endif %}</td>
       </tr>
       {% endfor %}
     </tbody>

@@ -65,8 +65,8 @@
         {% for row in item.rows %}
         <tr role="row">
           <th role="rowheader" scope="row" class="hw-data">{{ row.field }}</th>
-          <td role="cell" data-label="Before">{% if not row.has_before %}<span class="hw-muted">n/a</span>{% elif row.before is None %}<span class="hw-muted">Not set</span>{% else %}<del>{{ row.before }}</del>{% endif %}</td>
-          <td role="cell" data-label="After">{% if not row.has_after %}<span class="hw-muted">n/a</span>{% elif row.after is None %}<span class="hw-muted">Not set</span>{% else %}<ins>{{ row.after }}</ins>{% endif %}</td>
+          <td data-label="Before">{% if not row.has_before %}<span class="hw-muted">n/a</span>{% elif row.before is None %}<span class="hw-muted">Not set</span>{% else %}<del>{{ row.before }}</del>{% endif %}</td>
+          <td data-label="After">{% if not row.has_after %}<span class="hw-muted">n/a</span>{% elif row.after is None %}<span class="hw-muted">Not set</span>{% else %}<ins>{{ row.after }}</ins>{% endif %}</td>
         </tr>
         {% endfor %}
       </tbody>

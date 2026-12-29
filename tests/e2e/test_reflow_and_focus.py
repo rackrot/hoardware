@@ -6,8 +6,10 @@ from playwright.sync_api import Page, expect
 
 from accounts.tokens import create_token
 from audit.models import AuditEvent
+from audit.undo import undo
 from inventory.models import AttributeDefinition, PartType
 from inventory.services import catalog, locations, stock
+from inventory.tests.factories import make_location, make_part
 from projects.services import projects, reservations
 
 pytestmark = pytest.mark.e2e
@@ -190,3 +192,22 @@ def test_focus_comes_back_after_a_swap(logged_in_page: Page, live_server, user) 
     row.get_by_test_id("line-remove").press("Enter")
     expect(row).to_have_count(0)
     expect(page.get_by_role("heading", name="Parts list")).to_be_focused()
+
+
+def test_a_refused_undo_focuses_the_link_to_the_change(
+    logged_in_page: Page, live_server
+) -> None:
+    page = logged_in_page
+    part = make_part(name="Nut")
+    shelf = make_location("Shelf")
+    page.goto(f"{live_server.url}/catalog/parts/{part.pk}/")
+    receive = page.get_by_test_id("receive-form")
+    receive.locator("[name=receive-location]").select_option(str(shelf.pk))
+    receive.locator("[name=receive-quantity]").fill("10")
+    page.get_by_test_id("receive-submit").click()
+    expect(page.get_by_test_id("toast-undo")).to_be_visible()
+    # Undone elsewhere in the meantime, so the toast's Undo is refused.
+    undo(AuditEvent.objects.latest("pk"))
+
+    page.get_by_test_id("toast-undo").press("Enter")
+    expect(page.get_by_role("link", name="See the change")).to_be_focused()

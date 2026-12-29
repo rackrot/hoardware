@@ -17,13 +17,13 @@
     <tbody role="rowgroup">
       {% for row in rows %}
       <tr role="row" data-testid="part-row">
-        <td role="cell" class="hw-cell-thumb">{% include "inventory/catalog/_part_thumb.html" with part=row.part only %}</td>
+        <td class="hw-cell-thumb">{% include "inventory/catalog/_part_thumb.html" with part=row.part only %}</td>
         <th role="rowheader" scope="row"><a href="{% url 'inventory:part_detail' row.part.pk %}" data-testid="part-link" class="hw-rowlink">{{ row.part.name|nbsp_units }}</a></th>
-        <td role="cell" class="hw-muted">{{ row.part.category.name }}</td>
-        <td role="cell" data-label="Location" data-testid="part-location"{% if not row.place %} class="hw-cell-empty"{% endif %}>{{ row.place }}</td>
-        <td role="cell" class="hw-num" data-label="On hand" data-testid="part-on-hand"><span class="hw-qty">{{ row.on_hand }}</span></td>
-        <td role="cell" class="hw-num" data-label="Available" data-testid="part-available"><span class="hw-qty">{{ row.available }}</span></td>
-        <td role="cell"{% if not row.low %} class="hw-cell-empty"{% endif %}>{% if row.low %}{% include "inventory/catalog/_low_stock.html" %}{% endif %}</td>
+        <td class="hw-muted">{{ row.part.category.name }}</td>
+        <td data-label="Location" data-testid="part-location"{% if not row.place %} class="hw-cell-empty"{% endif %}>{{ row.place }}</td>
+        <td class="hw-num" data-label="On hand" data-testid="part-on-hand"><span class="hw-qty">{{ row.on_hand }}</span></td>
+        <td class="hw-num" data-label="Available" data-testid="part-available"><span class="hw-qty">{{ row.available }}</span></td>
+        <td{% if not row.low %} class="hw-cell-empty"{% endif %}>{% if row.low %}{% include "inventory/catalog/_low_stock.html" %}{% endif %}</td>
       </tr>
       {% endfor %}
     </tbody>

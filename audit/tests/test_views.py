@@ -118,7 +118,7 @@ def test_detail_tells_absent_null_and_empty_apart(client_logged_in) -> None:
 
     def cells(field: str) -> list[str]:
         row = html.decode().split(f'class="hw-data">{field}</th>')[1].split("</tr>")[0]
-        return re.findall(r'<td role="cell" data-label="\w+">(.*?)</td>', row)
+        return re.findall(r'<td data-label="\w+">(.*?)</td>', row)
 
     absent = '<span class="hw-muted">n/a</span>'
     assert cells("min_stock") == [absent, '<span class="hw-muted">Not set</span>']

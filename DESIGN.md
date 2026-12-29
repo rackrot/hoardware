@@ -221,7 +221,7 @@ The sample app draws its screens in the browser, so it starts the same movements
 | Import result | `.hw-badge` | New (`ok`, `circle-plus`), Update (`info`, `pencil`), Skipped (`chevrons-right`), Error (`error`, `octagon-x`), No change (`check`) |
 | Notice | `.hw-notice[data-status]` | Says what happened and the next step |
 | Figures | `.hw-figures`, `.hw-figure-main` | Related numbers share one panel. Never a row of equal cards |
-| Table | `.hw-table`, `.hw-table-cards` | Figures right-aligned with units. Cards below 48rem; keep the table roles, `display` removes them. On a cell with nothing to show, the template adds `.hw-cell-empty`: spaces inside the cell stop `:empty` from matching. Wrap a number and its unit in `.hw-qty`. A table too wide for its panel scrolls inside it |
+| Table | `.hw-table`, `.hw-table-cards` | Figures right-aligned with units. Cards below 48rem; keep the `table`, `rowgroup`, `row`, `columnheader` and `rowheader` roles, as `display` can remove them; a `td` needs none (`role="cell"` is redundant and fails lint). On a cell with nothing to show, the template adds `.hw-cell-empty`: spaces inside the cell stop `:empty` from matching. Wrap a number and its unit in `.hw-qty`. A table too wide for its panel scrolls inside it |
 | Part tile | `.hw-thumb` | Photo (`<img>`, cropped to the square), or part mark |
 | Photos | `.hw-gallery` | Whole photo, caption, order buttons and Remove. Buttons name the photo they act on |
 | Location tree | `.hw-tree`, `.hw-tree-row` | Nested lists, name and count in each row |

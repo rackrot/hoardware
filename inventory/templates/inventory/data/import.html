@@ -48,9 +48,9 @@
       <tbody role="rowgroup">
         {% for row in rows %}
         <tr role="row" data-testid="import-row" data-line="{{ row.line }}">
-          <td role="cell" class="hw-data" data-label="Line">{% if row.line %}{{ row.line }}{% else %}file{% endif %}</td>
-          <td role="cell">{% include "inventory/data/_status.html" with status=row.status %}</td>
-          <td role="cell">{{ row.text }}</td>
+          <td class="hw-data" data-label="Line">{% if row.line %}{{ row.line }}{% else %}file{% endif %}</td>
+          <td>{% include "inventory/data/_status.html" with status=row.status %}</td>
+          <td>{{ row.text }}</td>
         </tr>
         {% endfor %}
       </tbody>
