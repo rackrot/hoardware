@@ -1,0 +1,57 @@
+/* Tailwind 4 mapping for the Hoardware app, using its own token names. New Open Design projects use ../tailwind-v4.css instead. In theme/static_src/src/styles.css:
+     @import "tailwindcss";
+     @import "./tokens.css";
+     @import "./tailwind-theme.css";
+     @import "./components.css";
+   Gives bg-surface, text-muted, border-edge, font-head, text-title, rounded-panel and so on. */
+
+@theme inline {
+  --color-bg: var(--hw-bg);
+  --color-surface: var(--hw-surface);
+  --color-raised: var(--hw-raised);
+  --color-well: var(--hw-well);
+  --color-card: var(--hw-card);
+  --color-fg: var(--hw-fg);
+  --color-muted: var(--hw-muted);
+  --color-border: var(--hw-border);
+  --color-edge: var(--hw-edge);
+
+  --color-cabinet: var(--hw-cabinet);
+  --color-cabinet-edge: var(--hw-cabinet-edge);
+  --color-drawer: var(--hw-drawer);
+  --color-on-drawer: var(--hw-on-drawer);
+  --color-open: var(--hw-open);
+  --color-on-open: var(--hw-on-open);
+  --color-brand-text: var(--hw-brand-text);
+
+  --color-action: var(--hw-action);
+  --color-action-hover: var(--hw-action-hover);
+  --color-action-edge: var(--hw-action-edge);
+  --color-on-action: var(--hw-on-action);
+  --color-link: var(--hw-link);
+  --color-focus: var(--hw-focus);
+
+  --color-ok: var(--hw-ok);
+  --color-ok-bg: var(--hw-ok-bg);
+  --color-warn: var(--hw-warn);
+  --color-warn-bg: var(--hw-warn-bg);
+  --color-short: var(--hw-short);
+  --color-short-bg: var(--hw-short-bg);
+  --color-error: var(--hw-error);
+  --color-error-bg: var(--hw-error-bg);
+  --color-info: var(--hw-info);
+  --color-info-bg: var(--hw-info-bg);
+
+  --font-head: var(--hw-font-head);
+  --font-sans: var(--hw-font-body);
+  --font-mono: var(--hw-font-data);
+
+  --text-figure: var(--hw-text-figure);
+  --text-title: var(--hw-text-title);
+  --text-heading: var(--hw-text-heading);
+  --text-label: var(--hw-text-label);
+
+  --radius-badge: var(--hw-radius-badge);
+  --radius-control: var(--hw-radius-control);
+  --radius-panel: var(--hw-radius-panel);
+}

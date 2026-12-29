@@ -1,146 +1,291 @@
-# Design: hoardware
+---
+name: Hoardware
+category: Productivity & SaaS
+surface: web
+description: "Industrial parts-cabinet system for a workshop inventory app: painted steel panels, an amber cabinet for navigation and bins, one teal main action, Barlow Condensed labels, light and dark."
+colors:
+  background: "#d5dada"
+  surface: "#f0f2f2"
+  foreground: "#161a1b"
+  secondary: "#e8b04b"
+  accent: "#006b65"
+---
 
-## Scope and evidence
-- Surfaces and users: the whole web UI (Dashboard, Parts, Locations, Projects, Shopping, Scan, Audit; plan slices S8-S15, S19) for a small shared workshop. Users work on a phone at the bench (QR scan, quick lookup, stock adjust) and at a desk (cataloging, BOM planning). Phone and desktop are equal; design mobile-first.
-- Sources inspected: `docs/VISION.md`, `docs/PLAN.md`, `assets/hoardware-logo.svg`, `theme/templates/base.html`, `theme/static_src/src/styles.css`. Today the app has no design system: `base.html` uses stock Tailwind grays (`bg-gray-50`, `text-gray-900`) and no theme, nav or tokens. This file is the first standard.
-- Established (owner decisions): workshop-utility personality, warm, practical, dense, friendly not playful; light and dark from `prefers-color-scheme` on day one (manual toggle later); same semantic tokens redefined for dark, not inverted; left sidebar on desktop, bottom tab bar plus More on phone, Scan prominent; system font stacks and mono for data, no webfonts or CDN; inline Lucide SVG icons (ISC licence); status is never color alone.
-- `UNCONFIRMED` brand assumptions: logo colors are amber #E8B04B (cabinet), #B98424, #F6D48A, teal #2BB3A3 (dragon), ink #16181D, brown #8A5E14. Mapping amber to brand/structure and teal to action is a proposal. The hue-80 warm tint of neutrals is a proposal.
+# Hoardware
 
-## Foundations
+> Category: Productivity & SaaS
 
-### Color roles
-Author in OKLCH `oklch(L C H)`; ship the hex as fallback. Token names are semantic; components never use raw values. Surfaces are off-white and soft ink, never `#fff`/`#000`. Neutrals are tinted toward hue 80.
+Industrial parts-cabinet system for a workshop inventory app: painted steel panels, an amber cabinet for navigation and bins, one teal main action, Barlow Condensed labels, light and dark.
+
+Exact values live in `theme/static_src/src/tokens.css`, component styles in `theme/static_src/src/components.css`, and every component is shown in `components.html` in the Open Design system `user:hoardware`.
+
+## Product context
+
+- Hoardware is a workshop inventory app for a small shared workshop: what you have, where it is, and which project needs it.
+- It covers parts, storage locations, projects with a parts list, shopping, scanning, printed bin labels and an audit log.
+- People use a phone at the bench (scan, look up, change stock) and a desk for cataloguing and project planning. Both matter equally; build phone first.
+- Stock has four numbers: on hand, reserved by projects, available, and the minimum to keep. Available is on hand minus reserved. Amounts are in pieces, metres or grams.
+- A part is "Low" when available is under its minimum. Reserving can make a part low, even though nothing has left the shelf.
+
+## Direction
+
+- Industrial and garage, taken from the logo. The interface is a steel parts cabinet: panels are drawer fronts, each with a label holder, and the current place is the open drawer.
+- Personality: practical, dense, plain. Friendly, not playful.
+- Character comes from shape, edges and type. Never from rust, rivets, brushed metal, stencil lettering, hazard stripes or tyre marks.
+
+## Colour palette
+
+Every token is one `light-dark()` declaration that follows `color-scheme`. `data-theme="light"` or `"dark"` on any element forces a theme, which is all a later manual toggle needs. Components use tokens, never raw values.
+
+Steel is the ground, amber is the cabinet, teal is the machine you switch on. `--accent` is the teal, for the one main action. Amber has no shared name, so it cannot be picked up as an accent: use `--hw-cabinet`, `--hw-drawer` and `--hw-open` for navigation, bins and the current selection only.
+
+At a glance, light values:
+
+- **Background** (`#d5dada`): machine grey, the page
+- **Surface** (`#f0f2f2`): painted steel, panels
+- **Foreground** (`#161a1b`): text
+- **Muted** (`#454d4f`): secondary text and units
+- **Border** (`#5c6567`): edges of panels and controls
+- **Accent** (`#006b65`): enamel teal, the one main action
+- **Cabinet** (`#e8b04b`): amber, for navigation, bins and the current selection
 
 | Token | Light | Dark | Use |
 |---|---|---|---|
-| `--color-bg` | oklch(.975 .006 85) `#F9F6F2` | oklch(.19 .008 80) `#161310` | page |
-| `--color-surface` | oklch(.992 .004 85) `#FEFCF9` | oklch(.23 .009 80) `#1F1C18` | cards, tables, sidebar |
-| `--color-raised` | oklch(.96 .008 85) `#F4F1EC` | oklch(.27 .010 80) `#292621` | table header, hover row, inset |
-| `--color-fg` | oklch(.22 .012 80) `#1E1A14` | oklch(.94 .008 85) `#EEEBE5` | body text |
-| `--color-muted` | oklch(.46 .012 80) `#5C5751` | oklch(.74 .010 85) `#AEAAA4` | secondary text |
-| `--color-border` | oklch(.88 .010 85) `#DAD7D0` | oklch(.34 .010 80) `#3B3732` | decorative separators only |
-| `--color-control` | oklch(.58 .012 80) `#7E7A73` | oklch(.60 .012 80) `#848078` | input, checkbox, button outlines |
-| `--color-brand` | oklch(.52 .10 75) `#8A5F18` | oklch(.82 .12 82) `#EBBC63` | amber text, active nav marker, links to structure |
-| `--color-brand-fill` | oklch(.80 .13 82) `#E7B551` | same | logo-colored fills, selected-nav background, icons; text on it is `--color-fg` |
-| `--color-action` | oklch(.50 .09 190) `#00736F` | oklch(.72 .10 190) `#4AB9B2` | primary button fill |
-| `--color-on-action` | oklch(.99 .004 190) `#F9FDFC` | oklch(.20 .02 190) `#0B1918` | text on primary |
-| `--color-action-text` | oklch(.46 .09 190) `#006763` | oklch(.80 .10 190) `#67D2CC` | teal links and text buttons |
-| `--color-focus` | oklch(.45 .12 230) `#005F8A` | oklch(.78 .12 230) `#59C5F5` | focus ring (blue, distinct from amber and teal) |
+| `--hw-bg` | `#d5dada` | `#121516` | Page |
+| `--hw-surface` | `#f0f2f2` | `#1d2223` | Panels |
+| `--hw-raised` | `#e2e6e6` | `#272d2f` | Panel heads, table heads, hover |
+| `--hw-well` | `#c6cccc` | `#0b0d0e` | Part marks, inside of bars |
+| `--hw-card` | `#fbfcfc` | `#30383a` | Label holders, fields, plain buttons |
+| `--hw-fg` | `#161a1b` | `#e6eaea` | Text |
+| `--hw-muted` | `#454d4f` | `#a9b2b3` | Secondary text, units |
+| `--hw-border` | `#b3baba` | `#374042` | Lines between rows only, never the edge of a control |
+| `--hw-edge` | `#5c6567` | `#7c888a` | Edges of panels, fields and buttons |
+| `--hw-cabinet` | `#e8b04b` | `#181c1d` | Side menu, phone bar, bins |
+| `--hw-cabinet-edge` | `#7d5410` | `#7c888a` | Drawer edges and pulls |
+| `--hw-drawer` | `#f6d48a` | `#272d2f` | Closed drawer |
+| `--hw-on-drawer` | `#16181d` | `#e6eaea` | Text on a closed drawer |
+| `--hw-open` | `#16181d` | `#e8b04b` | Open drawer: the current place or selection |
+| `--hw-on-open` | `#f6d48a` | `#16181d` | Text on the open drawer |
+| `--hw-brand-text` | `#724c0e` | `#ebbc63` | Amber as text on steel |
+| `--hw-action` | `#006b65` | `#46b8ae` | Main button |
+| `--hw-action-hover` | `#00544f` | `#63ccc2` | Main button, hovered |
+| `--hw-action-edge` | `#003f3b` | `#1f7f77` | Main button edge and lip |
+| `--hw-on-action` | `#f7fcfb` | `#0a1918` | Text on the main button |
+| `--hw-link` | `#005c57` | `#6ad3ca` | Links in text |
+| `--hw-focus` | `#0a4fa3` | `#66c2ff` | Focus ring |
 
-Raw logo colors: `#E8B04B` and `#2BB3A3` fail as text on the light surface (1.8:1 and 2.4:1) so they are never used for text or as a control's only boundary there. Raw amber is allowed for fills, the logo and icons that carry no meaning alone; teal appears only through the `--color-action*` tokens. On dark, amber and teal both clear 7:1, but use the dark-sibling tokens above, not the raw values.
-
-Status tokens (`--color-ok`, `--color-warn`, `--color-short`, `--color-error`, `--color-info`), text and icon color on the surface, with a tinted `-bg` at about L .95 light / .27 dark:
-
-| Status | Light | Dark | Icon (Lucide) | Label |
+| Status | Light, tint | Dark, tint | Icon | Words |
 |---|---|---|---|---|
-| ok | oklch(.46 .11 150) `#1D6835` | oklch(.80 .13 150) `#7CD591` | `circle-check` (circle) | Available |
-| warn | oklch(.50 .12 70) `#8E5400` | oklch(.82 .13 80) `#F0BA59` | `triangle-alert` (triangle) | Low stock / Reserved elsewhere |
-| short | oklch(.48 .15 35) `#A03317` | oklch(.78 .14 40) `#FF9670` | `package-minus` (box, minus) | Short by N |
-| error | oklch(.48 .19 25) `#B00A1D` | oklch(.78 .14 25) `#FF9189` | `octagon-x` (octagon) | Failed |
-| info | oklch(.46 .11 250) `#1D5B92` | oklch(.80 .10 250) `#8CC3FC` | `info` (circle, i) | Note |
+| ok | `#1b5e32`, `#cde5d4` | `#7cd591`, `#17321f` | `circle-check` | Available, Reserved |
+| warn | `#704100`, `#f5ddab` | `#f0ba59`, `#3a2a0c` | `triangle-alert`, `lock` | Low, Reserved elsewhere |
+| short | `#8f2c0d`, `#f4d2c4` | `#ff9e7a`, `#44200f` | `package-minus` | Short by N unit |
+| error | `#a00a1c`, `#f5cdcf` | `#ff9a98`, `#471719` | `octagon-x` | Failed |
+| info | `#174f80`, `#cddfef` | `#8cc3fc`, `#14304a` | `info` | Note |
 
-Lucide icon names are `UNVERIFIED` against the installed set. Color-vision rule: warn, short and error sit at close hues, so they must differ by icon silhouette (triangle, box, octagon) and by the text label, never by hue. The status text is always in the badge. `UNVERIFIED`: no CVD simulation has been run; do it on the rendered badges.
+Shared Open Design names carry the same values: `--bg`, `--surface`, `--fg` and `--muted` match their `--hw-` twins. The names that differ:
 
-### Contrast results (computed in `/tmp`, WCAG 2.x relative luminance)
-
-| Pair | Light | Dark | Need |
-|---|---|---|---|
-| fg / bg and surface; muted / bg and raised | 16.1 / 16.9; 6.6 / 6.4 | 15.6 / 14.3; 8.0 / 6.5 | 4.5 |
-| brand, action-text, focus on bg and surface | 5.2-6.8 | 8.7-10.5 | 4.5 text, 3 focus |
-| on-action / action; fg / brand-fill | 5.6; 9.2 | 7.6; 9.2 | 4.5 |
-| control on bg and surface | 4.0 / 4.2 | 4.7 / 4.3 | 3 |
-| ok, warn, short, error, info on bg and surface (lowest) | 5.7 (warn) | 7.8 (error) | 4.5 |
-
-`--color-border` measures 1.3 (light) and 1.6 (dark): it may separate rows and cards but never be the only edge of an input, button or checkbox. Re-run the check whenever a token changes; any text-on-tint pair (status `-bg`) is `UNVERIFIED` until measured.
-
-### Typography
-System stacks only. Sans: `system-ui` family. Mono: `ui-monospace` family, used for part numbers, SKUs, quantities, thread sizes, with tabular figures. Body is at least 16px on inputs (prevents iOS zoom); table text may be 14px on wide screens.
-
-| Role | Size / weight | Notes |
+| Shared name | Same as | Watch for |
 |---|---|---|
-| Display | 30 / 700 | dashboard totals, empty-state title only |
-| Heading | 24, 20, 16 / 600 | page, section, card title; one h1 per page |
-| Body | 16 / 400, line height 1.5 | prose capped near 65ch |
-| Label | 14 / 500 | field labels, column heads, badges, nav; sentence case |
-| Data | mono 14-16 / 500 | right-aligned in tables; unit in sans `--color-muted` after the number |
+| `--surface-warm` | `--hw-raised` | A second steel tier. It is not warm |
+| `--border` | `--hw-edge` | Edge of panels, fields and buttons |
+| `--border-soft` | `--hw-border` | Lines between rows only |
+| `--accent`, `--accent-on`, `--accent-hover` | `--hw-action`, `--hw-on-action`, `--hw-action-hover` | Main action only |
+| `--success`, `--warn`, `--danger` | `--hw-ok`, `--hw-warn`, `--hw-error` | Text and icons on their own tint, `--hw-ok-bg` and so on |
+| `--elev-raised` | `--hw-shadow-float` | Undo message and dialogs only, never a panel |
 
-No weight change between states. Scale steps are the only sizes used.
+- Status always has an icon and a word. Low, short and error have close hues, so shape and wording tell them apart.
+- Amber fills mean cabinet or selection, never warning.
+- Printed labels are `#000` on `#fff` in both themes.
 
-### Spacing, layout, shape, elevation
-- Rhythm: 4px base; steps 4, 8, 12, 16, 24, 32, 48. Table rows 40px on wide screens (comfortable 48), phone cards 12px padding.
-- Widths: page content max 80rem; forms and detail panels 40rem; tables fill the content area. Sidebar 14rem (icons plus labels).
-- Shape: radius 6px controls, 10px cards and sheets, full for badges and thumbs-in-circle avoided (thumbs are rounded squares).
-- Elevation by lightness steps (bg, surface, raised). Shadows only for floating layers (toast, menus, bottom bar), and a 1px `--color-border` on surfaces.
-- Icons: Lucide only, 20px default, 24px in tab bar, `currentColor`, stroke width constant. An icon-only control has an accessible name.
+### Contrast, calculated from the values above (WCAG 2.x)
 
-## Patterns and states
+| Pair | Light | Dark | Needs |
+|---|---|---|---|
+| Text on page / panel | 12.4 / 15.6 | 15.1 / 13.3 | 4.5 |
+| Secondary text on page / panel | 6.1 / 7.7 | 8.5 / 7.4 | 4.5 |
+| Link on page / panel | 5.6 / 7.0 | 10.3 / 9.0 | 4.5 |
+| Text on main button / hovered | 6.2 / 8.5 | 7.5 / 9.4 | 4.5 |
+| Closed / open drawer text | 12.4 / 12.4 | 11.5 / 9.1 | 4.5 |
+| Status text on its own tint, lowest | 5.7 (error) | 7.1 (short) | 4.5 |
+| Control edge on page / panel | 4.2 / 5.3 | 5.0 / 4.4 | 3 |
+| Drawer edge on cabinet / drawer | 3.4 / 4.7 | 4.7 / 3.8 | 3 |
+| Focus ring on page / cabinet | 5.6 / 4.0 | 9.4 / 8.8 | 3 |
+| Field error on page / panel | 5.8 / 7.3 | 9.0 / 7.9 | 4.5 |
+| Text / plain badge on raised steel | 13.9 / 6.9 | 11.5 / 6.5 | 4.5 |
+| Selected status tab on page / panel | 12.6 / 15.8 | 9.4 / 8.2 | 3 |
+| Text / secret edge on warn tint | 13.2 / 4.5 | 11.4 / 3.8 | 4.5 / 3 |
+| Control edge on raised steel | 4.8 | 3.8 | 3 |
 
-### Product objects
-- **Part row (desktop) / card (phone):** thumb 40px (placeholder when no photo), name, category, quantity with unit, location, low-stock flag. Card keeps thumb, name, quantity+unit and location; category moves to a secondary line; the whole card is the link. Photo grid is a later option, not specified.
-- **Stock quantity:** mono number plus unit (`pcs`, `g`, `m`) in muted sans; "on hand" is primary, "reserved" and "available" appear on the detail page. Never an unlabeled bare number. Zero is shown as 0, not blank.
-- **Low-stock flag:** warn badge with `triangle-alert` and the text "Low", shown when on hand is under the part's minimum; appears with the quantity, not at the row's far edge.
-- **BOM line:** part, needed quantity, status badge (Available / Short by N / Reserved elsewhere, each icon plus text), line actions. **Project summary bar:** a segmented bar (held, available, short) with a text legend and counts ("12 of 15 lines ready"); segments differ by fill pattern as well as color.
-- **Location breadcrumb:** `Shop > Shelf 2 > Bin A3`, each level a link, truncates in the middle on narrow screens and keeps the last level; the full path is available as text.
-- **Photo gallery:** primary photo first, thumbs below, tap opens a viewer; every image has alt text built from the part name; placeholder is a neutral Lucide `image` tile, not the logo.
-- **Scan quick-action panel:** opened by a QR scan on the part or bin page. Top: location breadcrumb and primary photo. Then current quantity (Display size), large `-` and `+` buttons, "Use N" with a numeric field and unit, and a "Move" action. Primary targets are 56px high, at least 44px always. One tap changes stock; no confirm dialog.
-- **Undo toast:** appears after every stock change near the bottom (above the tab bar on phone), "Used 3 pcs. Undo", stays 8 seconds and pauses on hover and focus; Undo reverts through the audit trail. A toast never carries the only copy of an error.
-- **Forms:** visible labels, right `type`/`inputmode`, unit shown beside quantity fields. htmx inline validation runs on blur and on submit, not per keystroke; the error appears under the field with the fix and keeps input. Phone forms have a sticky bottom Save bar.
-- **Shopping list:** grouped by project or supplier, rows with part, missing quantity with unit, optional supplier link and price; checkable rows (checked state is a checkmark plus strike-through, not color). Link opens externally with an icon cue.
-- **Empty / loading / error:** empty states say what the screen is for and offer the first action (the dragon logo may appear once, small, on Parts and Projects only). Loading uses skeletons matching the final row/card layout. Errors say what failed and the next step and keep the user's work.
+Recalculate when a token changes. `UNVERIFIED`: colour-vision simulation of the status badges.
 
-### State matrix (buttons, inputs, nav items, rows, badges-as-links)
+## Typography
+
+- Display: "Barlow Condensed", "Arial Narrow", "Roboto Condensed", system-ui, sans-serif
+- Body: system-ui, -apple-system, "Segoe UI", sans-serif
+- Mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace
+
+Barlow Condensed (SIL OFL 1.1, three self-hosted Latin files in `theme/static/css/fonts/`) is for titles, labels and buttons. To drop it, remove its name from `--font-display`; the system condensed font takes over.
+
+| Role | Size and weight | Use |
+|---|---|---|
+| Figure | 44 / 700 head | The one number a panel is about, with its unit |
+| Title | 36 / 700 head, uppercase | Page name, one `h1` per page |
+| Heading | 24 / 600 head | Section text, empty states |
+| Label | 18 / 600 head | Fields, buttons, menu, label holders |
+| Table head, badge, phone bar | 16 / 600 head | |
+| Body | 16 / 400 system, line height 1.5 | Up to 65 characters a line |
+| Data | 16 mono, tabular | Codes, and figures in tables |
+| Small | 14 system | Smallest size on screen |
+
+Uppercase only for page titles, label holders and side menu drawers. Buttons, fields, badges and text use sentence case.
+
+## Spacing and shape
+
+- 4px base: 4, 8, 12, 16, 24, 32, 48. `--space-5` (20px) exists only because the shared names need it; no component uses it.
+- Corners: 2px badges and label holders, 3px buttons and fields, 4px panels and drawers. Round only for drawer pulls.
+- Edges: 1px on panels, 2px on controls and drawers, 3px on the label holder frame.
+- Shadow only on things that float: the undo message and dialogs.
+- Control heights: 36px small (desktop tables), 44px normal, 56px at the bench.
+- Side menu 15rem, page content up to 80rem.
+
+## Motion
+
+Movement only shows where you went or what changed. Nothing plays by itself. Things leave in 240ms and arrive in 360ms (`--motion-fast`, `--motion-base`), and there are no other speeds, no bounce and no library. Arrivals start gently, speed up and settle (`--ease-standard`): a start that covers most of the distance at once looks jerky.
+
+The app is made of separate pages from the server, so the movements are all in `theme/static_src/src/components.css`. The browser starts the page changes, and htmx or the server sets the classes for the rest. No script of ours is needed.
+
+| Change | What moves | How |
+|---|---|---|
+| Page | The old one fades, the new one rises 24px. The menu stays where it is | `@view-transition`, already in the styles. Nothing to add |
+| Opening or leaving a part | Its picture tile travels between the list and the part's page | The same `style="view-transition-name: part-12"` on the `.hw-thumb` of both pages |
+| Drawer, tab or bin | The fill changes and the pull widens, 240ms | `aria-current` |
+| Number | Only a number that changed: up when added, down when used | The server adds `.hw-up` or `.hw-down` in the htmx response |
+| Badge, readiness bar, field error | Fades in once, in place | The server adds `.hw-appear` in the htmx response |
+| A block replaced by htmx | The old content fades, then the new content fades in | `.hw-fade` on the target, with `hx-swap="innerHTML swap:240ms"` |
+| Undo message | Rises 24px, stays 8 seconds, then fades. It waits while pointed at or focused. A new one replaces the old | `.hw-toast.hw-toast-auto` |
+| Dialog | Rises 24px over a dimmed page, then fades | `showModal()`, `close()` |
+| Loading | Placeholder rows cover the old ones, only after 150ms | `.hw-wait` around the results and a `.hw-loading`; `hx-indicator` points at it |
+| Working button | "Saving" and a spinner after 150ms, one turn every 800ms. It keeps its width | `.hw-btn-wait` in a form or button that sends an htmx request |
+
+- A `view-transition-name` appears once on a page. Two the same, and the browser skips the whole movement. Show one undo message at a time for the same reason.
+- Put `.hw-up`, `.hw-down` and `.hw-appear` in htmx responses only, never in a full page, or they play on every load.
+- htmx sets `.htmx-request`, `.htmx-swapping`, `.htmx-settling` and `.htmx-added` itself. Leave its own view transitions off.
+- A control never waits for a movement. One tap changes stock, and the next tap counts at once: `hx-sync="this:queue all"`.
+- "Saving" shows for htmx requests. An ordinary form post shows the browser's own loading sign.
+- A pressed button moves its lip at once, with no layout shift.
+- Search results do not move while someone types, and sections do not appear on scroll.
+- Never add a wait to show a loading state.
+- Move and fade only. Do not animate size or position in the layout.
+- Under reduced motion everything switches at once, and the words still say what happened. The undo message still leaves after 8 seconds. A browser without page transitions changes pages at once too.
+
+The sample app draws its screens in the browser, so it starts the same movements from `assets/motion.js`: `swapScreen()`, `play()` and `leave()`. The real app does not ship that file. `preview/motion.html` plays each movement. The sample app, that file and the preview are in the Open Design system `user:hoardware`.
+
+## Icons and part marks
+
+`theme/templates/icons.svg` is one sprite for a server template: include the file as the first thing in `body`. `assets/icons.js`, in the Open Design system `user:hoardware`, adds the same symbols from a script, for pages without a server. Then use `<svg class="hw-icon" aria-hidden="true"><use href="#i-search"/></svg>`.
+
+- Lucide only, 20px, 24px in the phone bar, 2px line, `currentColor`. An icon-only control has an accessible name.
+- Part marks are twelve extra symbols on the same grid: `bolt`, `nut`, `washer`, `screw`, `bearing`, `extrusion`, `spool` (filament), `fuse`, `tie` (cable ties), `wire`, `sheet`, `caster`. The symbol is `i-part-` and the name, so `i-part-spool`. Use one where a part has no photo.
+- Usual meanings: `trash-2` delete, `pencil` edit, `upload`, `download`, `user`, `log-out`, `funnel` filter, `ellipsis` more, `map-pin` locations, `shopping-cart` shopping, `database` data, `history` audit, `key-round` tokens, and `chevron-left`, `-right`, `-up`, `-down`.
+
+## Images
+
+- A part shows its own photo. A part without one shows the mark for its kind, never a grey box.
+- A part image sits in a square tile (`.hw-thumb`): 48px in lists, 72px on the part's page on a phone, 96px on wider screens. The part's name is always beside it.
+- The open drawer with eyes (`theme/static/img/empty-drawer.svg`) is for empty screens only.
+- `assets/images/` in the Open Design system `user:hoardware` also holds screens of the sample app, light and dark, for showing what Hoardware looks like. Take them again when the design changes.
+
+## Logo
+
+`theme/static/img/hoardware-logo.svg`: an amber parts cabinet with a dragon looking out of one open drawer. Never redraw or recolour it. Clear space of one small drawer on every side, 32px minimum. On the amber cabinet it sits on a plate with the name (`.hw-brand` in `.hw-sidebar`).
+
+## Components
+
+| Component | Class | Rule |
+|---|---|---|
+| Side menu | `.hw-sidebar.hw-cabinet`, `.hw-drawer` | Dashboard, Parts, Scan, Projects, Locations, Shopping, Labels, Data, Audit, Tokens, Log out. Log out is a button in a form. Current page has `aria-current="page"` and becomes the open drawer |
+| Phone bar | `.hw-tabbar`, `.hw-tab` | Home, Parts, Scan, Projects, More. Scan is centre, raised, teal |
+| More | `.hw-more`, `.hw-more-menu` | Last in the phone bar: a `<details>` whose `<summary>` is a `.hw-tab`. Holds Locations, Shopping, Labels, Data, Audit, Tokens, Log out. Opens upwards, and scrolls inside itself in a short window |
+| Login | `.hw-login` | Logo and name over one panel, centred. No menu |
+| Panel | `.hw-panel`, `.hw-panel-head`, `.hw-holder` | Every titled panel has a label holder. No icon beside the title |
+| Button | `.hw-btn`, `-primary`, `-danger`, `-small`, `-bench` | One primary per screen. Name the action |
+| Field | `.hw-field`, `.hw-input`, `.hw-error` | Label above, unit beside, error under with the fix |
+| Form from the server | `.hw-form` | One class on the form styles bare labels, fields, help text and error lists, as `form.as_div` writes them. Errors move under the field |
+| File field | `.hw-input` or `.hw-form` on `type="file"` | Say which files it takes in the label |
+| Edit in a row | `.hw-inline` | A small form in a table cell: hidden label, field, Save. Full height on phone cards |
+| Filter bar | `.hw-filters` | In a panel above the results. The first field is the search, and the widest |
+| Status tabs | `.hw-segments` | Links. The current one has `aria-current="true"` and the open drawer fill |
+| Pages | `.hw-pager` | Previous, "Page 2 of 5", Next, with `rel="prev"` and `rel="next"`. Leave out a link that goes nowhere |
+| Badge | `.hw-badge[data-status]` | Icon and word, always. Without a status it is plain steel |
+| Project status | `.hw-badge` | Planned (`circle-dashed`), Active (`info`, `circle-play`), Done (`ok`, `circle-check`), Cancelled (`ban`) |
+| Import result | `.hw-badge` | New (`ok`, `circle-plus`), Update (`info`, `pencil`), Skipped (`chevrons-right`), Error (`error`, `octagon-x`), No change (`check`) |
+| Notice | `.hw-notice[data-status]` | Says what happened and the next step |
+| Figures | `.hw-figures`, `.hw-figure-main` | Related numbers share one panel. Never a row of equal cards |
+| Table | `.hw-table`, `.hw-table-cards` | Figures right-aligned with units. Cards below 48rem; keep the table roles, `display` removes them. On a cell with nothing to show, the template adds `.hw-cell-empty`: spaces inside the cell stop `:empty` from matching. Wrap a number and its unit in `.hw-qty`. A table too wide for its panel scrolls inside it |
+| Part tile | `.hw-thumb` | Photo (`<img>`, cropped to the square), or part mark |
+| Photos | `.hw-gallery` | Whole photo, caption, order buttons and Remove. Buttons name the photo they act on |
+| Location tree | `.hw-tree`, `.hw-tree-row` | Nested lists, name and count in each row |
+| Bins | `.hw-bins`, `.hw-bin` | A location's children in name order; the part's bin is open. No position data needed |
+| Location path | `.hw-crumbs` | Full path as text |
+| Readiness bar | `.hw-bar`, `.hw-legend` | Solid reserved, diagonal available, upright reserved elsewhere, outlined short. Always with the legend |
+| Undo message | `.hw-toast` | After every stock change. 8 seconds, pauses on hover and focus; a plain message with no button stays 3. Its button is 44px. Never the only copy of an error |
+| Undo message from the server | `.hw-toast-auto` with `.hw-toast` | Leaves by itself after 8 seconds, or 3 with no button. Undo is a button in a form |
+| Dialog | `.hw-dialog` | Native `<dialog>`, only for actions that cannot be undone |
+| Shopping list | `.hw-list`, `.hw-strike` | Checked is a tick and a line through |
+| Disclosure | `.hw-disclosure` | A `<details>` for a less common action. Also fits inside a panel |
+| Before and after | `.hw-table.hw-diff` | Old value in `<del>`, new in `<ins>`, under Before and After headings. Write "Not set" for no value |
+| One-time secret | `.hw-secret` in a warn notice | Says it will not be shown again. One tap selects all of it |
+| Empty | `.hw-empty` | What goes here and the first action. The open drawer with eyes appears only here |
+| Loading | `.hw-skeleton` | Blocks in the shape of the rows |
+| Bin label | `.hw-print-label` | 70 × 30 mm: name up to three lines, location, code. QR code 20 mm with 4 mm of white round it, as an `<img>` or an inline `<svg>` with an accessible name. The app's code holds a full URL, so it is denser than the samples here: keep the 20 mm and test a print |
+
+### States
 
 | State | Treatment |
 |---|---|
-| Default | tokens above; one primary (`--color-action` fill) per view |
-| Hover (pointer only) | one lightness step on fill or `--color-raised` background; no layout shift |
-| Focus (keyboard) | 2px `--color-focus` ring with 2px offset on every control, never removed |
-| Active / pressed | one step darker than hover; no motion beyond color |
-| Selected | `--color-brand-fill` marker plus `aria-current`/`aria-selected`; also a non-color cue (bar or check) |
-| Disabled | muted text, no pointer; reason in nearby text; prefer enabled and validate on click |
-| Loading | button keeps its width, shows a spinner and label "Saving", blocks double submit |
-| Error | `--color-error` text and icon under the field, field outline stays `--color-control` plus error icon |
-| Success | inline check by the control; toast only for background or cross-surface events |
+| Hover | Fill changes one step, only where the device can hover |
+| Pressed | The lip moves from the bottom edge to the top. No layout shift |
+| Focus | 2px ring, 2px offset, on every control |
+| Selected | Open drawer fill, a wider pull and `aria-current` |
+| Disabled | Muted text, light edge, no lip. Prefer enabled and explain on press |
+| Working | Spinner and "Saving"; block a second press |
+| Error | Edge, icon and text under the field; keep what was typed |
 
-## Responsive and accessible intent
+## Voice
 
-### Responsive rules
-- Layout is built for 320px first and must reflow without horizontal scroll at 320px and at 200% text zoom (except data tables explicitly scrolled).
-- Sidebar becomes the bottom tab bar where the content area can no longer hold a table with its five primary columns, decided by content, not device. Starting point: about 64rem (`UNVERIFIED`; confirm in render). Tabs: Dashboard, Parts, Scan, Projects, More (Locations, Shopping, Audit). Scan is the center, raised and filled with `--color-action`, 56px.
-- Wide screens: dense table, sticky header, identifying column (name) pinned if it scrolls sideways, sortable columns show current sort. Narrow: each row becomes a card with the same fields in priority order; no information is dropped, only reflowed.
-- Content priority on phone: name, quantity+unit, location, status; secondary fields collapse behind the card, not behind a hover.
-- Bottom bar and sticky Save bar reserve space so they never cover focused fields or the last row (safe-area insets respected).
+Short, plain and practical. The examples are the wording used in the guide and the sample app.
 
-### Accessibility criteria (WCAG 2.2 AA)
-- Contrast: text 4.5:1, large text, icons, control boundaries and focus 3:1, in both themes (see tables).
-- Targets: primary bench actions at least 44px; everything else at least 24px with spacing (WCAG 2.5.8 minimum).
-- Keyboard: every action reachable and operable; logical order; skip link to main; visible focus is never obscured by sticky bars (2.4.11). Row actions are keyboard reachable.
-- Labels: every input has a programmatic visible label; icon-only buttons have names; status badges expose the text, not just an icon.
-- htmx swaps: results of an action, validation errors and toasts announce through a polite live region (`role="status"`; errors that block a task use `role="alert"`); focus moves to the new content when a swap replaces the focused element; a swap never discards typed input.
-- Motion: only 100-200ms transitions on state change (toast, menu, sheet); no theme-switch animation; `prefers-reduced-motion` removes all but opacity changes; nothing auto-plays.
-- Drag alternatives: any drag (reorder, move stock to a location) has a button or menu equivalent (Move to..., Up/Down).
-- Theme: set `color-scheme: light dark` so native controls follow; on a future manual toggle, store the choice and apply before paint.
-- Zoom and orientation: no orientation lock; content works at 200% zoom and in landscape.
+| Where | Rule | Example |
+|---|---|---|
+| Button | Name the action, never "Submit" | Reserve all |
+| Field error | Say what to enter | Enter a whole number, 0 or more. |
+| Failure | What happened, what was saved, what to do next | The import stopped at row 14. The quantity is missing. Nothing was saved. Fix the row and import the file again. |
+| Stock change | What was done, with amount, unit and part | Used 3 pcs of Cable tie |
+| Status | The words in the status table | Reserved elsewhere |
+| Empty | What goes here and the first step | Start by adding a storage location, then the parts you keep in it. |
+| Confirming | Name the thing, and say that it cannot be undone | Delete Blade fuse 10 A and its stock record? This cannot be undone. |
 
-## Validation and ownership
+- Use the workshop's own words: use, receive, reserve, release, on hand, available, minimum.
+- British spelling and sentence case.
 
-### Review scenarios
-Render each screen below in light and dark at about 1280px, 390px and 320px, and at 200% text zoom, with realistic long names, a 4-level location path, zero photos, and 500 parts:
-1. Parts list and filters: table to card, thumbs, low-stock flag, sort, empty and no-results states.
-2. Part detail with gallery and stock lots; edit form with an htmx validation error.
-3. Scan page from a QR link: adjust stock with one tap, undo toast works, one-handed on a phone.
-4. Project detail: BOM with all three statuses, summary bar legible in grayscale and with CVD simulation.
-5. Locations tree and breadcrumb; Shopping list; Audit list with an undo.
-6. Navigation: sidebar and bottom bar switch, More menu, active item, focus ring on every item.
-Acceptance: the contrast table still holds with the shipped hexes; no horizontal scroll; every control passes the state matrix; keyboard-only completion of scenarios 2 and 3; live-region announcements checked in a screen reader (`UNVERIFIED` until run).
+## Behaviour and access
 
-### Ownership
-- Design decides: token roles and values, status vocabulary and icons, nav structure, density, the information shown per object, state treatments, and the acceptance criteria above.
-- Implementation decides: how tokens map to the Tailwind 4 theme and `base.html`, markup and component structure, htmx wiring and swap targets, icon embedding, breakpoint implementation, and tests.
+- Stock: on hand is the main figure, then reserved, available and minimum. Zero shows as 0. One tap changes stock, with no confirmation.
+- Join a number to its unit, and the parts of a size, with non-breaking spaces: `20 × 20 mm` never splits.
+- Reflow at 320px and at 200% text size with no sideways scroll. Phone cards keep every field.
+- Side menu from 64rem, phone bar below it. The phone bar reserves space so it never covers the last row.
+- Targets are at least 44px at the bench, 24px elsewhere.
+- Results, errors and undo messages go through a live region. When a swap replaces the focused control, focus returns to its replacement or to the heading.
+- Every drag has a button equivalent.
+- `light-dark()` needs Chrome 123, Firefox 120 or Safari 17.5, all from 2024 or earlier.
 
-### Open questions
-- Confirm the brand mapping (amber brand, teal action) and the warm neutral tint (`UNCONFIRMED`).
-- Exact sidebar-to-bottom-bar breakpoint and the toast duration, to settle after a first render.
-- Whether the dark `--color-brand-fill` should be dimmed for large areas (a selected-nav fill glare check).
-- Manual theme toggle placement and storage (later).
-- Photo-grid view for Parts, and the logo's treatment on small headers (the logo's own contrast on `--color-bg` is not measured, `UNVERIFIED`).
+## Anti-patterns
+
+- Rust, rivets, brushed metal, stencil lettering, hazard stripes, tyre marks. The shapes do the work.
+- Gradients, glows and blur. Patterned fills belong to the readiness bar only.
+- Amber on a button or as a warning.
+- A second teal button. If two actions look equally important, decide which one people came for.
+- A row of equal cards with one number each. Related numbers share one panel.
+- An icon beside a panel title.
+- Uppercase sentences.
+- Rounded cards, pill buttons and shadows on panels.
