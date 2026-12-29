@@ -161,7 +161,7 @@ The app is made of separate pages from the server, so the movements are all in `
 | Drawer, tab or bin | The fill changes and the pull widens, 240ms | `aria-current` |
 | Number | Only a number that changed: up when added, down when used | The server adds `.hw-up` or `.hw-down` in the htmx response |
 | Badge, readiness bar, field error | Fades in once, in place | The server adds `.hw-appear` in the htmx response |
-| A block replaced by htmx | The old content fades, then the new content fades in | `.hw-fade` on the target, with `hx-swap="innerHTML swap:240ms"` |
+| A block replaced by htmx | The old content fades, then the new content fades in | `.hw-fade` on the target, with `hx-swap="innerHTML swap:240ms settle:20ms"` (the app has no settle delay by default, so without it the new content does not fade in) |
 | Undo message | Rises 24px, stays 8 seconds, then fades. It waits while pointed at or focused. A new one replaces the old | `.hw-toast.hw-toast-auto` |
 | Dialog | Rises 24px over a dimmed page, then fades | `showModal()`, `close()` |
 | Loading | Placeholder rows cover the old ones, only after 150ms | `.hw-wait` around the results and a `.hw-loading`; `hx-indicator` points at it |

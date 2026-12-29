@@ -194,6 +194,27 @@ def test_focus_comes_back_after_a_swap(logged_in_page: Page, live_server, user) 
     expect(page.get_by_role("heading", name="Parts list")).to_be_focused()
 
 
+def test_swapped_in_buttons_are_already_htmx_ones(
+    logged_in_page: Page, live_server, user
+) -> None:
+    page = logged_in_page
+    screens = seed(user)
+    page.goto(f"{live_server.url}{screens['project']}")
+    row = page.get_by_test_id("bom-row").filter(has_text="Silicone wire")
+    remove = f"#line-remove-{row.get_attribute('data-part')}"
+    # Use the new button at the first moment the browser could deliver input to it.
+    # Before htmx has bound it, that submits the form natively and reloads the page.
+    page.evaluate(
+        """(button) => document.addEventListener('htmx:afterSwap',
+            () => setTimeout(() => document.querySelector(button).click()), {once: true})""",
+        remove,
+    )
+    row.get_by_test_id("line-save").press("Enter")
+    expect(row).to_have_count(0)
+    # A reload would leave the focus on the page body.
+    expect(page.get_by_role("heading", name="Parts list")).to_be_focused()
+
+
 def test_a_refused_undo_focuses_the_link_to_the_change(
     logged_in_page: Page, live_server
 ) -> None:
