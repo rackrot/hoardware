@@ -28,7 +28,7 @@ Testing taste (from the owner's rules, applies to every slice): test behavior, p
 | `accounts` | Login/logout (Django built-ins), `ApiToken` model, token create/revoke UI, token verification function |
 | `inventory` | `Category`, `AttributeDefinition`, `PartType`, `PartPhoto`, `Location`, `StockItem`; services `catalog`, `stock`, `locations`, `photos`; units; CSV; labels/scan; photo serving; catalog and location UI |
 | `projects` | `Project`, `ProjectLine` (BOM + hold + consumed), `Consumption`; services for lifecycle, reservations, availability; project UI |
-| `shopping` | No models. Computed shopping list (service + view) |
+| `shopping` | `ShoppingTick` only. Computed shopping list (service + view) with shared ticks |
 | `audit` | `AuditEvent`, `AuditChange`, actor context, recorder, undo engine, audit UI |
 | `mcp_endpoint` | MCP server, token-auth ASGI wrapper, tools. (Named to avoid shadowing the SDK package `mcp`.) |
 
@@ -131,7 +131,7 @@ States Planned, Active, Done, Cancelled. Allowed: Planned to Active, Done or Can
 
 Availability check (read-only, `projects/services/availability.py`): per line, `shortfall = max(0, (quantity - consumed) - (line.reserved + available(P)))`, where `available(P)` already excludes every project's holds, this project's included (so this project's own hold is added back once).
 
-Shopping list (`shopping/services.py`, computed, nothing stored): per part type, `demand = SUM(quantity - consumed - reserved)` over lines of planned/active projects; `to_buy = max(0, demand + (min_stock or 0) - available(P))`, with a per-project breakdown and an estimated cost from `price_micros`. Low stock flag is `on_hand - reserved < min_stock` (dashboard, parts list and MCP `low_stock`).
+Shopping list (`shopping/services.py`, computed; only ticks are stored): per part type, `demand = SUM(quantity - consumed - reserved)` over lines of planned/active projects; `to_buy = max(0, demand + (min_stock or 0) - available(P))`, with a per-project breakdown and an estimated cost from `price_micros`. A row can be ticked: `shopping.ShoppingTick(part, amount)`, shared by all users and not audited. It shows ticked only while `to_buy <= amount`, and arriving stock (receive, positive adjustment, import) deletes it. Low stock flag is `on_hand - reserved < min_stock` (dashboard, parts list and MCP `low_stock`).
 
 ### 2.6 Audit recording and undo
 

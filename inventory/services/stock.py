@@ -15,6 +15,7 @@ from audit.recorder import AuditAction, audit_action
 from inventory.models import Location, PartType, StockItem
 from inventory.units import MAX_QUANTITY, format_amount, format_quantity
 from projects.models import Project, ProjectLine
+from shopping.models import ShoppingTick
 
 HOLDING_STATUSES = [Project.Status.PLANNED, Project.Status.ACTIVE]
 
@@ -96,6 +97,8 @@ def _add_to_part(part: PartType, delta: int) -> None:
     _guarded_update(
         PartType.objects.filter(pk=part.pk), refused, on_hand=F("on_hand") + delta
     )
+    if delta > 0:  # stock arrived, so its shopping tick is spent
+        ShoppingTick.objects.filter(part_id=part.pk).delete()
 
 
 def _lot(part_id: int, location_id: int) -> StockItem | None:

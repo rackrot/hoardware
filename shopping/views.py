@@ -1,11 +1,15 @@
 import csv
 
+from django import forms
 from django.conf import settings
-from django.http import HttpRequest, HttpResponse
-from django.shortcuts import render
-from django.views.decorators.http import require_GET
+from django.http import HttpRequest, HttpResponse, HttpResponseBadRequest
+from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
+from django.views.decorators.http import require_GET, require_POST
 
 from core.csvsafe import safe_cell
+from inventory.models import PartType
+from inventory.units import MAX_TOTAL
 from projects.models import Project
 
 from . import services
@@ -39,6 +43,23 @@ def shopping_list(request: HttpRequest) -> HttpResponse:
             "currency": settings.HOARDWARE_CURRENCY,
         },
     )
+
+
+class _TickForm(forms.Form):
+    amount = forms.IntegerField(min_value=1, max_value=MAX_TOTAL)
+    ticked = forms.BooleanField(required=False)
+
+
+@require_POST
+def tick(request: HttpRequest, pk: int) -> HttpResponse:
+    part = get_object_or_404(PartType, pk=pk)
+    form = _TickForm(request.POST)
+    if not form.is_valid():
+        return HttpResponseBadRequest("Invalid amount.")
+    services.set_tick(part, **form.cleaned_data)
+    # htmx follows this too and picks the ticked row out of the page.
+    query = request.GET.urlencode()
+    return redirect(reverse("shopping:list") + (f"?{query}" if query else ""))
 
 
 @require_GET

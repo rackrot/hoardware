@@ -2,17 +2,28 @@
 
 import csv
 import io
+import re
 
 import pytest
+from django.core.exceptions import PermissionDenied
 from django.urls import reverse
 
+from audit.context import ActorContext, use_actor
 from audit.models import AuditEvent
-from inventory.tests.factories import make_category, make_part, make_stock
+from audit.undo import undo
+from inventory.services import catalog, stock
+from inventory.tests.factories import (
+    make_category,
+    make_location,
+    make_part,
+    make_stock,
+)
 from projects.models import Project
 from projects.services import projects as project_service
 from projects.services import reservations
 from projects.tests.helpers import planned, stocked
 from shopping import services
+from shopping.models import ShoppingTick
 
 
 def to_buy(project=None) -> dict[int, int]:
@@ -263,3 +274,63 @@ def test_requests_have_bounded_queries(client_logged_in, django_assert_max_num_q
         with django_assert_max_num_queries(8):  # session + user + the two build queries
             response = client_logged_in.get(reverse(f"shopping:{name}"))
         assert response.content.decode().count(rows_marker) >= 50
+
+
+def tick(client, part, amount, *, ticked=True):
+    data = {"amount": amount} | ({"ticked": "on"} if ticked else {})
+    return client.post(reverse("shopping:tick", args=[part.pk]), data)
+
+
+def shown_ticked(client, part) -> bool:
+    html = client.get(reverse("shopping:list")).content.decode()
+    box = re.search(rf'<input[^>]*id="tick-{part.pk}"[^>]*>', html)
+    assert box, "part is not listed"
+    return " checked" in box[0]
+
+
+@pytest.mark.django_db
+def test_tick_survives_reload_is_unaudited_and_refused_read_only(client_logged_in):
+    part = make_part()
+    planned((part, 5))
+    events = AuditEvent.objects.count()
+    assert not shown_ticked(client_logged_in, part)
+    assert tick(client_logged_in, part, 5).status_code == 302
+    assert shown_ticked(client_logged_in, part)
+    assert AuditEvent.objects.count() == events
+    read_only = ActorContext(None, "bot", None, "", "mcp", True)
+    with use_actor(read_only), pytest.raises(PermissionDenied):
+        services.set_tick(part, 5, ticked=False)
+    assert shown_ticked(client_logged_in, part)
+    tick(client_logged_in, part, 5, ticked=False)
+    assert not shown_ticked(client_logged_in, part)
+
+
+@pytest.mark.django_db
+def test_rising_demand_unticks(client_logged_in):
+    part = make_part()
+    planned((part, 5), name="First")
+    tick(client_logged_in, part, 5)
+    planned((part, 1), name="Second")
+    assert not shown_ticked(client_logged_in, part)
+
+
+@pytest.mark.django_db
+def test_receiving_stock_clears_the_tick(client_logged_in):
+    part = make_part()
+    planned((part, 5))
+    tick(client_logged_in, part, 5)
+    stock.receive(part, make_location(), 1)  # still 4 to buy, less than ticked
+    received = AuditEvent.objects.latest("id")
+    assert not shown_ticked(client_logged_in, part)
+    tick(client_logged_in, part, 4)
+    undo(received)  # stock leaving again keeps the newer tick row
+    assert not shown_ticked(client_logged_in, part)  # 5 to buy, 4 ticked
+
+
+@pytest.mark.django_db
+def test_a_tick_does_not_block_undoing_the_part_it_sits_on():
+    part = catalog.create_part_type(make_category(), "Washer", "count", {})
+    created = AuditEvent.objects.latest("id")
+    services.set_tick(part, 5, ticked=True)
+    undo(created)
+    assert not ShoppingTick.objects.exists()

@@ -1,14 +1,18 @@
-"""Computed shopping list (PLAN 2.5). Nothing is stored; two queries however many parts."""
+"""Computed shopping list (PLAN 2.5). Only the shared ticks are stored; two queries however
+many parts."""
 
 from dataclasses import dataclass, field
 from decimal import Decimal
 
+from django.core.exceptions import PermissionDenied
 from django.db.models import F, Q
 from django.db.models.functions import Lower
 
+from audit.context import actor
 from inventory.models import PartType
 from inventory.units import SCALE, format_quantity
 from projects.models import Project, ProjectLine
+from shopping.models import ShoppingTick
 
 
 @dataclass(frozen=True)
@@ -32,6 +36,11 @@ class ShoppingRow:
     in_stock: int  # on_hand
     available: int  # on_hand - reserved
     reasons: list[Reason] = field(default_factory=list)
+
+    @property
+    def ticked(self) -> bool:
+        tick = getattr(self.part, "shopping_tick", None)
+        return tick is not None and self.to_buy <= tick.amount
 
     @property
     def supplier_url(self) -> str | None:
@@ -72,6 +81,16 @@ def total_cost_micros(rows: list[ShoppingRow]) -> int:
     return sum(c for row in rows if (c := row.estimated_cost_micros) is not None)
 
 
+def set_tick(part: PartType, amount: int, *, ticked: bool) -> None:
+    """Tick or untick a part for everyone. `amount` is the to-buy figure that was ticked."""
+    if actor().read_only:
+        raise PermissionDenied("This session is read-only.")
+    if ticked:
+        ShoppingTick.objects.update_or_create(part=part, defaults={"amount": amount})
+    else:
+        ShoppingTick.objects.filter(part=part).delete()
+
+
 def build(project: Project | None = None) -> list[ShoppingRow]:
     """Parts to buy, ordered by category then name.
 
@@ -98,7 +117,7 @@ def build(project: Project | None = None) -> list[ShoppingRow]:
     if project is None:
         wanted |= Q(min_stock__gt=F("on_hand") - F("reserved"))
     parts = (
-        PartType.objects.select_related("category")
+        PartType.objects.select_related("category", "shopping_tick")
         .filter(wanted)
         .order_by(Lower("category__name"), Lower("name"), "id")
     )
