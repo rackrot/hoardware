@@ -9,7 +9,13 @@ from django.forms.models import ModelChoiceIterator
 from inventory import attributes as attribute_rules
 from inventory.csvio import MAX_CELL_CHARS, format_price
 from inventory.labels import location_paths
-from inventory.models import AttributeDefinition, Category, Location, PartType
+from inventory.models import (
+    AttributeDefinition,
+    Category,
+    Location,
+    PartType,
+    StockItem,
+)
 from inventory.services.catalog import CatalogError
 from inventory.services.stock import StockError
 from inventory.units import format_quantity, parse_quantity
@@ -280,6 +286,40 @@ class _ItemForm(CatalogForm):
             + (f" ({item.label})" if item.label else "")
             + f": {format_quantity(item.quantity, part.unit)}"
         )
+
+
+class QuickStockForm(CatalogForm):
+    """One tap on the part page: a step button, or the typed amount, on one stock row."""
+
+    # One tap, in display units.
+    STEPS = {"count": "1", "g": "10", "m": "1"}
+
+    item = forms.ModelChoiceField(queryset=StockItem.objects.none(), label="Stock row")
+    do = forms.ChoiceField(
+        choices=[(c, c) for c in ("use", "use-step", "add", "add-step")]
+    )
+    amount = forms.CharField(required=False)
+
+    def __init__(self, part: PartType, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.part = part
+        self.fields["item"].queryset = part.stock_items.select_related("location")
+
+    def clean(self) -> dict:
+        data = super().clean()
+        do = data.get("do", "")
+        step = do.endswith("-step")
+        text = self.STEPS[self.part.unit] if step else data.get("amount", "")
+        if do.startswith("add") and self.part.tracked_individually:
+            self.add_error(None, "Receive each tracked item on its own.")
+        elif not text:
+            self.add_error(None, "Enter an amount.")
+        else:
+            try:
+                data["quantity"] = parse_quantity(text, self.part.unit)
+            except ValueError as exc:
+                self.add_error(None, str(exc))
+        return data
 
 
 class AdjustForm(_ItemForm):

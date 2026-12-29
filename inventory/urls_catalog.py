@@ -20,6 +20,11 @@ urlpatterns = [
         name="part_stock_adjust",
     ),
     path("parts/<int:pk>/stock/set/", views.part_stock_set, name="part_stock_set"),
+    path(
+        "parts/<int:pk>/stock/quick/",
+        views.part_stock_quick,
+        name="part_stock_quick",
+    ),
     path("categories/", views.category_list, name="category_list"),
     path("categories/<int:pk>/", views.category_detail, name="category_detail"),
     path("categories/<int:pk>/delete/", views.category_delete, name="category_delete"),

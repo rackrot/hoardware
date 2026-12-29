@@ -17,6 +17,7 @@ from django.db.models import Count, Prefetch
 from django.db.models.functions import Lower
 from django.http import HttpRequest, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.views.decorators.http import require_POST
 from django.views.decorators.vary import vary_on_headers
 
@@ -27,11 +28,18 @@ from inventory.forms_catalog import (
     AttributeForm,
     CategoryForm,
     PartTypeForm,
+    QuickStockForm,
     ReceiveForm,
     SetQuantityForm,
 )
 from inventory.labels import location_paths
-from inventory.models import AttributeDefinition, Category, PartType, StockItem
+from inventory.models import (
+    AttributeDefinition,
+    Category,
+    Location,
+    PartType,
+    StockItem,
+)
 from inventory.services import catalog, stock
 from inventory.units import format_amount
 from projects.models import ProjectLine
@@ -125,17 +133,27 @@ def _posted(prefix: str, posted: Any) -> dict[str, str]:
 
 
 def _stock_context(
-    part: PartType, *, posted: Any = None, scanned: str | None = None, **forms: Any
+    part: PartType,
+    *,
+    posted: Any = None,
+    scanned: str | None = None,
+    chosen: str | None = None,
+    before: dict | None = None,
+    **forms: Any,
 ) -> dict[str, Any]:
     """Everything the stock section shows; forms not given are unbound, refilled from `posted`."""
     part = PartType.objects.select_related("category").get(pk=part.pk)
     rows = part.stock_items.select_related("location")
     paths = location_paths([item.location for item in rows])
+    chosen = chosen or (posted or {}).get("quick-item")
+    selected = _selected_row(rows, chosen, scanned)
+    moved = _moved(before, part) if before else {}
     items = [
         {
             "item": item,
             "where": paths[item.location_id],
             "quantity": _qty(item.quantity, part),
+            "moved": moved.get(item.pk, ""),
             "initial": (
                 None
                 if item.initial_quantity is None
@@ -163,6 +181,22 @@ def _stock_context(
         ],
         "items": items,
         "has_rows": bool(rows),  # emptied rows can still be adjusted or recounted
+        "moved": moved,
+        "step": QuickStockForm.STEPS[part.unit],
+        "selected": selected,
+        "where": paths[selected.location_id] if selected else "",
+        "bins": _bins(part, selected) if selected else [],
+        # Emptied instances are history, not somewhere to take from.
+        "choices": [
+            (
+                item.pk,
+                paths[item.location_id]
+                + (f" ({item.label})" if item.label else "")
+                + f": {_qty(item.quantity, part)}",
+            )
+            for item in rows
+            if item.quantity or not item.is_instance or item == selected
+        ],
         "holders": holders,
         **{
             key: forms.get(key) or cls(part, prefix=kind, initial=_posted(kind, posted))
@@ -174,10 +208,81 @@ def _stock_context(
     }
 
 
+def _selected_row(
+    rows: Any, chosen: str | None, scanned: str | None
+) -> StockItem | None:
+    """The row the one-tap buttons act on: the one picked, else scanned, else the
+    smallest that still holds something."""
+    by_pk = {str(item.pk): item for item in rows}
+    if picked := by_pk.get(chosen or "") or by_pk.get(scanned or ""):
+        return picked
+    return min(
+        rows, key=lambda item: (not item.quantity, item.quantity, item.pk), default=None
+    )
+
+
+def _bins(part: PartType, selected: StockItem) -> list[dict[str, Any]]:
+    """The selected row's location and its siblings, as a cabinet; none at the top level."""
+    parent = selected.location.parent_id
+    if parent is None:
+        return []
+    held: dict[int, list[tuple[int, int, str]]] = {}
+    for location, *row in (
+        StockItem.objects.filter(location__parent_id=parent, quantity__gt=0)
+        .order_by(Lower("part_type__category__name"), "pk")
+        .values_list("location_id", "pk", "part_type_id", "part_type__category__name")
+    ):
+        held.setdefault(location, []).append(tuple(row))
+    bins = []
+    for location in Location.objects.filter(parent_id=parent).order_by(
+        Lower("name"), "pk"
+    ):
+        stocked = held.get(location.pk, [])
+        url = None
+        if len({part_id for _, part_id, _ in stocked}) > 1:
+            url = f"/locations/{location.pk}/"
+        elif stocked:
+            item_pk, part_id, _ = stocked[0]
+            url = reverse("inventory:part_detail", args=[part_id]) + f"?stock={item_pk}"
+        bins.append(
+            {
+                "name": location.name,
+                "category": stocked[0][2] if stocked else "Empty",
+                "url": url,
+                "open": location.pk == selected.location_id,
+            }
+        )
+    return bins
+
+
+def _amounts(part: PartType) -> dict:
+    """The numbers the stock section shows, to tell which ones a write changed."""
+    on_hand, reserved = PartType.objects.values_list("on_hand", "reserved").get(
+        pk=part.pk
+    )
+    return {
+        "on_hand": on_hand,
+        "reserved": reserved,
+        "available": on_hand - reserved,
+        **dict(part.stock_items.values_list("pk", "quantity")),
+    }
+
+
+def _moved(before: dict, part: PartType) -> dict:
+    """The motion class for each number that changed; a new row counts as added."""
+    return {
+        key: "hw-up" if value > before.get(key, 0) else "hw-down"
+        for key, value in _amounts(part).items()
+        if value != before.get(key, 0)
+    }
+
+
 @busy_503
 def part_detail(request: HttpRequest, pk: int) -> HttpResponse:
     part = get_object_or_404(PartType, pk=pk)
-    context = _stock_context(part, scanned=request.GET.get("stock"))
+    # "quick-item" is the row select asking for its bins.
+    chosen = request.GET.get("quick-item") or request.GET.get("stock")
+    context = _stock_context(part, scanned=chosen)
     return render(request, T + "part_detail.html", context)
 
 
@@ -240,6 +345,7 @@ STOCK_FORMS = {
     "receive": ("receive_form", ReceiveForm),
     "adjust": ("adjust_form", AdjustForm),
     "set": ("set_form", SetQuantityForm),
+    "quick": ("quick_form", QuickStockForm),
 }
 
 
@@ -273,13 +379,20 @@ def _stock_write(
     form = form_class(part, request.POST, prefix=kind)
     try:
         if form.is_valid():
+            before = _amounts(part) if request.htmx else None
             try:
                 notice = write(part, form.cleaned_data)
             except SERVICE_ERRORS as exc:
                 form.add_service_error(exc)
             else:
                 if request.htmx:
-                    return _stock_response(request, part, notice=notice)
+                    return _stock_response(
+                        request,
+                        part,
+                        notice=notice,
+                        before=before,
+                        chosen=request.POST.get("quick-item"),
+                    )
                 messages.success(request, notice)
                 return redirect("inventory:part_detail", pk=part.pk)
     except OperationalError:
@@ -306,6 +419,16 @@ def _adjust(part: PartType, data: dict) -> str:
     return f"Adjusted {part.name} by {_qty(data['delta'], part)}."
 
 
+def _quick(part: PartType, data: dict) -> str:
+    item, quantity = data["item"], data["quantity"]
+    where = location_paths([item.location])[item.location_id]
+    if data["do"].startswith("add"):
+        stock.receive(part, item.location, quantity)
+        return f"Received {_qty(quantity, part)} at {where}."
+    stock.adjust(item, -quantity)
+    return f"Used {_qty(quantity, part)} from {where}."
+
+
 def _set(part: PartType, data: dict) -> str:
     stock.set_quantity(data["item"], data["quantity"], reason=data["reason"])
     return f"Set {part.name} to {_qty(data['quantity'], part)}."
@@ -319,6 +442,11 @@ def part_stock_receive(request: HttpRequest, pk: int) -> HttpResponse:
 @require_POST
 def part_stock_adjust(request: HttpRequest, pk: int) -> HttpResponse:
     return _stock_write(request, pk, "adjust", _adjust)
+
+
+@require_POST
+def part_stock_quick(request: HttpRequest, pk: int) -> HttpResponse:
+    return _stock_write(request, pk, "quick", _quick)
 
 
 @require_POST

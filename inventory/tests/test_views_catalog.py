@@ -321,6 +321,75 @@ def test_notes_too_long_for_a_csv_cell_are_refused(client_logged_in: Client) -> 
 # --- stock forms -------------------------------------------------------------
 
 
+@pytest.mark.django_db
+def test_quick_use_takes_from_the_chosen_row(client_logged_in: Client) -> None:
+    part = make_part()
+    shelf = stock.receive(part, make_location("Shelf"), 5)
+    box = stock.receive(part, make_location("Box"), 2)
+    url = reverse("inventory:part_detail", args=[part.pk])
+    assert client_logged_in.get(url).context["selected"] == box  # smallest
+
+    response = post_stock(
+        client_logged_in,
+        "quick",
+        part,
+        {"quick-item": shelf.pk, "quick-do": "use-step"},
+    )
+
+    shelf.refresh_from_db()
+    box.refresh_from_db()
+    assert (shelf.quantity, box.quantity) == (4, 2)
+    assert response.context["notice"] == "Used 1 pcs from Shelf."
+    assert response.context["selected"] == shelf
+    assert response.context["moved"] == {
+        "on_hand": "hw-down",
+        "available": "hw-down",
+        shelf.pk: "hw-down",
+    }
+    assert client_logged_in.get(url).context["moved"] == {}
+
+
+@pytest.mark.django_db
+def test_quick_use_of_reserved_stock_is_refused_on_the_page(
+    client_logged_in: Client,
+) -> None:
+    part = stocked_part(2)
+    item = part.stock_items.get()
+    reservations.reserve(project_service.create_project("Amp", [(part, 2)]))
+
+    response = post_stock(
+        client_logged_in,
+        "quick",
+        part,
+        {"quick-item": item.pk, "quick-do": "use-step"},
+    )
+
+    assert response.status_code == 422
+    assert b"reserved by Amp" in response.content
+    item.refresh_from_db()
+    assert item.quantity == 2
+
+
+@pytest.mark.django_db
+def test_detail_bins_mark_the_open_one_and_an_empty_sibling(
+    client_logged_in: Client,
+) -> None:
+    cabinet = make_location("Cabinet")
+    open_bin = make_location("A1", cabinet)
+    make_location("A2", cabinet)
+    part = make_part(category=make_category("Fasteners"))
+    stock.receive(part, open_bin, 1)
+
+    response = client_logged_in.get(reverse("inventory:part_detail", args=[part.pk]))
+
+    bins = response.context["bins"]
+    assert [(b["name"], b["category"], b["open"]) for b in bins] == [
+        ("A1", "Fasteners", True),
+        ("A2", "Empty", False),
+    ]
+    assert response.content.count(b'aria-current="true"') == 1
+
+
 def post_stock(client: Client, name: str, part: PartType, data: dict):
     return client.post(
         reverse(f"inventory:part_stock_{name}", args=[part.pk]), data, headers=HX

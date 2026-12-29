@@ -59,6 +59,7 @@ def test_category_attribute_part_and_stock_flow(
     assert item.quantity == 10
 
     # Adjust it down.
+    page.get_by_test_id("adjust-details").locator("summary").click()
     adjust = page.get_by_test_id("adjust-form")
     adjust.locator("[name=adjust-item]").select_option(str(item.pk))
     adjust.locator("[name=adjust-delta]").fill("-3")
@@ -76,6 +77,26 @@ def test_category_attribute_part_and_stock_flow(
     expect(page.get_by_test_id("available")).to_have_text(re.compile(r"^5\b"))
 
 
+def test_three_fast_taps_remove_three(logged_in_page: Page, live_server) -> None:
+    from inventory.services import stock
+
+    part = PartType.objects.create(
+        category=Category.objects.create(name="Misc"), name="Nut", unit="count"
+    )
+    item = stock.receive(part, make_location("Bin"), 10)
+    page = logged_in_page
+    page.goto(f"{live_server.url}/catalog/parts/{part.pk}/")
+
+    # Three clicks in one task: the second and third arrive while the first is in flight.
+    page.get_by_test_id("quick-use").evaluate(
+        "button => { button.click(); button.click(); button.click() }"
+    )
+
+    expect(page.get_by_test_id("on-hand")).to_have_text(re.compile(r"^7\b"))
+    item.refresh_from_db()
+    assert item.quantity == 7
+
+
 def test_adjust_below_zero_is_refused_inline(logged_in_page: Page, live_server) -> None:
     from inventory.services import stock
 
@@ -86,6 +107,7 @@ def test_adjust_below_zero_is_refused_inline(logged_in_page: Page, live_server) 
     page = logged_in_page
 
     page.goto(f"{live_server.url}/catalog/parts/{part.pk}/")
+    page.get_by_test_id("adjust-details").locator("summary").click()
     adjust = page.get_by_test_id("adjust-form")
     adjust.locator("[name=adjust-item]").select_option(str(item.pk))
     adjust.locator("[name=adjust-delta]").fill("-5")
