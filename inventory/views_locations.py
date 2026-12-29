@@ -71,7 +71,7 @@ def _labels() -> dict[int, str]:
     return labels
 
 
-def _breadcrumb(loc: Location) -> list[Location]:
+def breadcrumb(loc: Location) -> list[Location]:
     ids = [int(i) for i in loc.path.strip("/").split("/")]
     by_id = Location.objects.in_bulk(ids)
     return [by_id[i] for i in ids if i in by_id]
@@ -148,7 +148,7 @@ def _detail_page(
     )
     context = {
         "loc": loc,
-        "breadcrumb": _breadcrumb(loc),
+        "breadcrumb": breadcrumb(loc),
         "breadcrumb_path": labels[loc.pk],
         "children": sorted(loc.children.all(), key=lambda c: c.name.casefold()),
         "lots": [
@@ -215,14 +215,30 @@ def location_detail(request: HttpRequest, pk: int) -> HttpResponse:
     return _detail_page(request, get_object_or_404(Location, pk=pk))
 
 
+def _summary_of(action: str, write: Callable[[], object]) -> str:
+    """Run one service write and return the activity sentence it recorded."""
+    with transaction.atomic(), audit_action(action) as a:
+        write()
+    return a.summary
+
+
 @require_POST
 def location_rename(request: HttpRequest, pk: int) -> HttpResponse:
     loc = get_object_or_404(Location, pk=pk)
     form = NameForm(request.POST)
+    done: list[str] = []
     if form.is_valid() and _run(
-        form, lambda: location_service.rename_location(loc, form.cleaned_data["name"])
+        form,
+        lambda: done.append(
+            _summary_of(
+                "location.rename",
+                lambda: location_service.rename_location(
+                    loc, form.cleaned_data["name"]
+                ),
+            )
+        ),
     ):
-        messages.success(request, "Renamed.")
+        messages.success(request, f"{done[0]}.")
         return redirect("inventory:location_detail", pk)
     return _detail_page(request, loc, {"rename": form}, status=400)
 
@@ -231,10 +247,19 @@ def location_rename(request: HttpRequest, pk: int) -> HttpResponse:
 def location_move(request: HttpRequest, pk: int) -> HttpResponse:
     loc = get_object_or_404(Location, pk=pk)
     form = MoveForm(request.POST)
+    done: list[str] = []
     if form.is_valid() and _run(
-        form, lambda: location_service.move_location(loc, form.cleaned_data["parent"])
+        form,
+        lambda: done.append(
+            _summary_of(
+                "location.move",
+                lambda: location_service.move_location(
+                    loc, form.cleaned_data["parent"]
+                ),
+            )
+        ),
     ):
-        messages.success(request, "Moved.")
+        messages.success(request, f"{done[0]}.")
         return redirect("inventory:location_detail", pk)
     return _detail_page(request, loc, {"move": form}, status=400)
 
@@ -280,7 +305,7 @@ def location_move_stock(request: HttpRequest, pk: int) -> HttpResponse:
                 request, loc, {"move_stock": None}, notice=notice, event_id=event_id
             )
         (messages.success if moved else messages.info)(
-            request, notice, extra_tags=str(event_id or "")
+            request, notice, extra_tags=str(event_id or "toast")
         )
         return redirect("inventory:location_detail", pk)
     return _detail_page(request, loc, {"move_stock": form}, status=400)

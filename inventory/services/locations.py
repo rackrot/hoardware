@@ -94,6 +94,7 @@ def rename_location(loc: Location, name: str) -> Location:
         a.require_write()
         loc = _fresh(loc)
         a.track(loc)
+        a.summary = f"Renamed {loc.name} to {name}"
         loc.name = name
         _save(loc)
         return loc
@@ -115,6 +116,11 @@ def move_location(loc: Location, new_parent: Location | None) -> Location:
             raise InvalidMove("The move would nest locations too deeply.")
         for row in subtree:
             a.track(row)
+        a.summary = (
+            f"Moved {loc.name} "
+            f"from {loc.parent.name if loc.parent else 'the top level'} "
+            f"to {new_parent.name if new_parent else 'the top level'}"
+        )
         loc.parent = new_parent
         loc.full_clean()  # same-name sibling at the destination
         loc.save()

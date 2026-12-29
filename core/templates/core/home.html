@@ -38,7 +38,7 @@
         <tbody role="rowgroup">
         {% for row in low_stock %}
           <tr role="row" data-testid="low-stock-row">
-            <th role="rowheader" scope="row"><a class="hw-rowlink" href="/catalog/parts/{{ row.part.pk }}/">{{ row.part.name }}</a></th>
+            <th role="rowheader" scope="row"><a class="hw-rowlink" href="/catalog/parts/{{ row.part.pk }}/">{{ row.part.name|nbsp_units }}</a></th>
             <td role="cell" class="hw-num" data-label="Available"><span class="hw-qty">{{ row.available }} <span class="hw-unit">{{ row.part.unit_label }}</span></span></td>
             <td role="cell" class="hw-num" data-label="Minimum"><span class="hw-qty">{{ row.min_stock }} <span class="hw-unit">{{ row.part.unit_label }}</span></span></td>
           </tr>

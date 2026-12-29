@@ -20,7 +20,7 @@ from inventory.models import PartType
 from inventory.services.stock import InsufficientStock
 from inventory.units import format_quantity
 from projects.forms import HoldForm, LineForm, NewProjectForm, ProjectForm
-from projects.models import Project, ProjectLine
+from projects.models import Project
 from projects.services import availability, reservations
 from projects.services import projects as project_service
 from projects.services.projects import ProjectError, ShortfallError
@@ -56,11 +56,12 @@ def _is_htmx(request: HttpRequest) -> bool:
     return request.headers.get("HX-Request") == "true"
 
 
-def _bom_rows(project: Project) -> list[BomRow]:
-    lines = ProjectLine.objects.filter(project=project).order_by("id")
+def _bom_rows(
+    project: Project, statuses: list[availability.LineStatus]
+) -> list[BomRow]:
     rows = []
-    for line, status in zip(lines, availability.check(project), strict=True):
-        part, unit = status.part, status.part.unit
+    for status in statuses:
+        line, part, unit = status.line, status.part, status.part.unit
         to_hold = status.needed - status.held
         can_reserve = (
             project.status in OPEN_STATUSES and to_hold > 0 and status.available > 0
@@ -109,7 +110,7 @@ def _summary(rows: list[BomRow]) -> dict:
 
 
 def _bom_context(project: Project, **extra) -> dict:
-    rows = _bom_rows(project)
+    rows = _bom_rows(project, availability.check(project))
     return {
         "project": project,
         "rows": rows,
@@ -144,7 +145,7 @@ def _after_action(
         request,
         getattr(messages, level.upper()),
         notice,
-        extra_tags=str(event_id or ""),
+        extra_tags=str(event_id or ("toast" if toast else "")),
     )
     return redirect("projects:detail", pk=project.pk)
 
@@ -157,9 +158,10 @@ def project_list(request: HttpRequest) -> HttpResponse:
         projects = projects.filter(status=status)
     else:
         status = ""
+    statuses = availability.check_many(projects)
     cards = []
     for project in projects:
-        rows = _bom_rows(project)
+        rows = _bom_rows(project, statuses[project.pk])
         summary = _summary(rows) if project.status in OPEN_STATUSES else None
         cards.append(ProjectCard(project, len(rows), summary))
     context = {

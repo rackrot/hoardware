@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load amounts %}
 {% block title %}Confirm - {{ project.name }}{% endblock %}
 {% block content %}
 <div class="hw-pagehead"><h1 class="hw-title">{% if new_status == "done" %}Mark {{ project.name }} as done?{% else %}Cancel {{ project.name }}?{% endif %}</h1></div>
@@ -11,7 +12,7 @@
     <div>
       <p class="font-medium" data-testid="shortfall-heading">{% if blocked %}The project is unchanged: not enough stock to finish.{% else %}Not enough stock for every line.{% endif %}</p>
       <ul class="list-disc pl-6" data-testid="shortfalls">
-        {% for part, missing in shortfalls %}<li data-testid="shortfall-item">{{ part.name }}: short by {{ missing }} {{ part.unit_label }}</li>{% endfor %}
+        {% for part, missing in shortfalls %}<li data-testid="shortfall-item">{{ part.name|nbsp_units }}: short by {{ missing }} {{ part.unit_label }}</li>{% endfor %}
       </ul>
     </div>
   </div>

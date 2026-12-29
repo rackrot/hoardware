@@ -1,11 +1,19 @@
 {% extends "base.html" %}
+{% load amounts %}
 {% block title %}{{ part.name }}{% endblock %}
 {% block content %}
+<nav id="part-crumbs" aria-label="Location">
+  {% if crumbs %}
+  <ol class="hw-crumbs hw-muted mb-3" data-testid="part-crumbs">
+    {% for crumb in crumbs %}<li><a href="{% url 'inventory:location_detail' crumb.pk %}" class="inline-flex min-h-6 items-center{% if forloop.last %} font-bold{% endif %}">{{ crumb.name }}</a></li>{% endfor %}
+  </ol>
+  {% endif %}
+</nav>
 <div class="hw-pagehead">
   <div class="flex items-start gap-4">
     <div id="part-tile" hx-get="{% url 'inventory:part_detail' part.pk %}" hx-trigger="photos-changed from:body" hx-select="#part-tile" hx-swap="outerHTML">{% include "inventory/catalog/_part_thumb.html" with part=part large=True only %}</div>
     <div class="min-w-0">
-      <h1 class="hw-title" data-testid="part-name">{{ part.name }}</h1>
+      <h1 class="hw-title" data-testid="part-name">{{ part.name|nbsp_units }}</h1>
       <p class="hw-muted">{{ part.category.name }} &middot; <span class="hw-data">{{ part.code }}</span></p>
     </div>
   </div>
@@ -14,10 +22,28 @@
   </div>
 </div>
 
-<div data-testid="gallery" hx-get="/photos/part/{{ part.pk }}/gallery/" hx-trigger="load" ></div>
+{# Two columns on a wide screen: stock on the left; on a phone it comes first. #}
+<div class="grid grid-cols-[minmax(0,1fr)] items-start gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+<div>
+<div id="stock-status" role="status" aria-live="polite" data-testid="stock-status" class="*:mb-4">{% include "inventory/catalog/_stock_message.html" %}</div>
+{# htmx keeps the focus on a control with an id. If the used one is gone or disabled, a one-tap button takes it back and any other form hands it to the heading. The one-tap buttons are preserved across swaps, so their disabled state is set here. #}
+<div id="stock-region" hx-on::after-swap="const where = document.getElementById('where'); this.querySelectorAll('[data-take]').forEach((b) => b.disabled = where.dataset.canTake !== 'true'); if (event.detail.requestConfig.verb === 'post' && document.activeElement === document.body) { const used = event.detail.requestConfig.elt; (used.hasAttribute('data-quick') && used.isConnected && !used.disabled ? used : document.getElementById('stock-heading')).focus(); }">
+  {% include "inventory/catalog/_stock_section.html" %}
+</div>
+</div>
+
+<div class="grid grid-cols-[minmax(0,1fr)] gap-4">
+{% if holders %}
+<section class="hw-panel" aria-labelledby="held-heading">
+  <div class="hw-panel-head"><h2 class="hw-holder" id="held-heading">Held by projects</h2></div>
+  <ul class="hw-list" data-testid="holders">
+    {% for holder in holders %}<li data-testid="holder"><a class="hw-rowlink" href="/projects/{{ holder.line.project_id }}/">{{ holder.line.project.name }}</a><span class="hw-data hw-qty">{{ holder.reserved }}</span></li>{% endfor %}
+  </ul>
+</section>
+{% endif %}
 
 {% if attributes or part.supplier_url or part.notes %}
-<section class="hw-panel mt-4" aria-labelledby="details-heading">
+<section class="hw-panel" aria-labelledby="details-heading">
   <div class="hw-panel-head"><h2 class="hw-holder" id="details-heading">Details</h2></div>
   <dl class="hw-facts hw-panel-body" data-testid="part-attributes">
     {% for label, value in attributes %}
@@ -30,9 +56,7 @@
 </section>
 {% endif %}
 
-<div id="stock-status" role="status" aria-live="polite" data-testid="stock-status" class="mt-4">{% include "inventory/catalog/_stock_message.html" %}</div>
-{# htmx keeps the focus on a control with an id. If the used one is gone, a one-tap button takes it back and any other form hands it to the heading. #}
-<div id="stock-region" hx-on::after-swap="if (event.detail.requestConfig.verb === 'post' && document.activeElement === document.body) { const used = event.detail.requestConfig.elt; (used.hasAttribute('data-quick') && used.isConnected ? used : document.getElementById('stock-heading')).focus(); }">
-  {% include "inventory/catalog/_stock_section.html" %}
+<div data-testid="gallery" hx-get="/photos/part/{{ part.pk }}/gallery/" hx-trigger="load" ></div>
+</div>
 </div>
 {% endblock %}

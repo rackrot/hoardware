@@ -32,11 +32,11 @@
         {% endif %}
         {% if row.up %}
         <button type="button" hx-post="{% url 'inventory:photo_reorder' part.pk %}" hx-vals='{"order": "{{ row.up }}"}'
-                id="photo-up-{{ photo.pk }}" hx-sync="this:drop" data-testid="photo-move-up" aria-label="Move photo {{ forloop.counter }} earlier" class="hw-btn hw-btn-small hw-btn-wait max-md:min-h-11"><span>Move up</span>{% include "core/_saving.html" %}</button>
+                id="photo-up-{{ photo.pk }}" hx-sync="this:drop" data-testid="photo-move-up" aria-label="Move photo {{ forloop.counter }} earlier" class="hw-btn hw-btn-small hw-btn-wait max-md:min-h-11 max-md:min-w-11"><span><svg class="hw-icon" aria-hidden="true"><use href="#i-chevron-left"/></svg></span>{% include "core/_saving.html" %}</button>
         {% endif %}
         {% if row.down %}
         <button type="button" hx-post="{% url 'inventory:photo_reorder' part.pk %}" hx-vals='{"order": "{{ row.down }}"}'
-                id="photo-down-{{ photo.pk }}" hx-sync="this:drop" data-testid="photo-move-down" aria-label="Move photo {{ forloop.counter }} later" class="hw-btn hw-btn-small hw-btn-wait max-md:min-h-11"><span>Move down</span>{% include "core/_saving.html" %}</button>
+                id="photo-down-{{ photo.pk }}" hx-sync="this:drop" data-testid="photo-move-down" aria-label="Move photo {{ forloop.counter }} later" class="hw-btn hw-btn-small hw-btn-wait max-md:min-h-11 max-md:min-w-11"><span><svg class="hw-icon" aria-hidden="true"><use href="#i-chevron-right"/></svg></span>{% include "core/_saving.html" %}</button>
         {% endif %}
         <button type="button" hx-post="{% url 'inventory:photo_remove' part.pk photo.pk %}"
                 data-testid="photo-remove" aria-label="Remove photo {{ forloop.counter }}"

@@ -1,3 +1,5 @@
+import re
+
 import pytest
 from django.db import OperationalError
 from django.test import Client
@@ -928,3 +930,24 @@ def test_categories_are_listed_by_name_ignoring_case(client_logged_in: Client) -
 
     names = [c.name for c in response.context["categories"]]
     assert names == ["bolts", "Cables", "sensors"]
+
+
+def test_use_buttons_are_disabled_when_everything_is_reserved(
+    client_logged_in: Client,
+) -> None:
+    part = stocked_part(5)
+
+    def disabled() -> set[str]:
+        page = client_logged_in.get(
+            reverse("inventory:part_detail", args=[part.pk])
+        ).content.decode()
+        return {
+            testid
+            for testid in ("quick-use", "quick-use-amount", "quick-add")
+            if re.search(rf'data-testid="{testid}"[^>]*\sdisabled[\s>]', page)
+        }
+
+    assert disabled() == set()
+    project = project_service.create_project("Holder", [(part, 5)])
+    reservations.reserve(project)
+    assert disabled() == {"quick-use", "quick-use-amount"}

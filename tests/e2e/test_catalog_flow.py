@@ -116,3 +116,24 @@ def test_adjust_below_zero_is_refused_inline(logged_in_page: Page, live_server) 
     expect(adjust.get_by_test_id("form-errors")).to_be_visible()
     item.refresh_from_db()
     assert item.quantity == 2
+
+
+def test_use_disables_once_nothing_is_left_to_take(
+    logged_in_page: Page, live_server
+) -> None:
+    from inventory.services import stock
+
+    part = PartType.objects.create(
+        category=Category.objects.create(name="Misc"), name="Nut", unit="count"
+    )
+    stock.receive(part, make_location("Bin"), 1)
+    page = logged_in_page
+    page.goto(f"{live_server.url}/catalog/parts/{part.pk}/")
+    expect(page.get_by_test_id("quick-use")).to_be_enabled()
+
+    page.get_by_test_id("quick-use").click()
+
+    expect(page.get_by_test_id("quick-use")).to_be_disabled()
+    expect(page.get_by_test_id("quick-use-amount")).to_be_disabled()
+    page.get_by_test_id("quick-add").click()
+    expect(page.get_by_test_id("quick-use")).to_be_enabled()

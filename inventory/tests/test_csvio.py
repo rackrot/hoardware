@@ -698,3 +698,19 @@ def test_part_mark_round_trips_and_a_file_without_the_column_keeps_it(shop):
 
     bad = parts_file("Fasteners,Nail,count,nail", header="category,name,unit,mark")
     assert "mark" in csvio.plan_import(bad, "parts").errors[0].text
+
+
+def test_stock_import_summary_describes_the_whole_file() -> None:
+    cat = catalog.create_category("Fasteners")
+    for name in ("Bolt", "Nut"):
+        catalog.create_part_type(cat, name, "count", {})
+    run(
+        "stock",
+        parts_file(
+            "Fasteners,Bolt,3,Shed",
+            "Fasteners,Nut,4,Shed",
+            header="category,part,quantity,location_path",
+        ),
+    )
+    event = AuditEvent.objects.latest("id")
+    assert event.summary == "CSV import of stock: 2 created, 0 updated"

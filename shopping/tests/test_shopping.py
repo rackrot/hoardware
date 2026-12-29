@@ -334,3 +334,22 @@ def test_a_tick_does_not_block_undoing_the_part_it_sits_on():
     services.set_tick(part, 5, ticked=True)
     undo(created)
     assert not ShoppingTick.objects.exists()
+
+
+@pytest.mark.django_db
+def test_reason_amounts_carry_their_unit():
+    planned((make_part(unit="g", min_stock=2000), 1500))
+    assert [r.amount_display for r in services.build()[0].reasons] == ["1.5 g", "2 g"]
+
+
+@pytest.mark.django_db
+def test_tick_stores_no_more_than_is_to_buy_and_ignores_unlisted_parts(
+    client_logged_in,
+):
+    part = make_part()
+    planned((part, 5))
+    tick(client_logged_in, part, 500)
+    assert ShoppingTick.objects.get(part=part).amount == 5
+    unlisted = make_part()
+    tick(client_logged_in, unlisted, 3)
+    assert not ShoppingTick.objects.filter(part=unlisted).exists()

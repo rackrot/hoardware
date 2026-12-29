@@ -10,7 +10,7 @@ from django.db.models.functions import Lower
 
 from audit.context import actor
 from inventory.models import PartType
-from inventory.units import SCALE, format_quantity
+from inventory.units import SCALE, format_amount, format_quantity
 from projects.models import Project, ProjectLine
 from shopping.models import ShoppingTick
 
@@ -26,7 +26,7 @@ class Reason:
 
     @property
     def amount_display(self) -> str:
-        return format_quantity(self.amount, self.unit)
+        return format_amount(self.amount, self.unit)
 
 
 @dataclass
@@ -50,11 +50,11 @@ class ShoppingRow:
 
     @property
     def in_stock_display(self) -> str:
-        return format_quantity(self.in_stock, self.part.unit)
+        return format_amount(self.in_stock, self.part.unit)
 
     @property
     def available_display(self) -> str:
-        return format_quantity(self.available, self.part.unit)
+        return format_amount(self.available, self.part.unit)
 
     @property
     def to_buy_display(self) -> str:
@@ -82,11 +82,16 @@ def total_cost_micros(rows: list[ShoppingRow]) -> int:
 
 
 def set_tick(part: PartType, amount: int, *, ticked: bool) -> None:
-    """Tick or untick a part for everyone. `amount` is the to-buy figure that was ticked."""
+    """Tick or untick a part for everyone. `amount` is the to-buy figure that was ticked,
+    stored no higher than the current one; a part not on the list cannot be ticked."""
     if actor().read_only:
         raise PermissionDenied("This session is read-only.")
     if ticked:
-        ShoppingTick.objects.update_or_create(part=part, defaults={"amount": amount})
+        to_buy = next((r.to_buy for r in build() if r.part.pk == part.pk), None)
+        if to_buy is not None:
+            ShoppingTick.objects.update_or_create(
+                part=part, defaults={"amount": min(amount, to_buy)}
+            )
     else:
         ShoppingTick.objects.filter(part=part).delete()
 

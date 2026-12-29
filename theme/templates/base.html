@@ -21,7 +21,7 @@
     {% if messages %}
     <ul class="hw-no-print mb-6 grid gap-2 not-has-[li]:hidden" data-testid="messages">
       {% for message in messages %}
-      {# A message tagged with an audit event id goes to the toast below instead. #}
+      {# A tagged message (an audit event id, or "toast") goes to the toast below instead. #}
       {% if not message.extra_tags %}
       <li class="hw-notice" data-status="{% if message.level_tag == 'success' %}ok{% elif message.level_tag == 'warning' %}warn{% elif message.level_tag == 'error' %}error{% else %}info{% endif %}">
         <svg class="hw-icon" aria-hidden="true"><use href="#i-{% if message.level_tag == 'success' %}circle-check{% elif message.level_tag == 'warning' %}triangle-alert{% elif message.level_tag == 'error' %}octagon-x{% else %}info{% endif %}"/></svg>
@@ -35,7 +35,7 @@
 </main>
 </div>
 {# Always present, so what lands in it is announced. One message at a time: the latest write. #}
-<div id="toast" role="status" class="hw-no-print">{% for message in messages %}{% if message.extra_tags and forloop.last %}{% include "audit/_toast.html" with text=message event_id=message.extra_tags %}{% endif %}{% endfor %}</div>
+<div id="toast" role="status" class="hw-no-print">{% for message in messages %}{% if forloop.last %}{% if message.extra_tags == "toast" %}{% include "audit/_toast.html" with text=message event_id=None %}{% elif message.extra_tags %}{% include "audit/_toast.html" with text=message event_id=message.extra_tags %}{% endif %}{% endif %}{% endfor %}</div>
 {% if user.is_authenticated %}{% include "core/_tabbar.html" %}{% endif %}
 </body>
 </html>

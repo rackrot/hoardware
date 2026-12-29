@@ -395,3 +395,24 @@ def test_list_reports_readiness_of_open_projects_only(client_logged_in):
     cards = {c.project.name: c.summary for c in response.context["cards"]}
     assert (cards["Open"]["covered"], cards["Open"]["short"]) == (1, 1)
     assert cards["Closed"] is None
+
+
+@pytest.mark.django_db
+def test_list_query_count_does_not_grow_with_projects(
+    client_logged_in, django_assert_max_num_queries
+):
+    part = stocked(5)
+    for i in range(8):
+        planned((part, 2), name=f"P{i}")
+    with django_assert_max_num_queries(6):
+        response = client_logged_in.get(url("list"))
+    assert [c.summary["available"] for c in response.context["cards"]] == [1] * 8
+
+
+@pytest.mark.django_db
+def test_release_of_nothing_without_script_is_a_toast_without_undo(client_logged_in):
+    project = planned((stocked(5), 2))
+    response = client_logged_in.post(url("release", project.pk), follow=True)
+    assert has_testid(response, "toast")
+    assert not has_testid(response, "toast-undo")
+    assert 'class="hw-notice"' not in response.content.decode()

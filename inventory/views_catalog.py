@@ -43,6 +43,7 @@ from inventory.models import (
 )
 from inventory.services import catalog, stock
 from inventory.units import format_amount
+from inventory.views_locations import breadcrumb
 from projects.models import ProjectLine
 
 PAGE_SIZE = 50
@@ -164,6 +165,10 @@ def _stock_context(
         for item in rows
         if item.quantity or str(item.pk) == scanned
     ]
+    # What projects hold cannot be taken, whichever row it is in.
+    can_take = bool(selected) and (
+        min(selected.quantity, part.on_hand - part.reserved) > 0
+    )
     holders = [
         {"line": line, "reserved": _qty(line.reserved, part)}
         for line in ProjectLine.objects.filter(
@@ -185,6 +190,8 @@ def _stock_context(
         "moved": moved,
         "step": QuickStockForm.STEPS[part.unit],
         "selected": selected,
+        "can_take": can_take,
+        "crumbs": breadcrumb(selected.location) if selected else [],
         "where": paths[selected.location_id] if selected else "",
         "bins": _bins(part, selected) if selected else [],
         # Emptied instances are history, not somewhere to take from.
@@ -401,7 +408,7 @@ def _stock_write(
                         before=before,
                         chosen=request.POST.get("quick-item"),
                     )
-                messages.success(request, notice, extra_tags=str(a.event_id or ""))
+                messages.success(request, notice, extra_tags=str(a.event_id or "toast"))
                 return redirect("inventory:part_detail", pk=part.pk)
     except OperationalError:
         error = "The database is busy. Try again in a moment."

@@ -828,4 +828,5 @@ def apply_import(data: bytes, kind: str, *, expected_sha256: str) -> ImportPlan:
                     raise ImportConflict(
                         [RowResult(op.line, "error", message)]
                     ) from exc
+            a.summary = summary  # each write joined this action and set its own
     return plan

@@ -370,3 +370,29 @@ def test_emptied_stock_rows_are_hidden(client_logged_in) -> None:
     # An emptied row can still be recounted.
     assert list(detail.context["set_form"].fields["item"].queryset) == [lot]
     assert tid(detail, "set-form")
+
+
+def test_rename_and_move_say_what_changed(client_logged_in) -> None:
+    shelf = location_service.create_location("Shelf")
+    bench = location_service.create_location("Bench")
+    response = client_logged_in.post(
+        url("location_rename", shelf.pk), {"name": "Box"}, follow=True
+    )
+    assert [str(m) for m in response.context["messages"]] == ["Renamed Shelf to Box."]
+    response = client_logged_in.post(
+        url("location_move", shelf.pk), {"parent": bench.pk}, follow=True
+    )
+    assert [str(m) for m in response.context["messages"]] == [
+        "Moved Box from the top level to Bench."
+    ]
+
+
+def test_unchanged_move_of_stock_without_script_is_a_toast(client_logged_in) -> None:
+    here = location_service.create_location("Here")
+    item = stock.receive(make_part(), here, 5)
+    response = client_logged_in.post(
+        url("location_move_stock", here.pk), {"item": item.pk}, follow=True
+    )
+    assert tid(response, "toast")
+    assert not tid(response, "toast-undo")
+    assert 'class="hw-notice"' not in response.content.decode()

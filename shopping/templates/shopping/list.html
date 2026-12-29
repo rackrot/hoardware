@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% load static %}
+{% load static amounts %}
 {% block title %}Shopping list{% endblock %}
 {% block content %}
 <div class="hw-pagehead">
@@ -31,7 +31,7 @@
             <label class="hw-check"><input type="checkbox" name="ticked" id="tick-{{ row.part.pk }}" aria-label="Got {{ row.part.name }}"{% if row.ticked %} checked{% endif %}></label>
             <noscript><button type="submit" class="hw-btn hw-btn-small">Save<span class="hw-sr"> tick for {{ row.part.name }}</span></button></noscript>
           </form>
-          <span class="hw-strike"><a href="{% url 'inventory:part_detail' row.part.pk %}">{{ row.part.name }}</a></span>
+          <span class="hw-strike"><a href="{% url 'inventory:part_detail' row.part.pk %}">{{ row.part.name|nbsp_units }}</a></span>
         </div>
         <span class="hw-data hw-qty ml-auto" data-testid="shopping-to-buy"><span class="hw-sr">To buy: </span>{{ row.to_buy_display }} <span class="hw-unit">{{ row.part.unit_label }}</span></span>
         <div class="w-full hw-muted">
@@ -47,7 +47,7 @@
               {% endif %}
             </li>
             {% endfor %}
-            <li data-testid="shopping-stock">In stock <span class="hw-data">{{ row.in_stock_display }}</span> / available <span class="hw-data">{{ row.available_display }}</span></li>
+            <li data-testid="shopping-stock">In stock <span class="hw-data hw-qty">{{ row.in_stock_display }}</span> / available <span class="hw-data hw-qty">{{ row.available_display }}</span></li>
           </ul>
           <div class="flex flex-wrap justify-between gap-4">
             {% if row.supplier_url %}<a href="{{ row.supplier_url }}" rel="noopener noreferrer" data-testid="shopping-supplier">Supplier<span class="hw-sr"> for {{ row.part.name }}</span> <svg class="hw-icon" aria-hidden="true"><use href="#i-external-link"/></svg></a>{% else %}<span>No supplier link</span>{% endif %}
