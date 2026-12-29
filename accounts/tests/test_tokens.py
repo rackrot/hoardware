@@ -123,6 +123,19 @@ def test_create_view_rejects_past_expiry(client_logged_in: Client) -> None:
     assert not ApiToken.objects.exists()
 
 
+def test_revoke_asks_for_confirmation_first(client_logged_in: Client, user) -> None:
+    token, raw = tokens.create_token(user, "cli")
+    url = f"/accounts/tokens/{token.pk}/revoke/"
+
+    listing = client_logged_in.get("/accounts/tokens/").content.decode()
+    confirm = client_logged_in.get(url)
+
+    assert f'action="{url}"' not in listing  # the list cannot revoke in one step
+    assert confirm.status_code == 200
+    assert f'action="{url}"' in confirm.content.decode()
+    assert tokens.verify(raw) is not None
+
+
 def test_revoke_view_revokes_own_token(client_logged_in: Client, user) -> None:
     token, raw = tokens.create_token(user, "cli")
 
@@ -136,7 +149,9 @@ def test_other_users_token_cannot_be_revoked(client_logged_in: Client, db) -> No
     other = get_user_model().objects.create_user("other", password="pw")  # noqa: S106
     token, raw = tokens.create_token(other, "theirs")
 
-    response = client_logged_in.post(f"/accounts/tokens/{token.pk}/revoke/")
+    url = f"/accounts/tokens/{token.pk}/revoke/"
+    assert client_logged_in.get(url).status_code == 404
+    response = client_logged_in.post(url)
 
     assert response.status_code == 404
     assert tokens.verify(raw) is not None

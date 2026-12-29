@@ -1,64 +1,70 @@
 {% extends "base.html" %}
 {% block title %}Audit log{% endblock %}
 {% block content %}
-<h1 class="text-2xl font-semibold">Audit log</h1>
+<div class="hw-pagehead">
+  <h1 class="hw-title">Audit log</h1>
+</div>
 
-<form method="get" class="mt-4 flex flex-wrap items-end gap-3" data-testid="audit-filter">
-  {% for field in filter.form.visible_fields %}
-  <div>
-    {% if field.name == "date" %}
-    <fieldset><legend class="text-sm font-medium">{{ field.label }}</legend>{{ field }}</fieldset>
-    {% else %}
-    <label for="{{ field.id_for_label }}" class="block text-sm font-medium">{{ field.label }}</label>
-    {{ field }}
-    {% endif %}
-  </div>
-  {% endfor %}
-  <button type="submit" class="min-h-11 rounded bg-amber-700 px-4 font-medium text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-900">Filter</button>
-  <a href="{% url 'audit:list' %}" class="min-h-11 px-2 py-2">Clear</a>
-</form>
+<div class="hw-panel">
+  <form method="get" class="hw-filters hw-form max-w-none" data-testid="audit-filter">
+    {% for field in filter.form.visible_fields %}
+    <div class="hw-field{% if field.name == "date" %} basis-80{% endif %}">
+      {% if field.name == "date" %}
+      <fieldset><legend>{{ field.label }}</legend><div class="flex items-center gap-2">{{ field }}</div></fieldset>
+      {% else %}
+      <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+      {{ field }}
+      {% endif %}
+    </div>
+    {% endfor %}
+    <button type="submit" class="hw-btn hw-btn-primary"><svg class="hw-icon" aria-hidden="true"><use href="#i-funnel"/></svg>Filter</button>
+    <a class="hw-btn" href="{% url 'audit:list' %}">Clear</a>
+  </form>
+</div>
 
-<div role="status" class="mt-4 text-sm text-gray-700">{{ page.paginator.count }} event{{ page.paginator.count|pluralize }}</div>
+<div role="status" class="hw-muted my-4">{{ page.paginator.count }} event{{ page.paginator.count|pluralize }}</div>
 
 {% if page.object_list %}
-<div class="mt-2 overflow-x-auto">
-<table class="w-full text-left text-sm" data-testid="audit-table">
-  <caption class="sr-only">Audit events, newest first</caption>
-  <thead class="bg-gray-100">
-    <tr>
-      <th scope="col" class="px-3 py-2">When</th>
-      <th scope="col" class="px-3 py-2">Summary</th>
-      <th scope="col" class="px-3 py-2">Action</th>
-      <th scope="col" class="px-3 py-2">User</th>
-      <th scope="col" class="px-3 py-2">Token</th>
-      <th scope="col" class="px-3 py-2">Source</th>
-      <th scope="col" class="px-3 py-2">State</th>
-    </tr>
-  </thead>
-  <tbody>
-    {% for event in page.object_list %}
-    <tr class="border-t border-gray-200" data-testid="audit-row">
-      <td class="px-3 py-2"><time datetime="{{ event.at|date:'c' }}">{{ event.at|date:"Y-m-d H:i" }}</time></td>
-      <th scope="row" class="px-3 py-2 font-normal"><a href="{% url 'audit:detail' event.pk %}" class="underline">{{ event.summary|default:event.action }}</a></th>
-      <td class="px-3 py-2 font-mono">{{ event.action }}</td>
-      <td class="px-3 py-2">{{ event.username|default:"system" }}</td>
-      <td class="px-3 py-2">{{ event.token_name }}</td>
-      <td class="px-3 py-2">{{ event.source }}</td>
-      <td class="px-3 py-2">{% if event.undone_at %}Undone{% endif %}</td>
-    </tr>
-    {% endfor %}
-  </tbody>
-</table>
+<div class="hw-panel">
+  <table class="hw-table hw-table-cards" role="table" data-testid="audit-table">
+    <caption class="hw-sr">Audit events, newest first</caption>
+    <thead role="rowgroup">
+      <tr role="row">
+        <th role="columnheader" scope="col">When</th>
+        <th role="columnheader" scope="col">Summary</th>
+        <th role="columnheader" scope="col">Action</th>
+        <th role="columnheader" scope="col">User</th>
+        <th role="columnheader" scope="col">Token</th>
+        <th role="columnheader" scope="col">Source</th>
+        <th role="columnheader" scope="col">State</th>
+      </tr>
+    </thead>
+    <tbody role="rowgroup">
+      {% for event in page.object_list %}
+      <tr role="row" data-testid="audit-row">
+        <td role="cell" data-label="When"><time class="whitespace-nowrap" datetime="{{ event.at|date:'c' }}">{{ event.at|date:"Y-m-d H:i" }}</time></td>
+        <th role="rowheader" scope="row"><a class="hw-rowlink" href="{% url 'audit:detail' event.pk %}">{{ event.summary|default:event.action }}</a></th>
+        <td role="cell" class="hw-data" data-label="Action">{{ event.action }}</td>
+        <td role="cell" data-label="User">{{ event.username|default:"system" }}</td>
+        <td role="cell" data-label="Token"{% if not event.token_name %} class="hw-cell-empty"{% endif %}>{{ event.token_name }}</td>
+        <td role="cell" data-label="Source">{{ event.source }}</td>
+        <td role="cell"{% if not event.undone_at %} class="hw-cell-empty"{% endif %}>{% if event.undone_at %}<span class="hw-badge"><svg class="hw-icon" aria-hidden="true"><use href="#i-undo-2"/></svg>Undone</span>{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
 </div>
 {% else %}
-<p class="mt-4 text-gray-700" data-testid="audit-empty">No events match.</p>
+<div class="hw-panel hw-empty">
+  <p data-testid="audit-empty">No events match.</p>
+</div>
 {% endif %}
 
 {% if page.has_other_pages %}
-<nav class="mt-4 flex items-center gap-4" aria-label="Pages">
-  {% if page.has_previous %}<a href="?{% if query %}{{ query }}&amp;{% endif %}page={{ page.previous_page_number }}" rel="prev">Previous</a>{% endif %}
+<nav class="hw-pager mt-4" aria-label="Pages">
+  {% if page.has_previous %}<a class="hw-btn" href="?{% if query %}{{ query }}&amp;{% endif %}page={{ page.previous_page_number }}" rel="prev"><svg class="hw-icon" aria-hidden="true"><use href="#i-chevron-left"/></svg>Previous</a>{% endif %}
   <span>Page {{ page.number }} of {{ page.paginator.num_pages }}</span>
-  {% if page.has_next %}<a href="?{% if query %}{{ query }}&amp;{% endif %}page={{ page.next_page_number }}" rel="next">Next</a>{% endif %}
+  {% if page.has_next %}<a class="hw-btn" href="?{% if query %}{{ query }}&amp;{% endif %}page={{ page.next_page_number }}" rel="next">Next<svg class="hw-icon" aria-hidden="true"><use href="#i-chevron-right"/></svg></a>{% endif %}
 </nav>
 {% endif %}
 {% endblock %}

@@ -1,37 +1,59 @@
 {% extends "base.html" %}
 {% block title %}API tokens{% endblock %}
 {% block content %}
-<h1 class="text-2xl font-bold">API tokens</h1>
-{% if new_secret %}
-<div class="mt-4 rounded border border-green-600 bg-green-50 p-4" data-testid="new-token">
-  <p>Copy this token now. It will not be shown again.</p>
-  <code class="mt-2 block break-all" data-testid="new-token-secret">{{ new_secret }}</code>
+<div class="hw-pagehead">
+  <h1 class="hw-title">API tokens</h1>
 </div>
-{% endif %}
-<form method="post" class="mt-6 max-w-sm space-y-4" data-testid="token-form">
-  {% csrf_token %}
-  {{ form.as_div }}
-  <button type="submit" class="rounded bg-slate-900 px-4 py-2 text-white hover:bg-slate-700">Create token</button>
-</form>
-<table class="mt-8 w-full text-left" data-testid="token-list">
-  <thead><tr><th>Name</th><th>Prefix</th><th>Scope</th><th>Last used</th><th>Expires</th><th></th></tr></thead>
-  <tbody>
-  {% for token in tokens %}
-    <tr>
-      <td>{{ token.name }}</td>
-      <td><code>hw_{{ token.prefix }}_...</code></td>
-      <td>{% if token.read_only %}read-only{% else %}read-write{% endif %}</td>
-      <td>{{ token.last_used_at|default:"never" }}</td>
-      <td>{{ token.expires_at|default:"never" }}</td>
-      <td>
-        {% if token.revoked_at %}revoked{% else %}
-        <form method="post" action="{% url 'accounts:token-revoke' token.pk %}">
-          {% csrf_token %}<button type="submit">Revoke</button>
-        </form>
-        {% endif %}
-      </td>
-    </tr>
-  {% endfor %}
-  </tbody>
-</table>
+<div class="grid gap-6">
+  {% if new_secret %}
+  <div class="hw-notice" data-status="warn" data-testid="new-token">
+    <svg class="hw-icon" aria-hidden="true"><use href="#i-triangle-alert"/></svg>
+    <div>
+      <p><b>Copy this token now.</b> It will not be shown again.</p>
+      <code class="hw-secret" data-testid="new-token-secret">{{ new_secret }}</code>
+    </div>
+  </div>
+  {% endif %}
+
+  <section class="hw-panel" aria-labelledby="create-h">
+    <div class="hw-panel-head"><h2 class="hw-holder" id="create-h">New token</h2></div>
+    <form method="post" class="hw-panel-body hw-form" data-testid="token-form">
+      {% csrf_token %}
+      {{ form.as_div }}
+      <button type="submit" class="hw-btn hw-btn-primary">Create token</button>
+    </form>
+  </section>
+
+  <section class="hw-panel" aria-labelledby="tokens-h">
+    <div class="hw-panel-head"><h2 class="hw-holder" id="tokens-h">Your tokens</h2></div>
+    <table class="hw-table hw-table-cards" role="table" data-testid="token-list">
+      <thead role="rowgroup">
+        <tr role="row">
+          <th role="columnheader" scope="col">Name</th>
+          <th role="columnheader" scope="col">Prefix</th>
+          <th role="columnheader" scope="col">Scope</th>
+          <th role="columnheader" scope="col">Last used</th>
+          <th role="columnheader" scope="col">Expires</th>
+          <th role="columnheader" scope="col"><span class="hw-sr">Revoke</span></th>
+        </tr>
+      </thead>
+      <tbody role="rowgroup">
+      {% for token in tokens %}
+        <tr role="row">
+          <th role="rowheader" scope="row">{{ token.name }}</th>
+          <td role="cell" data-label="Prefix"><code class="hw-data">hw_{{ token.prefix }}_...</code></td>
+          <td role="cell" data-label="Scope">{% if token.read_only %}read-only{% else %}read-write{% endif %}</td>
+          <td role="cell" data-label="Last used">{{ token.last_used_at|default:"never" }}</td>
+          <td role="cell" data-label="Expires">{{ token.expires_at|default:"never" }}</td>
+          <td role="cell">
+            {% if token.revoked_at %}<span class="hw-badge"><svg class="hw-icon" aria-hidden="true"><use href="#i-ban"/></svg>Revoked</span>{% else %}
+            <a class="hw-btn hw-btn-small hw-btn-danger" href="{% url 'accounts:token-revoke' token.pk %}">Revoke<span class="hw-sr"> {{ token.name }}</span></a>
+            {% endif %}
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </section>
+</div>
 {% endblock %}

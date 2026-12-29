@@ -1,6 +1,9 @@
 {% if form.errors %}
-<ul id="{{ testid }}" role="alert" data-testid="{{ testid }}" class="mt-2 rounded border border-red-300 bg-red-50 p-2 text-sm text-red-900">
-  {% for error in form.non_field_errors %}<li>{{ error }}</li>{% endfor %}
-  {% for field in form %}{% for error in field.errors %}<li>{{ field.label }}: {{ error }}</li>{% endfor %}{% endfor %}
-</ul>
+<div id="{{ testid }}" role="alert" data-testid="{{ testid }}" class="hw-error">
+  <svg class="hw-icon" aria-hidden="true"><use href="#i-octagon-x"/></svg>
+  <ul>
+    {% for error in form.non_field_errors %}<li>{{ error }}</li>{% endfor %}
+    {% for field in form %}{% for error in field.errors %}<li>{{ field.label }}: {{ error }}</li>{% endfor %}{% endfor %}
+  </ul>
+</div>
 {% endif %}

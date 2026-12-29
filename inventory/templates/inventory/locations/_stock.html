@@ -1,6 +1,6 @@
-<section aria-labelledby="stock-heading" class="mt-8">
-  <h2 id="stock-heading" class="text-lg font-semibold">Stock here</h2>
+<section aria-labelledby="stock-heading" class="hw-panel">
+  <div class="hw-panel-head"><h2 id="stock-heading" class="hw-holder">Stock here</h2></div>
   {# Live region lives outside the swapped body so announcements are reliable; htmx updates it out of band. #}
-  <div id="move-stock-status" role="status" data-testid="move-stock-status" class="mt-2 text-sm text-green-900">{{ notice }}</div>
+  <div id="move-stock-status" role="status" data-testid="move-stock-status" class="px-4 pt-2 font-medium">{{ notice }}</div>
   <div id="location-stock-body">{% include "inventory/locations/_stock_body.html" %}</div>
 </section>

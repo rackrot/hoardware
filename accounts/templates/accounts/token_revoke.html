@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}Revoke token{% endblock %}
+{% block content %}
+<div class="hw-pagehead">
+  <h1 class="hw-title">Revoke {{ token.name }}?</h1>
+</div>
+<div class="grid gap-4 max-w-xl">
+  <div class="hw-notice" data-status="warn">
+    <svg class="hw-icon" aria-hidden="true"><use href="#i-triangle-alert"/></svg>
+    <p>Anything that uses <code class="hw-data">hw_{{ token.prefix }}_...</code> stops working. This cannot be undone.</p>
+  </div>
+  <div class="hw-actions">
+    <form method="post" action="{% url 'accounts:token-revoke' token.pk %}">
+      {% csrf_token %}
+      <button type="submit" class="hw-btn hw-btn-danger" data-testid="revoke-confirm">Revoke token</button>
+    </form>
+    <a class="hw-btn" href="{% url 'accounts:tokens' %}">Keep token</a>
+  </div>
+</div>
+{% endblock %}

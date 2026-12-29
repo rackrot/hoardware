@@ -1,45 +1,56 @@
 {% extends "base.html" %}
 {% block title %}Import and export{% endblock %}
 {% block content %}
-<h1 class="text-2xl font-semibold">Import and export</h1>
+<div class="hw-pagehead">
+  <h1 class="hw-title">Import and export</h1>
+</div>
 
-<p class="mt-2 text-sm" data-testid="photos-note">Photos are not imported or exported. CSV files cover parts, stock, locations and project BOM lines only; part photos are left untouched by an import.</p>
+<div class="grid grid-cols-[minmax(0,1fr)] gap-6">
+  <div class="hw-notice" data-status="info">
+    <svg class="hw-icon" aria-hidden="true"><use href="#i-info"/></svg>
+    <p data-testid="photos-note">Photos are not imported or exported. CSV files cover parts, stock, locations and project BOM lines only; part photos are left untouched by an import.</p>
+  </div>
 
-{% if message %}
-<p role="alert" data-testid="data-message" class="mt-4 rounded border border-red-300 bg-red-50 p-2 text-sm text-red-900">{{ message }}</p>
-{% endif %}
+  {% if message %}
+  <div role="alert" class="hw-notice" data-status="error">
+    <svg class="hw-icon" aria-hidden="true"><use href="#i-octagon-x"/></svg>
+    <p data-testid="data-message">{{ message }}</p>
+  </div>
+  {% endif %}
 
-<section aria-labelledby="export-heading" class="mt-8">
-  <h2 id="export-heading" class="text-lg font-semibold">Export</h2>
-  <ul class="mt-2 list-disc pl-6">
-    <li><a class="underline" href="{% url 'inventory:data_export_parts' %}" data-testid="export-parts">parts.csv</a>: part types and their attributes</li>
-    <li><a class="underline" href="{% url 'inventory:data_export_stock' %}" data-testid="export-stock">stock.csv</a>: stock rows with location path and label code</li>
-    <li><a class="underline" href="{% url 'inventory:data_export_locations' %}" data-testid="export-locations">locations.csv</a>: the location tree</li>
-    <li><a class="underline" href="{% url 'inventory:data_export_projects' %}" data-testid="export-projects">projects.csv</a>: project BOM lines</li>
-  </ul>
-</section>
+  <section aria-labelledby="export-heading" class="hw-panel">
+    <div class="hw-panel-head"><h2 id="export-heading" class="hw-holder">Export</h2></div>
+    <ul class="hw-list">
+      <li><a class="hw-rowlink" href="{% url 'inventory:data_export_parts' %}" data-testid="export-parts">parts.csv</a><span class="hw-muted">Part types and their attributes</span></li>
+      <li><a class="hw-rowlink" href="{% url 'inventory:data_export_stock' %}" data-testid="export-stock">stock.csv</a><span class="hw-muted">Stock rows with location path and label code</span></li>
+      <li><a class="hw-rowlink" href="{% url 'inventory:data_export_locations' %}" data-testid="export-locations">locations.csv</a><span class="hw-muted">The location tree</span></li>
+      <li><a class="hw-rowlink" href="{% url 'inventory:data_export_projects' %}" data-testid="export-projects">projects.csv</a><span class="hw-muted">Project BOM lines</span></li>
+    </ul>
+  </section>
 
-<section aria-labelledby="import-heading" class="mt-8">
-  <h2 id="import-heading" class="text-lg font-semibold">Import</h2>
-  <p class="mt-2 text-sm">Upload a UTF-8 CSV (up to {{ max_mb }} MB and {{ max_rows }} rows). You see a preview first and nothing is saved until you confirm. An import is all or nothing and is recorded as one audit event.</p>
-  <ul class="mt-2 list-disc pl-6 text-sm">
-    <li>parts.csv: <code>category, name, unit, tracked_individually, min_stock, supplier_url, price, notes</code> and optional <code>attr:&lt;key&gt;</code> columns. Parts are matched by category and name; unknown categories and attributes are created, and their attributes are created as text attributes.</li>
-    <li>stock.csv: <code>category, part, location_path, quantity, label, code</code>. A row with a known <code>code</code> sets that stock row to the stated quantity. A row without a code (or with a code that is not in the database) creates a new stock row, but is refused if the part already has stock at that location: use the code column from an export, or adjust stock in the UI. Missing locations are created; separate path levels with <code>&gt;</code>.</li>
-  </ul>
-  <form method="post" action="{% url 'inventory:data_import' %}" enctype="multipart/form-data" class="mt-4 flex flex-wrap items-end gap-4">
-    {% csrf_token %}
-    <div>
-      <label for="import-kind" class="block text-sm">File type</label>
-      <select id="import-kind" name="kind" data-testid="import-kind" class="rounded border border-gray-400 px-2 py-1 focus:outline-2 focus:outline-offset-2 focus:outline-blue-700">
-        {% for value, label in form.fields.kind.choices %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
-      </select>
+  <section aria-labelledby="import-heading" class="hw-panel">
+    <div class="hw-panel-head"><h2 id="import-heading" class="hw-holder">Import</h2></div>
+    <div class="hw-panel-body grid grid-cols-[minmax(0,1fr)] gap-4">
+      <p>Upload a UTF-8 CSV (up to {{ max_mb }} MB and {{ max_rows }} rows). You see a preview first and nothing is saved until you confirm. An import is all or nothing and is recorded as one audit event.</p>
+      <ul class="grid gap-2">
+        <li>parts.csv: <code class="hw-data">category, name, unit, tracked_individually, min_stock, supplier_url, price, notes</code> and optional <code class="hw-data">attr:&lt;key&gt;</code> columns. Parts are matched by category and name; unknown categories and attributes are created, and their attributes are created as text attributes.</li>
+        <li>stock.csv: <code class="hw-data">category, part, location_path, quantity, label, code</code>. A row with a known <code class="hw-data">code</code> sets that stock row to the stated quantity. A row without a code (or with a code that is not in the database) creates a new stock row, but is refused if the part already has stock at that location: use the code column from an export, or adjust stock in the UI. Missing locations are created; separate path levels with <code class="hw-data">&gt;</code>.</li>
+      </ul>
+      <form method="post" action="{% url 'inventory:data_import' %}" enctype="multipart/form-data" class="hw-form">
+        {% csrf_token %}
+        <div>
+          <label for="import-kind">File type</label>
+          <select id="import-kind" name="kind" data-testid="import-kind">
+            {% for value, label in form.fields.kind.choices %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+          </select>
+        </div>
+        <div>
+          <label for="import-file">CSV file</label>
+          <input id="import-file" type="file" name="file" accept=".csv,text/csv" required data-testid="import-file">
+        </div>
+        <button type="submit" data-testid="import-preview" class="hw-btn hw-btn-primary"><svg class="hw-icon" aria-hidden="true"><use href="#i-upload"/></svg>Preview import</button>
+      </form>
     </div>
-    <div>
-      <label for="import-file" class="block text-sm">CSV file</label>
-      <input id="import-file" type="file" name="file" accept=".csv,text/csv" required data-testid="import-file"
-             class="block focus:outline-2 focus:outline-offset-2 focus:outline-blue-700">
-    </div>
-    <button type="submit" data-testid="import-preview" class="min-h-6 min-w-6 rounded border border-gray-500 bg-white px-3 py-1 focus:outline-2 focus:outline-offset-2 focus:outline-blue-700">Preview import</button>
-  </form>
-</section>
+  </section>
+</div>
 {% endblock %}

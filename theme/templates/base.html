@@ -17,7 +17,7 @@
 {# No menu when logged out, so no grid either: it would put the page in the side column. #}
 <div{% if user.is_authenticated %} class="hw-shell"{% endif %}>
 {% if user.is_authenticated %}{% include "core/_nav.html" %}{% endif %}
-<main class="hw-main" id="main" tabindex="-1">
+<main class="{% block main_class %}hw-main{% endblock %}" id="main" tabindex="-1">
     {% if messages %}
     <ul class="hw-no-print mb-6 grid gap-2" data-testid="messages">
       {% for message in messages %}

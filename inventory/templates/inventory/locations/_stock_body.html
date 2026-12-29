@@ -1,45 +1,51 @@
 {% if lots %}
-<ul class="mt-2 divide-y divide-gray-200 rounded border border-gray-200 bg-white" data-testid="stock-rows">
+<ul class="hw-list" data-testid="stock-rows">
   {% for lot in lots %}
-  <li class="flex flex-wrap items-baseline justify-between gap-2 p-3" data-testid="stock-row" data-stock-id="{{ lot.item.pk }}">
-    <a href="/catalog/parts/{{ lot.item.part_type_id }}/" class="inline-flex min-h-6 items-center font-medium underline focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600">{{ lot.item.part_type.name }}</a>
-    <span data-testid="stock-quantity">{{ lot.quantity }} {{ lot.item.part_type.unit_label }}{% if lot.item.label %} <span class="text-sm text-gray-600">({{ lot.item.label }})</span>{% endif %}</span>
+  <li data-testid="stock-row" data-stock-id="{{ lot.item.pk }}">
+    <a class="hw-rowlink" href="/catalog/parts/{{ lot.item.part_type_id }}/">{{ lot.item.part_type.name }}</a>
+    <span data-testid="stock-quantity"><span class="hw-data hw-qty">{{ lot.quantity }} <span class="hw-unit">{{ lot.item.part_type.unit_label }}</span></span>{% if lot.item.label %} <span class="hw-muted">({{ lot.item.label }})</span>{% endif %}</span>
   </li>
   {% endfor %}
 </ul>
 {% else %}
-<p class="mt-2 text-gray-700" data-testid="stock-empty">Nothing is stored here.</p>
+<p class="hw-panel-body" data-testid="stock-empty">Nothing is stored here.</p>
 {% endif %}
 
-<h3 class="mt-4 font-medium">Move stock here</h3>
+<div class="hw-panel-body grid max-w-xl grid-cols-[minmax(0,1fr)] gap-4">
+<h3 class="hw-heading">Move stock here</h3>
 <form method="get" action="{% url 'inventory:location_detail' loc.pk %}" role="search"
       hx-get="{% url 'inventory:location_detail' loc.pk %}" hx-target="#location-stock-body" hx-swap="innerHTML"
       hx-trigger="submit, input changed delay:300ms from:#move-stock-search"
-      class="mt-2 flex max-w-xl items-end gap-2" data-testid="stock-search-form">
-  <div class="flex-1">
-    <label for="move-stock-search" class="block text-sm">Find a part to move</label>
-    <input id="move-stock-search" type="search" name="q" value="{{ q }}" class="min-h-11 w-full rounded border border-gray-400 px-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600">
+      class="flex items-end gap-2" data-testid="stock-search-form">
+  <div class="hw-field flex-1">
+    <label for="move-stock-search" class="hw-label">Find a part to move</label>
+    <input id="move-stock-search" type="search" name="q" value="{{ q }}" class="hw-input">
   </div>
-  <button type="submit" class="min-h-11 rounded border border-gray-500 px-4 font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600">Search</button>
+  <button type="submit" class="hw-btn">Search</button>
 </form>
-{% if truncated %}<p class="mt-2 text-sm text-amber-900" data-testid="candidates-truncated">Showing the first {{ limit }} matches. Refine the search to see others.</p>{% endif %}
+{% if truncated %}<p class="hw-muted" data-testid="candidates-truncated">Showing the first {{ limit }} matches. Refine the search to see others.</p>{% endif %}
 
 {% if candidates %}
 <form method="post" action="{% url 'inventory:location_move_stock' loc.pk %}"
       hx-post="{% url 'inventory:location_move_stock' loc.pk %}" hx-target="#location-stock-body" hx-swap="innerHTML"
-      class="mt-2 max-w-xl space-y-2" data-testid="move-stock-form">
+      class="hw-form" data-testid="move-stock-form">
   {% csrf_token %}
   <input type="hidden" name="q" value="{{ q }}">
-  <label for="move-stock-item" class="block text-sm">Stock to move</label>
-  <select id="move-stock-item" name="item" required{% if forms.move_stock.errors %} aria-invalid="true" aria-describedby="move-stock-errors"{% endif %} class="min-h-11 w-full rounded border border-gray-400 px-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600">
-    {% for c in candidates %}<option value="{{ c.item.pk }}"{% if c.item.pk|stringformat:"s" == forms.move_stock.item.value|stringformat:"s" %} selected{% endif %}>{{ c.item.part_type.name }}: {{ c.quantity }} {{ c.item.part_type.unit_label }} in {{ c.where }}{% if c.item.label %} ({{ c.item.label }}){% endif %}</option>{% endfor %}
-  </select>
-  <label for="move-stock-qty" class="block text-sm">Quantity (empty moves it all; tracked items always move whole)</label>
-  <input id="move-stock-qty" name="quantity" inputmode="decimal" value="{{ forms.move_stock.quantity.value|default:'' }}"{% if forms.move_stock.errors %} aria-invalid="true" aria-describedby="move-stock-errors"{% endif %} class="min-h-11 w-40 rounded border border-gray-400 px-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600">
-  <button id="move-stock-submit" type="submit" class="min-h-11 rounded bg-amber-700 px-4 font-medium text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-900">Move here</button>
+  <div class="hw-field">
+    <label for="move-stock-item" class="hw-label">Stock to move</label>
+    <select id="move-stock-item" name="item" required{% if forms.move_stock.errors %} aria-invalid="true" aria-describedby="move-stock-errors"{% endif %} class="hw-input">
+      {% for c in candidates %}<option value="{{ c.item.pk }}"{% if c.item.pk|stringformat:"s" == forms.move_stock.item.value|stringformat:"s" %} selected{% endif %}>{{ c.item.part_type.name }}: {{ c.quantity }} {{ c.item.part_type.unit_label }} in {{ c.where }}{% if c.item.label %} ({{ c.item.label }}){% endif %}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="hw-field">
+    <label for="move-stock-qty" class="hw-label">Quantity (empty moves it all; tracked items always move whole)</label>
+    <input id="move-stock-qty" name="quantity" inputmode="decimal" value="{{ forms.move_stock.quantity.value|default:'' }}"{% if forms.move_stock.errors %} aria-invalid="true" aria-describedby="move-stock-errors"{% endif %} class="hw-input hw-data">
+  </div>
+  <button id="move-stock-submit" type="submit" class="hw-btn hw-btn-primary">Move here</button>
   {% include "inventory/locations/_errors.html" with form=forms.move_stock testid="move-stock-errors" %}
 </form>
 {% else %}
-<p class="mt-2 text-gray-700" data-testid="no-candidates">No stock elsewhere matches.</p>
+<p class="hw-muted" data-testid="no-candidates">No stock elsewhere matches.</p>
 {% include "inventory/locations/_errors.html" with form=forms.move_stock testid="move-stock-errors" %}
 {% endif %}
+</div>

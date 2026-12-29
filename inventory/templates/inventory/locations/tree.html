@@ -1,24 +1,34 @@
 {% extends "base.html" %}
+{% load static %}
 {% block title %}Locations{% endblock %}
 {% block content %}
-<h1 class="text-2xl font-semibold">Locations</h1>
+<div class="hw-pagehead">
+  <h1 class="hw-title">Locations</h1>
+</div>
 
-{% if roots %}
-<ul class="mt-4 space-y-1" data-testid="location-tree">
-  {% for node in roots %}{% include "inventory/locations/_node.html" %}{% endfor %}
-</ul>
-{% else %}
-<p class="mt-4 text-gray-700" data-testid="location-empty">No locations yet. Add the first one below.</p>
-{% endif %}
-
-<form method="post" action="{% url 'inventory:location_create' %}" class="mt-8 max-w-md" data-testid="create-form">
-  {% csrf_token %}
-  <label for="new-location-name" class="block text-sm font-medium">New top-level location</label>
-  <div class="mt-1 flex gap-2">
-    <input id="new-location-name" name="name" required maxlength="100" value="{{ create_form.name.value|default:'' }}"{% if create_form.errors %} aria-invalid="true" aria-describedby="create-errors"{% endif %}
-           class="min-h-11 flex-1 rounded border border-gray-400 px-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600">
-    <button type="submit" class="min-h-11 rounded bg-amber-700 px-4 font-medium text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-900">Add</button>
+<div class="grid grid-cols-[minmax(0,1fr)] gap-6">
+  {% if roots %}
+  <section class="hw-panel" aria-labelledby="tree-h">
+    <div class="hw-panel-head"><h2 class="hw-holder" id="tree-h">All locations</h2></div>
+    <ul class="hw-tree hw-panel-body" data-testid="location-tree">
+      {% for node in roots %}{% include "inventory/locations/_node.html" %}{% endfor %}
+    </ul>
+  </section>
+  {% else %}
+  <div class="hw-panel hw-empty">
+    <img src="{% static 'img/empty-drawer.svg' %}" alt="" width="112" height="72">
+    <p data-testid="location-empty">No locations yet. Add the first one below.</p>
   </div>
-  {% include "inventory/locations/_errors.html" with form=create_form testid="create-errors" %}
-</form>
+  {% endif %}
+
+  <form method="post" action="{% url 'inventory:location_create' %}" class="hw-field max-w-md" data-testid="create-form">
+    {% csrf_token %}
+    <label for="new-location-name" class="hw-label">New top-level location</label>
+    <div class="flex gap-2">
+      <input id="new-location-name" name="name" required maxlength="100" value="{{ create_form.name.value|default:'' }}"{% if create_form.errors %} aria-invalid="true" aria-describedby="create-errors"{% endif %} class="hw-input">
+      <button type="submit" class="hw-btn hw-btn-primary">Add</button>
+    </div>
+    {% include "inventory/locations/_errors.html" with form=create_form testid="create-errors" %}
+  </form>
+</div>
 {% endblock %}
