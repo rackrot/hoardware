@@ -56,6 +56,7 @@ PARTS_COLUMNS = (
     "category",
     "name",
     "unit",
+    "mark",
     "tracked_individually",
     "min_stock",
     "supplier_url",
@@ -220,6 +221,7 @@ def export_parts() -> Iterator[list[str]]:
             _escape(part.category.name),
             _escape(part.name),
             part.unit,
+            part.mark,
             "true" if part.tracked_individually else "false",
             ""
             if part.min_stock is None
@@ -447,6 +449,12 @@ def _flag(text: str) -> bool:
     raise ValueError("must be true or false")
 
 
+def _mark(text: str) -> str:
+    if (mark := text.lower()) and mark not in PartType.Mark.values:
+        raise ValueError(f"must be one of {', '.join(PartType.Mark.values)}")
+    return mark
+
+
 def _visible_attributes(part: PartType, defs: dict[str, AttributeDefinition]) -> dict:
     return {k: v for k, v in part.attributes.items() if k in defs}
 
@@ -483,6 +491,7 @@ def _plan_part(
         ("supplier_url", lambda t: t or None),
         ("price", lambda t: parse_price(t) if t else None),
         ("notes", str),
+        ("mark", _mark),
     ):
         text = row.get(column)
         if text is None:
@@ -755,6 +764,7 @@ def _apply_part(op: PartOp) -> None:
             supplier_url=op.fields.get("supplier_url"),
             price_micros=op.fields.get("price_micros"),
             notes=op.fields.get("notes", ""),
+            mark=op.fields.get("mark", ""),
         )
         return
     changes = dict(op.fields)

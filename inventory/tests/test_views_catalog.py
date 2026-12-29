@@ -10,6 +10,7 @@ from inventory.tests.factories import (
     make_category,
     make_location,
     make_part,
+    make_photo,
     make_stock,
 )
 from projects.services import projects as project_service
@@ -124,12 +125,31 @@ def test_list_ignores_garbage_filter_values(client_logged_in: Client) -> None:
 
 
 @pytest.mark.django_db
-def test_list_rows_carry_literal_thumbnail_path(client_logged_in: Client) -> None:
-    part = make_part()
+def test_list_rows_show_the_photo_or_the_part_mark(client_logged_in: Client) -> None:
+    pictured = make_part(name="Pictured")
+    make_photo(pictured, is_primary=True)
+    bare = make_part(name="Bare", mark="bolt")
 
-    response = client_logged_in.get(reverse("inventory:catalog_list"))
+    page = client_logged_in.get(reverse("inventory:catalog_list")).content.decode()
 
-    assert f'src="/photos/part/{part.pk}/thumb/"'.encode() in response.content
+    assert f'src="/photos/part/{pictured.pk}/thumb/"' in page
+    assert f'src="/photos/part/{bare.pk}/thumb/"' not in page
+    assert 'href="#i-part-bolt"' in page
+
+
+@pytest.mark.django_db
+def test_list_search_matches_code_and_place_and_rows_show_the_place(
+    client_logged_in: Client,
+) -> None:
+    garage = make_location("Garage")
+    in_garage, elsewhere = make_part(name="Saw"), make_part(name="Drill")
+    make_stock(in_garage, make_location("Bin A2", parent=garage), 3)
+    make_stock(elsewhere, make_location("Attic"), 1)
+
+    assert listed(client_logged_in, q="garage") == {"Saw"}
+    assert listed(client_logged_in, q=elsewhere.code.lower()) == {"Drill"}
+    page = client_logged_in.get(reverse("inventory:catalog_list")).content.decode()
+    assert "Garage &gt; Bin A2" in page
 
 
 # --- detail ----------------------------------------------------------------

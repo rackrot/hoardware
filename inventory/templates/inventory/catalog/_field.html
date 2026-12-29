@@ -1,11 +1,11 @@
-{# One labelled form field with its help text and errors. Pass `field`. #}
-<div class="mt-3">
+{# One labelled form field with its help text and errors. Pass `field`. Style the control with .hw-form or .hw-input. #}
+<div class="hw-field">
   {% if field.field.widget.input_type == "checkbox" %}
-  <label class="inline-flex min-h-6 items-center gap-2 text-sm font-medium [&_input]:size-5 [&_input]:focus-visible:outline-2 [&_input]:focus-visible:outline-offset-2 [&_input]:focus-visible:outline-sky-700">{{ field }} {{ field.label }}</label>
+  <label class="hw-check">{{ field }} {{ field.label }}</label>
   {% else %}
-  <label for="{{ field.id_for_label }}" class="block text-sm font-medium">{{ field.label }}{% if field.field.required %} <span aria-hidden="true">*</span><span class="sr-only">(required)</span>{% endif %}</label>
-  <div class="mt-1 [&_:is(input,select,textarea)]:block [&_:is(input,select,textarea)]:min-h-11 [&_:is(input,select,textarea)]:w-full [&_:is(input,select,textarea)]:rounded [&_:is(input,select,textarea)]:border [&_:is(input,select,textarea)]:border-stone-500 [&_:is(input,select,textarea)]:bg-white [&_:is(input,select,textarea)]:px-3 [&_:is(input,select,textarea)]:py-2 [&_:is(input,select,textarea)]:focus-visible:outline-2 [&_:is(input,select,textarea)]:focus-visible:outline-offset-2 [&_:is(input,select,textarea)]:focus-visible:outline-sky-700">{{ field }}</div>
+  <label for="{{ field.id_for_label }}" class="hw-label">{{ field.label }}{% if field.field.required %} <span aria-hidden="true">*</span><span class="hw-sr">(required)</span>{% endif %}</label>
+  {{ field }}
   {% endif %}
-  {% if field.help_text %}<p class="mt-1 text-sm text-stone-600">{{ field.help_text }}</p>{% endif %}
-  {% for error in field.errors %}<p role="alert" class="mt-1 text-sm font-medium text-red-800" data-testid="error-{{ field.html_name }}"><span aria-hidden="true">&#9888;</span> <span class="sr-only">Error:</span> {{ error }}</p>{% endfor %}
+  {% if field.help_text %}<p class="hw-muted hw-small">{{ field.help_text }}</p>{% endif %}
+  {% for error in field.errors %}<p role="alert" class="hw-error" data-testid="error-{{ field.html_name }}"><svg class="hw-icon" aria-hidden="true"><use href="#i-octagon-x"/></svg><span class="hw-sr">Error:</span> {{ error }}</p>{% endfor %}
 </div>

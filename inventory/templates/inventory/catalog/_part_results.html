@@ -1,36 +1,52 @@
+{% load static %}
 {% if oob %}<span id="result-count" hx-swap-oob="true">{{ page.paginator.count }} part{{ page.paginator.count|pluralize }}</span>{% endif %}
 {% if rows %}
-<table role="table" class="mt-2 block w-full md:table" data-testid="part-table">
-  <thead role="rowgroup" class="hidden bg-stone-100 text-left md:table-header-group">
-    <tr role="row">
-      <th role="columnheader" scope="col" class="p-2"><span class="sr-only">Photo</span></th>
-      <th role="columnheader" scope="col" class="p-2">Part</th>
-      <th role="columnheader" scope="col" class="p-2">Category</th>
-      <th role="columnheader" scope="col" class="p-2">On hand</th>
-      <th role="columnheader" scope="col" class="p-2">Available</th>
-      <th role="columnheader" scope="col" class="p-2">Status</th>
-    </tr>
-  </thead>
-  <tbody role="rowgroup" class="block md:table-row-group">
-    {% for row in rows %}
-    <tr role="row" data-testid="part-row" class="mb-3 grid grid-cols-[4rem_1fr] gap-x-3 rounded border border-stone-300 bg-white p-3 md:mb-0 md:table-row md:rounded-none md:border-0 md:border-b md:p-0">
-      <td role="cell" class="row-span-5 md:table-cell md:p-2"><img src="/photos/part/{{ row.part.pk }}/thumb/" loading="lazy" alt="" width="64" height="64" class="size-16 rounded object-cover"></td>
-      <td role="cell" class="col-start-2 min-w-0 break-words font-medium md:table-cell md:p-2"><a href="{% url 'inventory:part_detail' row.part.pk %}" data-testid="part-link" class="underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-700">{{ row.part.name }}</a></td>
-      <td role="cell" class="col-start-2 min-w-0 break-words text-stone-700 md:table-cell md:p-2">{{ row.part.category.name }}</td>
-      <td role="cell" class="col-start-2 font-mono md:table-cell md:p-2" data-testid="part-on-hand"><span class="md:hidden">On hand: </span>{{ row.on_hand }}</td>
-      <td role="cell" class="col-start-2 font-mono md:table-cell md:p-2" data-testid="part-available"><span class="md:hidden">Available: </span>{{ row.available }}</td>
-      <td role="cell" class="col-start-2 md:table-cell md:p-2">{% if row.low %}{% include "inventory/catalog/_low_stock.html" %}{% endif %}</td>
-    </tr>
-    {% endfor %}
-  </tbody>
-</table>
+<div class="hw-panel">
+  <table role="table" class="hw-table hw-table-cards" data-testid="part-table">
+    <thead role="rowgroup">
+      <tr role="row">
+        <th role="columnheader" scope="col"><span class="hw-sr">Photo</span></th>
+        <th role="columnheader" scope="col">Part</th>
+        <th role="columnheader" scope="col">Category</th>
+        <th role="columnheader" scope="col">Location</th>
+        <th role="columnheader" scope="col" class="hw-num">On hand</th>
+        <th role="columnheader" scope="col" class="hw-num">Available</th>
+        <th role="columnheader" scope="col">Status</th>
+      </tr>
+    </thead>
+    <tbody role="rowgroup">
+      {% for row in rows %}
+      <tr role="row" data-testid="part-row">
+        <td role="cell" class="hw-cell-thumb">{% include "inventory/catalog/_part_thumb.html" with part=row.part only %}</td>
+        <th role="rowheader" scope="row"><a href="{% url 'inventory:part_detail' row.part.pk %}" data-testid="part-link" class="hw-rowlink">{{ row.part.name }}</a></th>
+        <td role="cell" class="hw-muted">{{ row.part.category.name }}</td>
+        <td role="cell" data-label="Location" data-testid="part-location"{% if not row.place %} class="hw-cell-empty"{% endif %}>{{ row.place }}</td>
+        <td role="cell" class="hw-num" data-label="On hand" data-testid="part-on-hand"><span class="hw-qty">{{ row.on_hand }}</span></td>
+        <td role="cell" class="hw-num" data-label="Available" data-testid="part-available"><span class="hw-qty">{{ row.available }}</span></td>
+        <td role="cell"{% if not row.low %} class="hw-cell-empty"{% endif %}>{% if row.low %}{% include "inventory/catalog/_low_stock.html" %}{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
 {% if page.has_other_pages %}
-<nav aria-label="Pages" class="mt-4 flex items-center gap-4" data-testid="pager">
-  {% if page.has_previous %}<a class="min-h-11 py-2 underline" href="?{% if query %}{{ query }}&amp;{% endif %}page={{ page.previous_page_number }}">Previous</a>{% endif %}
+<nav aria-label="Pages" class="hw-pager mt-4" data-testid="pager">
+  {% if page.has_previous %}<a class="hw-btn" rel="prev" href="?{% if query %}{{ query }}&amp;{% endif %}page={{ page.previous_page_number }}">Previous</a>{% endif %}
   <span>Page {{ page.number }} of {{ page.paginator.num_pages }}</span>
-  {% if page.has_next %}<a class="min-h-11 py-2 underline" href="?{% if query %}{{ query }}&amp;{% endif %}page={{ page.next_page_number }}">Next</a>{% endif %}
+  {% if page.has_next %}<a class="hw-btn" rel="next" href="?{% if query %}{{ query }}&amp;{% endif %}page={{ page.next_page_number }}">Next</a>{% endif %}
 </nav>
 {% endif %}
 {% else %}
-<p class="mt-4" data-testid="no-parts">No parts match.</p>
+<div class="hw-panel hw-empty" data-testid="no-parts">
+  <img src="{% static 'img/empty-drawer.svg' %}" alt="" width="112" height="72">
+  {% if filtered %}
+  <h2 class="hw-heading">No parts match</h2>
+  <p>Try fewer words, or clear the filters to see all parts.</p>
+  <a class="hw-btn" href="{% url 'inventory:catalog_list' %}" data-testid="clear-filters">Clear filters</a>
+  {% else %}
+  <h2 class="hw-heading">No parts yet</h2>
+  <p>Add the first part to start your inventory.</p>
+  <a class="hw-btn" href="{% url 'inventory:part_create' %}">New part</a>
+  {% endif %}
+</div>
 {% endif %}

@@ -1,62 +1,64 @@
-<div id="photo-gallery-{{ part.pk }}" data-testid="photo-gallery"
+<div id="photo-gallery-{{ part.pk }}" data-testid="photo-gallery" class="hw-panel"
      hx-target="#photo-body-{{ part.pk }}" hx-swap="outerHTML"
      hx-select="#photo-body-{{ part.pk }}" hx-select-oob="#photo-status-{{ part.pk }}:innerHTML">
-  <h2 id="photo-gallery-{{ part.pk }}-h" class="text-lg font-semibold">Photos</h2>
-  <p id="photo-status-{{ part.pk }}" role="status" aria-live="polite" data-testid="photo-status" class="text-sm{% if message and not ok %} text-red-700{% endif %}">{{ message }}</p>
-<section id="photo-body-{{ part.pk }}" aria-labelledby="photo-gallery-{{ part.pk }}-h"
+  <div class="hw-panel-head"><h2 id="photo-gallery-{{ part.pk }}-h" class="hw-holder">Photos</h2></div>
+  <p id="photo-status-{{ part.pk }}" role="status" aria-live="polite" data-testid="photo-status" class="hw-small px-4 pt-2">{% if message %}{% if ok %}{{ message }}{% else %}<span class="hw-error"><svg class="hw-icon" aria-hidden="true"><use href="#i-octagon-x"/></svg>{{ message }}</span>{% endif %}{% endif %}</p>
+<section id="photo-body-{{ part.pk }}" aria-labelledby="photo-gallery-{{ part.pk }}-h" class="hw-panel-body"
          hx-on::before-swap="if ([422, 403, 503].includes(event.detail.xhr.status)) { event.detail.shouldSwap = true; event.detail.isError = false; }">
   {% if rows %}
-  <ul class="mt-2 flex flex-wrap gap-4">
+  <ul class="hw-gallery">
     {% for row in rows %}
     {% with photo=row.photo %}
-    <li class="w-48 rounded border border-gray-300 bg-white p-2" data-testid="photo-item" data-photo-id="{{ photo.pk }}">
-      <a href="{% url 'inventory:photo' photo.pk %}" target="_blank" rel="noopener"
-         class="block focus:outline-2 focus:outline-offset-2 focus:outline-blue-700">
-        <img src="{% url 'inventory:photo_thumb' photo.pk %}" loading="lazy" class="mx-auto max-h-48 object-contain"
+    <li data-testid="photo-item" data-photo-id="{{ photo.pk }}">
+      <a href="{% url 'inventory:photo' photo.pk %}" target="_blank" rel="noopener">
+        <img src="{% url 'inventory:photo_thumb' photo.pk %}" loading="lazy"
              alt="{{ part.name }}{% if photo.caption %}: {{ photo.caption }}{% endif %}, photo {{ forloop.counter }} of {{ rows|length }}">
       </a>
-      {% if photo.is_primary %}<p class="mt-1 text-sm font-semibold" data-testid="photo-primary">Primary photo</p>{% endif %}
+      {% if photo.is_primary %}<p><span class="hw-badge" data-testid="photo-primary"><svg class="hw-icon" aria-hidden="true"><use href="#i-check"/></svg>Primary photo</span></p>{% endif %}
 
-      <form hx-post="{% url 'inventory:photo_caption' part.pk photo.pk %}" class="mt-2">
-        <label for="caption-{{ photo.pk }}" class="block text-sm">Caption</label>
-        <input id="caption-{{ photo.pk }}" name="caption" maxlength="200" value="{{ photo.caption }}" data-testid="photo-caption"
-               class="w-full rounded border border-gray-400 px-2 py-1 focus:outline-2 focus:outline-offset-2 focus:outline-blue-700">
-        <button type="submit" class="mt-1 min-h-6 min-w-6 rounded border border-gray-400 px-2 focus:outline-2 focus:outline-offset-2 focus:outline-blue-700">Save caption</button>
+      <form hx-post="{% url 'inventory:photo_caption' part.pk photo.pk %}" class="hw-form">
+        <div class="hw-field">
+          <label for="caption-{{ photo.pk }}" class="hw-label">Caption</label>
+          <input id="caption-{{ photo.pk }}" name="caption" maxlength="200" value="{{ photo.caption }}" data-testid="photo-caption">
+        </div>
+        <button type="submit" class="hw-btn hw-btn-small">Save caption</button>
       </form>
 
-      <div class="mt-2 flex flex-wrap gap-1">
+      <div class="hw-actions">
         {% if not photo.is_primary %}
         <button type="button" hx-post="{% url 'inventory:photo_primary' part.pk photo.pk %}"
-                data-testid="photo-make-primary" class="min-h-6 min-w-6 rounded border border-gray-400 px-2 focus:outline-2 focus:outline-offset-2 focus:outline-blue-700">Make primary</button>
+                data-testid="photo-make-primary" class="hw-btn hw-btn-small">Make primary</button>
         {% endif %}
         {% if row.up %}
         <button type="button" hx-post="{% url 'inventory:photo_reorder' part.pk %}" hx-vals='{"order": "{{ row.up }}"}'
-                data-testid="photo-move-up" aria-label="Move photo {{ forloop.counter }} earlier" class="min-h-6 min-w-6 rounded border border-gray-400 px-2 focus:outline-2 focus:outline-offset-2 focus:outline-blue-700">Move up</button>
+                data-testid="photo-move-up" aria-label="Move photo {{ forloop.counter }} earlier" class="hw-btn hw-btn-small">Move up</button>
         {% endif %}
         {% if row.down %}
         <button type="button" hx-post="{% url 'inventory:photo_reorder' part.pk %}" hx-vals='{"order": "{{ row.down }}"}'
-                data-testid="photo-move-down" aria-label="Move photo {{ forloop.counter }} later" class="min-h-6 min-w-6 rounded border border-gray-400 px-2 focus:outline-2 focus:outline-offset-2 focus:outline-blue-700">Move down</button>
+                data-testid="photo-move-down" aria-label="Move photo {{ forloop.counter }} later" class="hw-btn hw-btn-small">Move down</button>
         {% endif %}
         <button type="button" hx-post="{% url 'inventory:photo_remove' part.pk photo.pk %}"
-                hx-confirm="Remove this photo?" data-testid="photo-remove" aria-label="Remove photo {{ forloop.counter }}"
-                class="min-h-6 min-w-6 rounded border border-red-700 px-2 text-red-800 focus:outline-2 focus:outline-offset-2 focus:outline-blue-700">Remove</button>
+                data-testid="photo-remove" aria-label="Remove photo {{ forloop.counter }}"
+                class="hw-btn hw-btn-small hw-btn-danger"><svg class="hw-icon" aria-hidden="true"><use href="#i-trash-2"/></svg>Remove</button>
       </div>
     </li>
     {% endwith %}
     {% endfor %}
   </ul>
   {% else %}
-  <p class="mt-2 text-sm" data-testid="photo-empty">No photos yet.</p>
+  <p data-testid="photo-empty">No photos yet.</p>
   {% endif %}
 
-  <form hx-post="{% url 'inventory:photo_upload' part.pk %}" hx-encoding="multipart/form-data" class="mt-4">
-    <label for="photo-image-{{ part.pk }}" class="block text-sm">Add a photo (JPEG, PNG or WebP)</label>
-    <input id="photo-image-{{ part.pk }}" type="file" name="image" accept="image/jpeg,image/png,image/webp" required data-testid="photo-file"
-           class="block focus:outline-2 focus:outline-offset-2 focus:outline-blue-700"{% if at_limit %} disabled{% endif %}>
-    <label for="photo-upload-caption-{{ part.pk }}" class="mt-2 block text-sm">Caption (optional)</label>
-    <input id="photo-upload-caption-{{ part.pk }}" name="caption" maxlength="200" data-testid="photo-upload-caption"
-           class="w-full max-w-sm rounded border border-gray-400 px-2 py-1 focus:outline-2 focus:outline-offset-2 focus:outline-blue-700">
-    <button type="submit" data-testid="photo-upload" class="mt-2 min-h-6 min-w-6 rounded border border-gray-400 px-2 focus:outline-2 focus:outline-offset-2 focus:outline-blue-700"{% if at_limit %} disabled{% endif %}>Upload</button>
+  <form hx-post="{% url 'inventory:photo_upload' part.pk %}" hx-encoding="multipart/form-data" class="hw-form mt-4">
+    <div class="hw-field">
+      <label for="photo-image-{{ part.pk }}" class="hw-label">Add a photo (JPEG, PNG or WebP)</label>
+      <input id="photo-image-{{ part.pk }}" type="file" name="image" accept="image/jpeg,image/png,image/webp" required data-testid="photo-file"{% if at_limit %} disabled{% endif %}>
+    </div>
+    <div class="hw-field">
+      <label for="photo-upload-caption-{{ part.pk }}" class="hw-label">Caption (optional)</label>
+      <input id="photo-upload-caption-{{ part.pk }}" name="caption" maxlength="200" data-testid="photo-upload-caption">
+    </div>
+    <button type="submit" data-testid="photo-upload" class="hw-btn"{% if at_limit %} disabled{% endif %}><svg class="hw-icon" aria-hidden="true"><use href="#i-upload"/></svg>Upload</button>
   </form>
 </section>
 </div>

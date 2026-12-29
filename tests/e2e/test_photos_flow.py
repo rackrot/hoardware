@@ -38,12 +38,15 @@ def test_upload_png_shows_in_gallery_and_list_thumbnail(
     page.get_by_test_id("photo-upload").click()
 
     expect(page.get_by_test_id("photo-item")).to_have_count(1)
+    expect(page.locator("#part-tile img")).to_have_count(1)  # the mark gives way
     assert _live_photos(part) == 1
 
-    thumb = f"**/photos/part/{part.pk}/thumb/"
-    with page.expect_response(thumb) as response_info:
-        page.goto(f"{live_server.url}/catalog/")
-    response = response_info.value
+    # The part page has already cached the thumbnail, so the list may only revalidate it.
+    page.goto(f"{live_server.url}/catalog/")
+    img = page.get_by_test_id("part-row").locator("img")
+    expect(img).to_have_attribute("src", f"/photos/part/{part.pk}/thumb/")
+    expect(img).not_to_have_js_property("naturalWidth", 0)
+    response = page.request.get(f"{live_server.url}/photos/part/{part.pk}/thumb/")
     assert response.status == 200
     assert response.headers["content-type"] == "image/webp"
 
@@ -71,7 +74,7 @@ def test_remove_then_undo_from_audit(
     page.goto(f"{live_server.url}/catalog/parts/{part.pk}/")
     expect(page.get_by_test_id("photo-item")).to_have_count(1)
 
-    page.get_by_test_id("photo-remove").click()  # the confirm dialog is auto-accepted
+    page.get_by_test_id("photo-remove").click()  # no confirm: the audit log undoes it
     expect(page.get_by_test_id("photo-empty")).to_be_visible()
     assert _live_photos(part) == 0
 

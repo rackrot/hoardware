@@ -90,6 +90,12 @@ class CatalogForm(forms.Form):
 class PartTypeForm(CatalogForm):
     name = forms.CharField(max_length=200)
     unit = forms.ChoiceField(choices=PartType.Unit.choices)
+    mark = forms.ChoiceField(
+        required=False,
+        choices=[("", "Package (no mark)"), *PartType.Mark.choices],
+        label="Part mark",
+        help_text="Shown where the part has no photo.",
+    )
     tracked_individually = forms.BooleanField(
         required=False, label="Track each item individually"
     )
@@ -138,6 +144,7 @@ class PartTypeForm(CatalogForm):
         return {
             "name": part.name,
             "unit": part.unit,
+            "mark": part.mark,
             "tracked_individually": part.tracked_individually,
             "min_stock": None
             if min_stock is None
@@ -190,6 +197,7 @@ class PartTypeForm(CatalogForm):
         return {
             "name": data["name"],
             "unit": data["unit"],
+            "mark": data["mark"],
             "tracked_individually": data["tracked_individually"],
             "attributes": data["attributes"],
             "min_stock": data["min_stock"],

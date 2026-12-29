@@ -13,7 +13,7 @@ from django.contrib import messages
 from django.core.exceptions import ObjectDoesNotExist, PermissionDenied
 from django.core.paginator import Paginator
 from django.db import OperationalError
-from django.db.models import Count
+from django.db.models import Count, Prefetch
 from django.db.models.functions import Lower
 from django.http import HttpRequest, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -31,7 +31,7 @@ from inventory.forms_catalog import (
     SetQuantityForm,
 )
 from inventory.labels import location_paths
-from inventory.models import AttributeDefinition, Category, PartType
+from inventory.models import AttributeDefinition, Category, PartType, StockItem
 from inventory.services import catalog, stock
 from inventory.units import format_amount
 from projects.models import ProjectLine
@@ -77,19 +77,37 @@ def part_row(part: PartType) -> dict[str, Any]:
 # --- parts -----------------------------------------------------------------
 
 
+def _place(part: PartType, paths: dict[int, str]) -> str:
+    """Where the largest stock row is, plus how many other locations hold the part."""
+    if not part.stocked:
+        return ""
+    others = len({item.location_id for item in part.stocked}) - 1
+    place = paths[part.stocked[0].location_id]
+    return f"{place} +{others}" if others else place
+
+
 @vary_on_headers("HX-Request")
 @busy_503
 def part_list(request: HttpRequest) -> HttpResponse:
+    stocked = StockItem.objects.filter(quantity__gt=0).select_related("location")
     parts = PartTypeFilter(
-        request.GET, queryset=PartType.objects.select_related("category")
+        request.GET,
+        queryset=PartType.objects.select_related("category").prefetch_related(
+            "photos",
+            Prefetch("stock_items", stocked.order_by("-quantity", "id"), "stocked"),
+        ),
     )
     page = Paginator(parts.qs, PAGE_SIZE).get_page(request.GET.get("page"))
     query = request.GET.copy()
     query.pop("page", None)
+    paths = location_paths(
+        [item.location for p in page.object_list for item in p.stocked]
+    )
     context = {
         "filter": parts,
+        "filtered": any(request.GET.get(name) for name in parts.filters),
         "page": page,
-        "rows": [part_row(p) for p in page.object_list],
+        "rows": [part_row(p) | {"place": _place(p, paths)} for p in page.object_list],
         "query": query.urlencode(),
     }
     fragment = bool(request.htmx) and not request.htmx.history_restore_request

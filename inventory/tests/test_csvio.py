@@ -681,3 +681,20 @@ def test_non_ascii_names_are_matched_the_way_the_database_lowers_them(db):
     run(
         "parts", parts_file("übrig,écrou,count,,,,,")
     )  # a wrong plan hits the unique index
+
+
+def test_part_mark_round_trips_and_a_file_without_the_column_keeps_it(shop):
+    catalog.update_part_type(shop["bolt"], mark="bolt")
+    exported_parts = exported(csvio.export_parts())
+    wipe()
+
+    run("parts", exported_parts)
+    assert PartType.objects.get(name="Bolt M3").mark == "bolt"
+
+    old_file = parts_file("Fasteners,Bolt M3,count,,,,,new note")
+    run("parts", old_file)
+    bolt = PartType.objects.get(name="Bolt M3")
+    assert (bolt.mark, bolt.notes) == ("bolt", "new note")
+
+    bad = parts_file("Fasteners,Nail,count,nail", header="category,name,unit,mark")
+    assert "mark" in csvio.plan_import(bad, "parts").errors[0].text

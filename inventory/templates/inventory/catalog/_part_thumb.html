@@ -1,0 +1,2 @@
+{# Part tile: the photo, or the mark for its kind. Pass `part`; `large` on the part's page. Use once per part on a page. #}
+<span class="hw-thumb{% if large %} hw-thumb-large{% endif %}" style="view-transition-name: part-{{ part.pk }}">{% if part.has_photo %}<img src="{% url 'inventory:part_thumb' part.pk %}" loading="lazy" alt="">{% else %}<svg class="hw-icon" aria-hidden="true"><use href="#i-{{ part.icon }}"/></svg>{% endif %}</span>

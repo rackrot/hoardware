@@ -179,6 +179,7 @@ def delete_attribute(defn: AttributeDefinition) -> None:
 _PART_FIELDS = {
     "name",
     "unit",
+    "mark",
     "tracked_individually",
     "attributes",
     "min_stock",
@@ -201,6 +202,7 @@ def create_part_type(
     supplier_url: str | None = None,
     price_micros: int | None = None,
     notes: str = "",
+    mark: str = "",
 ) -> PartType:
     with audit_action("part.create", name) as a:
         a.require_write()
@@ -215,6 +217,7 @@ def create_part_type(
             supplier_url=supplier_url or None,
             price_micros=price_micros,
             notes=notes,
+            mark=mark,
         )
         _save(part)
         a.created(part)

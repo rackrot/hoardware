@@ -99,11 +99,28 @@ class PartType(TimeStampedModel):
         GRAM = "g"
         METER = "m"
 
+    class Mark(models.TextChoices):
+        """The icon shown where a part has no photo (sprite symbol `i-part-<value>`)."""
+
+        BOLT = "bolt"
+        NUT = "nut"
+        WASHER = "washer"
+        SCREW = "screw"
+        BEARING = "bearing"
+        EXTRUSION = "extrusion"
+        SPOOL = "spool", "Spool (filament)"
+        FUSE = "fuse"
+        TIE = "tie", "Cable tie"
+        WIRE = "wire"
+        SHEET = "sheet"
+        CASTER = "caster"
+
     category = models.ForeignKey(
         Category, on_delete=models.PROTECT, related_name="part_types"
     )
     name = models.CharField(max_length=200)
     unit = models.CharField(max_length=5, choices=Unit)
+    mark = models.CharField(max_length=10, choices=Mark, blank=True)
     tracked_individually = models.BooleanField(
         default=False
     )  # locked once stock exists
@@ -165,6 +182,16 @@ class PartType(TimeStampedModel):
     @property
     def unit_label(self) -> str:
         return UNIT_LABELS[self.unit]
+
+    @property
+    def icon(self) -> str:
+        """Sprite symbol for a part without a photo."""
+        return f"part-{self.mark}" if self.mark else "package"
+
+    @property
+    def has_photo(self) -> bool:
+        """Any live photo. Prefetch "photos" when asking for many parts."""
+        return any(photo.removed_at is None for photo in self.photos.all())
 
 
 class PartPhoto(models.Model):
