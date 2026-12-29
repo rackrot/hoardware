@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Edit {{ defn.label }} - hoardware{% endblock %}
+{% block title %}Edit {{ defn.label }}{% endblock %}
 {% block content %}
 <p><a class="underline" href="{% url 'inventory:category_detail' defn.category_id %}">Back to {{ defn.category.name }}</a></p>
 <h1 class="text-2xl font-bold">Edit attribute {{ defn.label }}</h1>

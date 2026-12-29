@@ -72,7 +72,7 @@ def test_mobile_viewport_smoke(
         make_part(name="Card part")
 
         page.goto(live_server.url)
-        page.get_by_test_id("nav-catalog").click()
+        page.get_by_test_id("tab-catalog").click()
         expect(page.get_by_test_id("part-row")).to_have_count(1)
         # On a phone each row is a card, not a table row.
         display = page.get_by_test_id("part-row").evaluate(
@@ -80,7 +80,7 @@ def test_mobile_viewport_smoke(
         )
         assert display != "table-row"
 
-        page.get_by_test_id("nav-scan").click()
+        page.get_by_test_id("tab-scan").click()
         expect(page.get_by_test_id("manual-form")).to_be_visible()
     finally:
         context.close()

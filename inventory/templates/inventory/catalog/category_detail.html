@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}{{ category.name }} - hoardware{% endblock %}
+{% block title %}{{ category.name }}{% endblock %}
 {% block content %}
 <p><a class="underline" href="{% url 'inventory:category_list' %}">All categories</a></p>
 <h1 class="text-2xl font-bold">{{ category.name }}</h1>

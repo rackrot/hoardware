@@ -1,0 +1,16 @@
+{% load nav %}
+{% destinations as items %}
+<nav class="hw-tabbar hw-cabinet hw-no-print" aria-label="Main, phone">
+  {% for item in items|slice:":4" %}
+  <a class="hw-tab{% if item.key == 'scan' %} hw-tab-scan{% endif %}" href="{{ item.url }}" data-testid="tab-{{ item.key }}"{% if item.current %} aria-current="page"{% endif %}><svg class="hw-icon" aria-hidden="true"><use href="#i-{{ item.icon }}"/></svg>{% if item.key == "home" %}Home{% else %}{{ item.label }}{% endif %}</a>
+  {% endfor %}
+  <details class="hw-more">
+    <summary class="hw-tab" data-testid="tab-more"><svg class="hw-icon" aria-hidden="true"><use href="#i-ellipsis"/></svg>More</summary>
+    <ul class="hw-more-menu">
+      {% for item in items|slice:"4:" %}
+      <li><a class="hw-drawer" href="{{ item.url }}" data-testid="tab-{{ item.key }}"{% if item.current %} aria-current="page"{% endif %}><svg class="hw-icon" aria-hidden="true"><use href="#i-{{ item.icon }}"/></svg>{{ item.label }}</a></li>
+      {% endfor %}
+      <li>{% include "core/_logout.html" with testid="tab-logout" %}</li>
+    </ul>
+  </details>
+</nav>
