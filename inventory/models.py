@@ -12,7 +12,7 @@ from django.db import models, transaction
 from django.db.models import Q
 from django.db.models.functions import Lower
 
-from .units import MAX_QUANTITY, MAX_TOTAL
+from .units import MAX_QUANTITY, MAX_TOTAL, UNIT_LABELS
 
 
 def make_code(prefix: str) -> str:
@@ -161,6 +161,10 @@ class PartType(TimeStampedModel):
 
     def __str__(self) -> str:
         return self.name
+
+    @property
+    def unit_label(self) -> str:
+        return UNIT_LABELS[self.unit]
 
 
 class PartPhoto(models.Model):

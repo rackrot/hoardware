@@ -23,7 +23,7 @@
     <tbody>
     {% for row in rows %}
     <tr data-testid="bom-row" data-part="{{ row.part.pk }}">
-      <th scope="row" class="font-normal">{{ row.part.name }} <span class="text-gray-600">({{ row.part.unit }})</span></th>
+      <th scope="row" class="font-normal">{{ row.part.name }} <span class="text-gray-600">({{ row.part.unit_label }})</span></th>
       <td data-testid="line-quantity">
         {% if editable %}
         <form method="post" action="{% url 'projects:line_set' project.pk %}" hx-post="{% url 'projects:line_set' project.pk %}" hx-target="#bom" hx-swap="innerHTML" class="flex gap-1">{% csrf_token %}

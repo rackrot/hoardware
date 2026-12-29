@@ -8,7 +8,7 @@
   {% if shortfalls %}
   <p class="mt-2 font-medium" data-testid="shortfall-heading">{% if blocked %}The project is unchanged: not enough stock to finish.{% else %}Not enough stock for every line.{% endif %}</p>
   <ul class="mt-2 list-disc pl-6" data-testid="shortfalls">
-    {% for part, missing in shortfalls %}<li data-testid="shortfall-item">{{ part.name }}: short by {{ missing }} {{ part.unit }}</li>{% endfor %}
+    {% for part, missing in shortfalls %}<li data-testid="shortfall-item">{{ part.name }}: short by {{ missing }} {{ part.unit_label }}</li>{% endfor %}
   </ul>
   {% endif %}
 {% else %}

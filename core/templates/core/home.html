@@ -33,8 +33,8 @@
     {% for row in low_stock %}
       <tr data-testid="low-stock-row">
         <th scope="row"><a href="/catalog/parts/{{ row.part.pk }}/" class="underline">{{ row.part.name }}</a></th>
-        <td><span aria-hidden="true">&#9888;</span> {{ row.available }} {{ row.part.unit }} (low)</td>
-        <td>{{ row.min_stock }} {{ row.part.unit }}</td>
+        <td><span aria-hidden="true">&#9888;</span> {{ row.available }} {{ row.part.unit_label }} (low)</td>
+        <td>{{ row.min_stock }} {{ row.part.unit_label }}</td>
       </tr>
     {% endfor %}
     </tbody>

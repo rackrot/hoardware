@@ -13,7 +13,7 @@ from django.db.models import F, QuerySet, Sum
 
 from audit.recorder import AuditAction, audit_action
 from inventory.models import Location, PartType, StockItem
-from inventory.units import MAX_QUANTITY, format_quantity
+from inventory.units import MAX_QUANTITY, format_amount, format_quantity
 from projects.models import Project, ProjectLine
 
 HOLDING_STATUSES = [Project.Status.PLANNED, Project.Status.ACTIVE]
@@ -135,7 +135,7 @@ def receive(
             _require_int(initial_quantity, "initial_quantity", minimum=0)
         part = _fresh_part(a, part.pk)
         location = Location.objects.get(pk=location.pk)
-        a.summary = f"Received {format_quantity(quantity, part.unit)} {part.unit} of {part.name}"
+        a.summary = f"Received {format_amount(quantity, part.unit)} of {part.name}"
         if part.tracked_individually:
             item = StockItem.objects.create(
                 part_type=part,
@@ -180,10 +180,9 @@ def adjust(item: StockItem, delta: int, *, reason: str = "") -> StockItem:
         item = StockItem.objects.get(pk=item.pk)
         part = _fresh_part(a, item.part_type_id)
         a.track(item)
-        a.summary = (
-            f"Adjusted {part.name} by {'+' if delta > 0 else '-'}"
-            f"{format_quantity(abs(delta), part.unit)} {part.unit}"
-            + (f": {reason}" if reason else "")
+        verb = "Received" if delta > 0 else "Used"
+        a.summary = f"{verb} {format_amount(abs(delta), part.unit)} of {part.name}" + (
+            f": {reason}" if reason else ""
         )
         _add_to_item(
             item.pk, delta
@@ -201,7 +200,12 @@ def set_quantity(item: StockItem, new: int, *, reason: str = "") -> StockItem:
         item = StockItem.objects.get(pk=item.pk)
         if new == item.quantity:
             return item
-        return adjust(item, new - item.quantity, reason=reason or "recount")
+        item = adjust(item, new - item.quantity, reason=reason)
+        part = item.part_type
+        a.summary = f"Counted {format_amount(new, part.unit)} of {part.name}" + (
+            f": {reason}" if reason else ""
+        )
+        return item
 
 
 def move(
@@ -230,7 +234,7 @@ def move(
         if item.location_id == to_location.pk:
             return item
         a.summary = (
-            f"Moved {format_quantity(quantity, part.unit)} {part.unit} of {part.name} "
+            f"Moved {format_amount(quantity, part.unit)} of {part.name} "
             f"from {item.location.name} to {to_location.name}"
         )
         a.track(item)

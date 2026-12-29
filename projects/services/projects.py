@@ -28,7 +28,7 @@ from inventory.services.stock import (
     _fresh_part,
     _guarded_update,
 )
-from inventory.units import MAX_QUANTITY, format_quantity
+from inventory.units import MAX_QUANTITY, format_amount
 from projects.models import Consumption, Project, ProjectLine
 
 Status = Project.Status
@@ -54,7 +54,7 @@ class ShortfallError(ProjectError):
     def __init__(self, shortfalls: list[tuple[PartType, int]]) -> None:
         self.shortfalls = shortfalls
         missing = ", ".join(
-            f"{part.name}: {format_quantity(amount, part.unit)} {part.unit} missing"
+            f"{part.name}: {format_amount(amount, part.unit)} missing"
             for part, amount in shortfalls
         )
         super().__init__(f"not enough stock to complete the project ({missing})")
@@ -82,8 +82,8 @@ def hold(a: AuditAction, line: ProjectLine, amount: int) -> None:
     part = _fresh_part(a, line.part_type_id)
 
     def short() -> InsufficientStock:
-        free = format_quantity(part.on_hand - part.reserved, part.unit)
-        return InsufficientStock(f"{part.name}: only {free} {part.unit} available")
+        free = format_amount(part.on_hand - part.reserved, part.unit)
+        return InsufficientStock(f"{part.name}: only {free} available")
 
     def over_need() -> ProjectError:
         return ProjectError(f"{part.name}: the hold would exceed what the line needs")
@@ -205,7 +205,7 @@ def set_line(project: Project, part: PartType, quantity: int) -> ProjectLine:
             release_hold(a, line, excess)
         line.quantity = quantity
         line.save(update_fields=["quantity", "updated_at"])
-        shown = f"{format_quantity(quantity, part.unit)} {part.unit}"
+        shown = format_amount(quantity, part.unit)
         a.summary = f"Set {part.name} in {project.name} to {shown}"
         line.refresh_from_db()
         return line

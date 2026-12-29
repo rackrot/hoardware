@@ -34,7 +34,13 @@ from inventory.models import (
 )
 from inventory.services import catalog, locations, stock
 from inventory.services.locations import fold as _ci
-from inventory.units import MAX_QUANTITY, SCALE, format_quantity, parse_quantity
+from inventory.units import (
+    MAX_QUANTITY,
+    SCALE,
+    format_amount,
+    format_quantity,
+    parse_quantity,
+)
 from projects.models import ProjectLine
 
 MAX_BYTES = 5 * 1024 * 1024
@@ -657,7 +663,7 @@ def _plan_stock(
             StockOp(line, part.pk, quantity, None, path, row.get("label") or "")
         )
         note = " (code not found: a new code is assigned)" if code else ""
-        return "create", f"Add {format_quantity(quantity, part.unit)} {part.unit}{note}"
+        return "create", f"Add {format_amount(quantity, part.unit)}{note}"
     if item.part_type_id != part.pk:
         raise ValueError(f"code {code} belongs to a different part")
     if [_ci(n) for n in state.names_of(item.location)] != [_ci(n) for n in path]:
@@ -667,7 +673,7 @@ def _plan_stock(
     remaining = state.on_hand[part.pk] - item.quantity + quantity
     if quantity < item.quantity and remaining < part.reserved:
         raise ValueError(
-            f"would leave {format_quantity(remaining, part.unit)} {part.unit} of "
+            f"would leave {format_amount(remaining, part.unit)} of "
             f"{part.name}, below the {format_quantity(part.reserved, part.unit)} "
             "reserved by projects"
         )
@@ -676,7 +682,7 @@ def _plan_stock(
     return (
         "update",
         f"Set from {format_quantity(item.quantity, part.unit)} "
-        f"to {format_quantity(quantity, part.unit)} {part.unit}",
+        f"to {format_amount(quantity, part.unit)}",
     )
 
 

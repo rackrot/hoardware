@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from audit.recorder import audit_action
 from inventory.models import Category, Location, PartType, StockItem
 from inventory.services import catalog, stock
-from inventory.units import format_quantity
+from inventory.units import format_amount
 from mcp_endpoint.serializers import part_dict, qty, stock_item_dict
 from mcp_endpoint.tools.common import (
     Id,
@@ -92,7 +92,7 @@ def add_part(
         if location is not None:
             stock.receive(part, location, amount)
             # The joined receive overwrote the summary; restore the whole story.
-            a.summary = f"{summary} with {format_quantity(amount, unit)} {unit}"
+            a.summary = f"{summary} with {format_amount(amount, unit)}"
     return _part_result(part.pk)
 
 
@@ -172,9 +172,7 @@ def adjust_stock(
             "There is no matching stock row to remove from or recount; "
             "use a positive amount to receive."
         )
-    summary = (
-        f"Received {format_quantity(amount, part.unit)} {part.unit} of {part.name}"
-    )
+    summary = f"Received {format_amount(amount, part.unit)} of {part.name}"
     with transaction.atomic(), audit_action("stock.receive") as a:
         a.require_write()
         stock.receive(part, location, amount)
@@ -228,7 +226,7 @@ def _bom_parts(project: Project, part_ids: list[int] | None) -> list[PartType] |
 
 def _hold_change(
     action: str,
-    summary: str,
+    verb: str,
     service,
     project_id: int,
     part_ids: list[int] | None,
@@ -236,13 +234,15 @@ def _hold_change(
     project = get_row(Project, project_id, "project")
     parts = _bom_parts(project, part_ids)
     moved: dict[int, int] = {}
-    with transaction.atomic(), audit_action(action, f"{summary} {project.name}") as a:
+    with transaction.atomic(), audit_action(action) as a:
         a.require_write()
         if parts is None:
             moved = service(project)
         else:
             for part in parts:
                 moved.update(service(project, part))
+        # Each joined call summarised only itself; say what the whole action moved.
+        a.summary = reservations.summarise(verb, project, moved)
     names = PartType.objects.in_bulk(moved)
     return {
         "changed": [
@@ -271,7 +271,7 @@ def reserve_for_project(project_id: Id, part_ids: PartIds = None) -> dict:
     """
     return _hold_change(
         "project.reserve",
-        "Reserved stock for",
+        "Reserved",
         reservations.reserve,
         project_id,
         part_ids,

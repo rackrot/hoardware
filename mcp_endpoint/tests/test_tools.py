@@ -317,7 +317,7 @@ def test_add_part_with_initial_quantity_is_one_attributed_event(user, token) -> 
     assert PartType.objects.get(pk=result["id"]).attributes == {"length": 12}
     assert (event.action, event.summary) == (
         "part.create",
-        "Added part M4 bolt with 40 count",
+        "Added part M4 bolt with 40 pcs",
     )
     verify_clean()
 
@@ -392,7 +392,7 @@ def test_adjust_stock_receive_summary_keeps_the_reason() -> None:
         location_id=make_location().pk,
         reason="delivery",
     )
-    assert last_event().summary == "Received 3 count of Washer: delivery"
+    assert last_event().summary == "Received 3 pcs of Washer: delivery"
 
 
 @pytest.mark.parametrize("bad", [" ", "\n", "a\x00b", "two\nlines", "tab\there"])

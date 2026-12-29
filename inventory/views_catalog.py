@@ -33,12 +33,11 @@ from inventory.forms_catalog import (
 from inventory.labels import location_paths
 from inventory.models import AttributeDefinition, Category, PartType
 from inventory.services import catalog, stock
-from inventory.units import format_quantity
+from inventory.units import format_amount
 from projects.models import ProjectLine
 
 PAGE_SIZE = 50
 T = "inventory/catalog/"
-UNIT_LABELS = {"count": "pcs", "g": "g", "m": "m"}
 
 
 def busy_503[**P](view: Callable[P, HttpResponse]) -> Callable[P, HttpResponse]:
@@ -59,7 +58,7 @@ def busy_503[**P](view: Callable[P, HttpResponse]) -> Callable[P, HttpResponse]:
 
 
 def _qty(base: int, part: PartType) -> str:
-    return f"{format_quantity(base, part.unit)} {UNIT_LABELS[part.unit]}"
+    return format_amount(base, part.unit)
 
 
 def part_row(part: PartType) -> dict[str, Any]:

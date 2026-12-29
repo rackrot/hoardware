@@ -1,1 +1,1 @@
-{% for part in parts %}<option value="{{ part.pk }}">{{ part.name }} ({{ part.unit }})</option>{% empty %}<option value="" disabled>No matching parts</option>{% endfor %}
+{% for part in parts %}<option value="{{ part.pk }}">{{ part.name }} ({{ part.unit_label }})</option>{% empty %}<option value="" disabled>No matching parts</option>{% endfor %}

@@ -24,7 +24,7 @@
     {% for row in group.list %}
     <tr class="border-t max-md:mb-2 max-md:block max-md:rounded max-md:border max-md:p-3" data-testid="shopping-row">
       <th scope="row" class="py-2 font-normal max-md:block"><a href="{% url 'inventory:part_detail' row.part.pk %}" class="underline focus:outline focus:outline-2">{{ row.part.name }}</a></th>
-      <td class="font-mono max-md:block" data-testid="shopping-to-buy"><span class="md:hidden">To buy: </span>{{ row.to_buy_display }} {{ row.part.unit }}</td>
+      <td class="font-mono max-md:block" data-testid="shopping-to-buy"><span class="md:hidden">To buy: </span>{{ row.to_buy_display }} {{ row.part.unit_label }}</td>
       <td class="max-md:block" data-testid="shopping-reasons">
         <ul>
           {% for reason in row.reasons %}
