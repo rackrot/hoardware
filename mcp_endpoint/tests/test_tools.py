@@ -772,6 +772,7 @@ def write_calls() -> dict[str, dict]:
         "return_tool": {"checkout_id": lent.pk},
         "write_off": {"reason": "lost", "stock_item_id": item.pk},
         "set_condition": {"condition": "broken", "stock_item_id": item.pk},
+        "set_kit": {"items": [{"name": "Hex key"}], "stock_item_id": item.pk},
         "add_part": {"category": "Cat", "name": "New", "unit": "count"},
         "adjust_stock": {"part_id": part.pk, "delta": "1", "location_id": place.pk},
         "create_project": {"name": "New", "lines": []},
@@ -796,6 +797,7 @@ def test_every_write_tool_has_a_guard_case() -> None:
         "return_tool",
         "write_off",
         "set_condition",
+        "set_kit",
     }
 
 
@@ -911,7 +913,7 @@ def test_registry_imports_first_in_a_fresh_process() -> None:
         check=False,
     )
     assert done.returncode == 0, done.stderr
-    assert done.stdout.strip() == "24"
+    assert done.stdout.strip() == "25"
 
 
 def test_adjust_stock_ignores_emptied_rows_when_picking_the_target() -> None:

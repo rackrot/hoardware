@@ -66,6 +66,16 @@ class Supply(BaseModel):
     quantity: Quantity
 
 
+class KitLine(BaseModel):
+    """One item of a tool kit."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: Annotated[str, Field(min_length=1, max_length=200)]
+    quantity: Annotated[int, Field(strict=True, ge=1)] = 1
+    missing: Annotated[int, Field(strict=True, ge=0)] = 0
+
+
 def _amounts(supplies: list[Supply]) -> list[tuple[PartType, int]]:
     parts = PartType.objects.in_bulk([s.part_id for s in supplies])
     out = []
@@ -225,6 +235,24 @@ def write_off(
             stock_item_id = checkout.stock_item_id
     item = _tool_row(part_id, stock_item_id)
     tools.write_off(item, _units(quantity), reason, checkout=checkout)
+    return _part_result(item.part_type_id)
+
+
+@tool(write=True)
+def set_kit(
+    items: Annotated[list[KitLine], Field(max_length=200)],
+    part_id: Id | None = None,
+    stock_item_id: Id | None = None,
+) -> dict:
+    """Set the contents checklist of an individually tracked tool kit (a socket set, a
+    bit box). Writes data; stock is unchanged.
+
+    Name it with `part_id`, or `stock_item_id` when there are several units. `items` is
+    the WHOLE list and replaces the old one (see search_tools), so send every item:
+    {name, quantity, missing}, where `missing` is how many of `quantity` are not there.
+    """
+    item = _tool_row(part_id, stock_item_id)
+    tools.set_kit(item, [(i.name, i.quantity, i.missing) for i in items])
     return _part_result(item.part_type_id)
 
 

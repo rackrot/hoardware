@@ -1,10 +1,16 @@
-"""Forms for maintenance jobs and take-outs. Writes happen in `inventory.services.tools`."""
+"""Forms for maintenance jobs, take-outs and kit contents. Writes happen in `inventory.services.tools`."""
 
 from django import forms
 from django.utils import timezone
 
 from inventory.forms_catalog import CatalogForm, QuantityField
-from inventory.models import MaintenanceTask, PartType, StockItem, TaskSupply
+from inventory.models import (
+    MAX_QUANTITY,
+    MaintenanceTask,
+    PartType,
+    StockItem,
+    TaskSupply,
+)
 from inventory.services import stock
 from inventory.units import format_amount, format_quantity, parse_quantity
 from projects.models import Project
@@ -145,6 +151,64 @@ class DoneForm(CatalogForm):
             for name, value in self.cleaned_data.items()
             if name.startswith("amount_")
         }
+
+
+# --- kit contents ----------------------------------------------------------------
+
+
+def _count_field(minimum: int, label: str) -> forms.IntegerField:
+    return forms.IntegerField(
+        required=False, min_value=minimum, max_value=MAX_QUANTITY, label=label
+    )
+
+
+class KitLineForm(CatalogForm):
+    """One item of a kit. An existing line whose name is cleared is removed."""
+
+    name = forms.CharField(required=False, max_length=200, label="Item")
+    quantity = _count_field(1, "Quantity")
+    missing = _count_field(0, "Missing")
+
+    def clean(self) -> dict:
+        data = super().clean()
+        if self.errors:
+            return data
+        if not data["name"]:
+            # Only a new line may be left empty (Django's `empty_permitted`).
+            if self.empty_permitted and (data["quantity"] or data["missing"]):
+                self.add_error("name", "Enter a name.")
+            return data
+        data["quantity"] = data["quantity"] or 1
+        data["missing"] = data["missing"] or 0
+        if data["missing"] > data["quantity"]:
+            self.add_error("missing", "More than the quantity.")
+        return data
+
+
+KitFormSet = forms.formset_factory(KitLineForm, extra=5)
+
+
+class KitForm(CatalogForm):
+    """A kit's whole list: `lines` is its formset."""
+
+    item = forms.IntegerField(widget=forms.HiddenInput)
+    seen = forms.CharField(widget=forms.HiddenInput)
+
+    def __init__(self, data=None, *, lines: list[dict], **kwargs) -> None:
+        key = kwargs["initial"]["item"]
+        super().__init__(data, auto_id=f"id_%s_kit{key}", **kwargs)
+        self.lines = KitFormSet(data, initial=lines, prefix=f"kit-{key}")
+
+    def is_valid(self) -> bool:
+        return all([super().is_valid(), self.lines.is_valid()])
+
+    def chosen(self) -> list[tuple[str, int, int]]:
+        """The named lines of a valid form."""
+        return [
+            (data["name"], data["quantity"], data["missing"])
+            for data in self.lines.cleaned_data
+            if data.get("name")
+        ]
 
 
 # --- take-outs -----------------------------------------------------------------

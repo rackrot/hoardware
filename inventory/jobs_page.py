@@ -6,7 +6,7 @@ from django.db.models import Prefetch
 from django.utils import timezone
 
 from inventory.forms_tools import DoneForm, JobForm, SupplyFormSet
-from inventory.labels import location_paths
+from inventory.labels import location_paths, unit_names
 from inventory.models import MaintenanceLog, MaintenanceTask, PartType, TaskSupply
 from inventory.units import format_amount
 
@@ -45,8 +45,9 @@ def _supply(supply: TaskSupply) -> dict[str, Any]:
     }
 
 
-def due_jobs(parts: list[PartType]) -> dict[int, list[dict]]:
-    """Part id to its due jobs, oldest first, for the Tools list."""
+def due_jobs(parts: list[PartType], codes: dict[int, str]) -> dict[int, list[dict]]:
+    """Part id to its due jobs, oldest first, for the Tools list. `codes` marks the
+    units that need their code to be told apart."""
     jobs = MaintenanceTask.objects.filter(
         stock_item__part_type__in=parts,
         stock_item__quantity__gt=0,
@@ -56,7 +57,11 @@ def due_jobs(parts: list[PartType]) -> dict[int, list[dict]]:
     due: dict[int, list[dict]] = {}
     for job in jobs.order_by("due_on", "name", "pk"):
         due.setdefault(job.stock_item.part_type_id, []).append(
-            {"name": job.name, "badge": badge(job)}
+            {
+                "name": job.name
+                + (f" [{code}]" if (code := codes.get(job.stock_item_id)) else ""),
+                "badge": badge(job),
+            }
         )
     return due
 
@@ -73,10 +78,7 @@ def maintenance(part: PartType, forms: dict[str, Any]) -> dict[str, Any] | None:
     if not rows:
         return None
     paths = location_paths([item.location for item in rows])
-    labels = {
-        item.pk: paths[item.location_id] + (f" ({item.label})" if item.label else "")
-        for item in rows
-    }
+    labels = unit_names(rows, paths)
     units = stock_rows.filter(quantity__gt=0)
     jobs = (
         MaintenanceTask.objects.filter(stock_item__part_type=part)

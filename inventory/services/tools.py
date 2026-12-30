@@ -1,4 +1,5 @@
-"""Audited writes for tools: maintenance jobs, take-outs, returns, condition, write-off.
+"""Audited writes for tools: maintenance jobs, take-outs, returns, condition, write-off
+and kit contents.
 
 Every function runs in its own transaction, refuses a read-only actor first and re-reads
 the rows it works on. Rows are recorded one by one, never through a cascade, so undo gets
@@ -6,6 +7,7 @@ every one of them back. Refusals raise `StockError`.
 """
 
 import datetime
+import hashlib
 from collections.abc import Iterable
 
 from django.db import transaction
@@ -16,6 +18,7 @@ from django.utils import timezone
 from audit.recorder import AuditAction, audit_action
 from inventory.models import (
     Checkout,
+    KitItem,
     MaintenanceLog,
     MaintenanceTask,
     PartType,
@@ -313,6 +316,71 @@ def set_condition(item: StockItem, condition: str) -> None:
         item.save(update_fields=["condition", "updated_at"])
         label = StockItem.Condition(condition).label
         a.summary = f"Condition of {tool.name}: {label}"
+
+
+def kit_version(items: Iterable[KitItem]) -> str:
+    """What a kit's edit form was shown with, so a stale one is refused."""
+    text = repr([(i.pk, i.name, i.quantity, i.missing) for i in items])
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
+def set_kit(
+    item: StockItem,
+    lines: Iterable[tuple[str, int, int]],
+    *,
+    seen: str | None = None,
+) -> None:
+    """Replace the contents checklist of one individually tracked tool with `lines` of
+    `(name, quantity, missing)`. A line is matched to the old one by its name. `seen` is
+    `kit_version` as the caller saw it; a changed list refuses this one."""
+    with transaction.atomic(), audit_action("tool.kit") as a:
+        a.require_write()
+        item = _tool_row(item)
+        tool = item.part_type
+        if not tool.tracked_individually:
+            raise StockError(
+                f"{tool.name}: contents are only for individually tracked tools"
+            )
+        current = list(item.kit_items.all())
+        if seen is not None and seen != kit_version(current):
+            raise StockError(
+                f"The contents of {tool.name} changed since this page was opened."
+            )
+        wanted: dict[str, dict] = {}
+        for name, quantity, missing in lines:
+            name = name.strip()
+            if not name:
+                raise StockError("Give every item a name.")
+            if len(name) > KitItem._meta.get_field("name").max_length:
+                raise StockError("That name is too long.")
+            if name.casefold() in wanted:
+                raise StockError(f"{name} is listed twice")
+            stock._require_int(quantity, "quantity", minimum=1)
+            stock._require_int(missing, "missing", minimum=0)
+            if missing > quantity:
+                raise StockError(f"{name}: more are missing than the kit holds")
+            wanted[name.casefold()] = {
+                "name": name,
+                "quantity": quantity,
+                "missing": missing,
+            }
+        kept = []
+        for line in current:  # deletions first, so that their names are free
+            values = wanted.pop(line.name.casefold(), None)
+            if values is None:
+                a.deleted(line)
+                line.delete()
+            else:
+                kept.append((line, values))
+        for line, values in kept:
+            if any(getattr(line, field) != value for field, value in values.items()):
+                a.track(line)
+                for field, value in values.items():
+                    setattr(line, field, value)
+                line.save()
+        for values in wanted.values():
+            a.created(KitItem.objects.create(stock_item=item, **values))
+        a.summary = f"Saved the contents of {tool.name}"
 
 
 def write_off(

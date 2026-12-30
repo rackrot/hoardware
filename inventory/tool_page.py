@@ -1,10 +1,19 @@
-"""What the tool page and the Tools list show about take-outs, condition and write-off."""
+"""What the tool page and the Tools list show about take-outs, condition, write-off and
+kit contents."""
 
 from typing import Any
 
-from inventory.forms_tools import ConditionForm, ReturnForm, TakeOutForm, WriteOffForm
-from inventory.labels import location_paths
-from inventory.models import Checkout, PartType, StockItem
+from django.db.models import Sum
+
+from inventory.forms_tools import (
+    ConditionForm,
+    KitForm,
+    ReturnForm,
+    TakeOutForm,
+    WriteOffForm,
+)
+from inventory.labels import location_paths, unit_names
+from inventory.models import Checkout, KitItem, PartType, StockItem
 from inventory.services import tools
 from inventory.units import format_amount
 
@@ -22,6 +31,12 @@ def condition_badge(condition: str) -> dict[str, str]:
         "icon": icon,
         "text": StockItem.Condition(condition).label,
     }
+
+
+def missing_badge(missing: int) -> dict[str, str] | None:
+    if not missing:
+        return None
+    return {"status": "short", "icon": "package-minus", "text": f"{missing} missing"}
 
 
 def _who(checkout: Checkout) -> str:
@@ -48,11 +63,10 @@ class ToolPage:
         self.rows = list(part.stock_items.select_related("location").order_by("pk"))
         self.paths = location_paths([item.location for item in self.rows])
         self.out = _open_checkouts([part])
-        self.names = {
-            item.pk: self.paths[item.location_id]
-            + (f" ({item.label})" if item.label else "")
-            for item in self.rows
-        }
+        self.contents: dict[int, list[KitItem]] = {}
+        for line in KitItem.objects.filter(stock_item__part_type=part):
+            self.contents.setdefault(line.stock_item_id, []).append(line)
+        self.names = unit_names(self.rows, self.paths)
         self.free = {
             item.pk: item.quantity
             - sum(c.quantity for c in self.out if c.stock_item_id == item.pk)
@@ -84,6 +98,17 @@ class ToolPage:
             data,
             initial={"item": key, "condition": current},
             auto_id=f"id_%s_{key}",
+        )
+
+    def kit_form(self, key: int, data: Any = None) -> KitForm:
+        lines = self.contents.get(key, [])
+        return KitForm(
+            data,
+            initial={"item": key, "seen": tools.kit_version(lines)},
+            lines=[
+                {"name": i.name, "quantity": i.quantity, "missing": i.missing}
+                for i in lines
+            ],
         )
 
     def write_off_form(self, key: int | None, data: Any = None) -> WriteOffForm:
@@ -182,7 +207,21 @@ class ToolPage:
                     "write_off_form": write_off(item.pk),
                 }
             )
-        return {"counted": False, "units": units}
+        # A written-off unit keeps its list, so that it can still be cleared.
+        listed = [i for i in self.rows if i.quantity or i.pk in self.contents]
+        kits = [
+            {
+                "pk": item.pk,
+                "name": self.names[item.pk] if len(listed) > 1 else "",
+                "items": self.contents.get(item.pk, []),
+                "badge": missing_badge(
+                    sum(i.missing for i in self.contents.get(item.pk, []))
+                ),
+                "form": form("kit", item.pk, lambda item=item: self.kit_form(item.pk)),
+            }
+            for item in listed
+        ]
+        return {"counted": False, "units": units, "kits": kits}
 
 
 def tool_context(part: PartType, refused: tuple | None) -> dict[str, Any] | None:
@@ -193,12 +232,21 @@ def tool_context(part: PartType, refused: tuple | None) -> dict[str, Any] | None
     return page.context(refused) if page.rows else None
 
 
-def whereabouts(parts: list[PartType]) -> dict[int, dict[str, Any]]:
+def whereabouts(
+    parts: list[PartType], codes: dict[int, str]
+) -> dict[int, dict[str, Any]]:
     """Part id to where its units are and the worst condition, for the Tools list. Each
     part has its stock rows prefetched as `stocked`."""
     taken: dict[int, list[Checkout]] = {}
     for c in _open_checkouts(parts):
         taken.setdefault(c.stock_item.part_type_id, []).append(c)
+    missing = dict(
+        KitItem.objects.filter(
+            stock_item__part_type__in=parts, stock_item__quantity__gt=0
+        )
+        .values_list("stock_item__part_type")
+        .annotate(Sum("missing"))
+    )
     found = {}
     for part in parts:
         out = sum(c.quantity for c in taken.get(part.pk, []))
@@ -210,10 +258,17 @@ def whereabouts(parts: list[PartType]) -> dict[int, dict[str, Any]]:
                 else f"{out} of {format_amount(part.on_hand, part.unit)} out"
             )
             state["badge"] = {"status": "info", "icon": "user", "text": text}
-            state["where"] = ", ".join(dict.fromkeys(_who(c) for c in taken[part.pk]))
+            state["where"] = ", ".join(
+                dict.fromkeys(
+                    _who(c)
+                    + (f" [{code}]" if (code := codes.get(c.stock_item_id)) else "")
+                    for c in taken[part.pk]
+                )
+            )
         units = [i.condition for i in part.stocked if i.quantity]
         if part.tracked_individually and units:
             worst = max(units, key=StockItem.Condition.values.index)
             state["condition"] = condition_badge(worst)
+        state["missing"] = missing_badge(missing.get(part.pk, 0))
         found[part.pk] = state
     return found

@@ -25,6 +25,7 @@ from inventory import attributes as attribute_rules
 from inventory.models import (
     AttributeDefinition,
     Checkout,
+    KitItem,
     Location,
     MaintenanceTask,
     PartPhoto,
@@ -32,7 +33,12 @@ from inventory.models import (
     StockItem,
     TaskSupply,
 )
-from inventory.services.catalog import has_jobs, has_tools_out, tool_problems
+from inventory.services.catalog import (
+    has_jobs,
+    has_kit,
+    has_tools_out,
+    tool_problems,
+)
 from inventory.services.stock import HOLDING_STATUSES, out_quantity, recompute
 from projects.models import Project, ProjectLine
 from shopping.models import ShoppingTick
@@ -344,7 +350,7 @@ def _part_ids(obj: models.Model) -> list[int]:
             return list(lines.values_list("part_type_id", flat=True))
         case TaskSupply():
             return [obj.part_id]
-        case MaintenanceTask() | Checkout():
+        case MaintenanceTask() | Checkout() | KitItem():
             rows = StockItem.objects.filter(pk=obj.stock_item_id)
             return list(rows.values_list("part_type_id", flat=True))
         case _:
@@ -371,6 +377,7 @@ def _broken_rules(steps: list[_Step]) -> dict[tuple, str]:
                 | MaintenanceTask()
                 | TaskSupply()
                 | Checkout()
+                | KitItem()
             ):
                 tool_part_ids.update(_part_ids(step.obj))
         match step.obj:
@@ -409,6 +416,10 @@ def _broken_rules(steps: list[_Step]) -> dict[tuple, str]:
         if has_tools_out(part):
             broken["checkout", part.pk] = (
                 f"{part.name}: units are taken out, so it stays a tool"
+            )
+        if has_kit(part):
+            broken["kit", part.pk] = (
+                f"{part.name}: it has a contents list, so it stays a tool"
             )
     for item in StockItem.objects.filter(pk__in=row_ids).select_related("part_type"):
         if (out := out_quantity(item.pk)) > item.quantity:

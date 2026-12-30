@@ -16,7 +16,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
 from audit.recorder import audit_action
-from inventory.labels import location_paths
+from inventory.labels import location_paths, unit_codes
 from inventory.models import PartType
 from inventory.services.stock import InsufficientStock
 from inventory.units import format_amount, format_quantity
@@ -222,11 +222,16 @@ def project_detail(request: HttpRequest, pk: int) -> HttpResponse:
         )
     )
     homes = location_paths([c.stock_item.location for c in taken])
+    codes = {}
+    for part in {c.stock_item.part_type for c in taken}:
+        if part.tracked_individually:
+            codes |= unit_codes(part.stock_items.all())
     tools_out = [
         (
             c,
             format_amount(c.quantity, c.stock_item.part_type.unit),
-            homes[c.stock_item.location_id],
+            homes[c.stock_item.location_id]
+            + (f" [{code}]" if (code := codes.get(c.stock_item_id)) else ""),
         )
         for c in taken
     ]

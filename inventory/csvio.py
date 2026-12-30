@@ -566,6 +566,7 @@ def _plan_part(
         try:
             catalog.check_no_jobs(part)
             catalog.check_nothing_out(part)
+            catalog.check_no_kit(part)
         except catalog.CatalogError as exc:
             raise ValueError(str(exc)) from None
     if part is not None:

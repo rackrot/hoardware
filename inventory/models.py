@@ -9,7 +9,7 @@ import secrets
 
 from django.core.validators import MaxValueValidator, URLValidator
 from django.db import models, transaction
-from django.db.models import Q
+from django.db.models import F, Q
 from django.db.models.functions import Lower
 from django.utils import timezone
 
@@ -359,6 +359,37 @@ class Checkout(models.Model):
 
     def __str__(self) -> str:
         return f"{self.quantity} of stock item {self.stock_item_id} out"
+
+
+class KitItem(models.Model):
+    """One line of a tool kit's contents checklist: what belongs in it and how many of
+    them are missing. Not stock."""
+
+    stock_item = models.ForeignKey(
+        StockItem, on_delete=models.PROTECT, related_name="kit_items"
+    )
+    name = models.CharField(max_length=200)
+    quantity = models.BigIntegerField()
+    missing = models.BigIntegerField(default=0)
+
+    class Meta:
+        ordering = ["id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(quantity__gt=0, quantity__lte=MAX_QUANTITY),
+                name="kititem_quantity_between_1_and_max",
+            ),
+            models.CheckConstraint(
+                condition=Q(missing__gte=0, missing__lte=F("quantity")),
+                name="kititem_missing_between_0_and_quantity",
+            ),
+            models.UniqueConstraint(
+                Lower("name"), "stock_item", name="kititem_name_once_per_kit"
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.quantity} x {self.name}"
 
 
 class MaintenanceTask(TimeStampedModel):
