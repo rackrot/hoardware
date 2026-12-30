@@ -7,10 +7,11 @@ counters are maintained only by services; the CHECK constraints are the backstop
 import base64
 import secrets
 
-from django.core.validators import URLValidator
+from django.core.validators import MaxValueValidator, URLValidator
 from django.db import models, transaction
 from django.db.models import Q
 from django.db.models.functions import Lower
+from django.utils import timezone
 
 from .units import MAX_QUANTITY, MAX_TOTAL, UNIT_LABELS
 
@@ -313,3 +314,83 @@ class StockItem(TimeStampedModel):
 
     def __str__(self) -> str:
         return f"{self.part_type} @ {self.location}"
+
+
+class MaintenanceTask(TimeStampedModel):
+    """A maintenance job on one individually tracked tool: every N days, one date, or
+    no date."""
+
+    stock_item = models.ForeignKey(
+        StockItem, on_delete=models.PROTECT, related_name="tasks"
+    )
+    name = models.CharField(max_length=200)
+    every_days = models.PositiveIntegerField(
+        null=True, blank=True, validators=[MaxValueValidator(36500)]
+    )
+    due_on = models.DateField(null=True, blank=True)
+    notes = models.TextField(blank=True)
+    finished = models.BooleanField(default=False)  # a dated one-off job that was done
+
+    class Meta:
+        ordering = [Lower("name"), "id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(every_days__isnull=True) | Q(every_days__gt=0),
+                name="maintenancetask_every_days_null_or_positive",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return self.name
+
+    @property
+    def is_due(self) -> bool:
+        """Due today or earlier, on a tool that is still there."""
+        return (
+            not self.finished
+            and self.due_on is not None
+            and self.due_on <= timezone.localdate()
+            and self.stock_item.quantity > 0
+        )
+
+
+class TaskSupply(models.Model):
+    """What one run of a job uses up."""
+
+    task = models.ForeignKey(
+        MaintenanceTask, on_delete=models.CASCADE, related_name="supplies"
+    )
+    part = models.ForeignKey(
+        PartType, on_delete=models.PROTECT, related_name="job_supplies"
+    )
+    quantity = models.BigIntegerField()  # base units
+
+    class Meta:
+        ordering = ["task", "id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["task", "part"], name="tasksupply_task_part_unique"
+            ),
+            models.CheckConstraint(
+                condition=Q(quantity__gt=0, quantity__lte=MAX_QUANTITY),
+                name="tasksupply_quantity_between_1_and_max",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"part {self.part_id} for job {self.task_id}"
+
+
+class MaintenanceLog(models.Model):
+    task = models.ForeignKey(
+        MaintenanceTask, on_delete=models.CASCADE, related_name="logs"
+    )
+    done_on = models.DateField()
+    note = models.CharField(max_length=200, blank=True)
+    used = models.TextField(blank=True)  # what was taken, as text for the history
+
+    class Meta:
+        ordering = ["-done_on", "-id"]
+
+    def __str__(self) -> str:
+        return f"job {self.task_id} done {self.done_on}"

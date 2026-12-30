@@ -11,6 +11,7 @@ from django.urls import reverse
 from audit.context import ActorContext, use_actor
 from audit.models import AuditEvent
 from audit.undo import undo
+from inventory.models import MaintenanceTask, TaskSupply
 from inventory.services import catalog, stock
 from inventory.tests.factories import (
     make_category,
@@ -353,3 +354,27 @@ def test_tick_stores_no_more_than_is_to_buy_and_ignores_unlisted_parts(
     unlisted = make_part()
     tick(client_logged_in, unlisted, 3)
     assert not ShoppingTick.objects.filter(part=unlisted).exists()
+
+
+@pytest.mark.django_db
+def test_jobs_need_their_largest_amount_not_the_sum_and_skip_written_off_tools(
+    client_logged_in,
+):
+    grease = stocked(2, name="Grease")
+    printer = make_part(name="Printer", is_tool=True, tracked_individually=True)
+    lathe = make_part(name="Lathe", is_tool=True, tracked_individually=True)
+    rows = {tool: make_stock(tool, is_instance=True) for tool in (printer, lathe)}
+    for tool, amount in ((printer, 5), (printer, 7), (lathe, 9)):
+        job = MaintenanceTask.objects.create(
+            stock_item=rows[tool], name=f"Lube {amount}"
+        )
+        TaskSupply.objects.create(task=job, part=grease, quantity=amount)
+    lathe.stock_items.update(quantity=0)  # written off
+
+    [row] = services.build()
+
+    assert (row.part.pk, row.to_buy) == (grease.pk, 5)  # 7 - 2
+    assert [(r.job.name, r.amount) for r in row.reasons] == [("Lube 7", 7)]
+    text = client_logged_in.get(reverse("shopping:list")).text
+    assert "Lube 7" in text
+    assert "Lube 9" not in text

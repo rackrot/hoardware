@@ -20,6 +20,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_POST
 from django.views.decorators.vary import vary_on_headers
+from django_htmx.http import HttpResponseClientRefresh
 
 from audit.recorder import audit_action
 from inventory.filters import PartTypeFilter
@@ -33,6 +34,7 @@ from inventory.forms_catalog import (
     ReceiveForm,
     SetQuantityForm,
 )
+from inventory.jobs_page import maintenance
 from inventory.labels import location_paths
 from inventory.models import (
     AttributeDefinition,
@@ -208,6 +210,8 @@ def _stock_context(
             if item.quantity or not item.is_instance or item == selected
         ],
         "holders": holders,
+        "maintenance": maintenance(part, forms),
+        "section": "/tools/" if part.is_tool else None,
         **{
             key: forms.get(key) or cls(part, prefix=kind, initial=_posted(kind, posted))
             for kind, (key, cls) in STOCK_FORMS.items()
@@ -294,8 +298,6 @@ def part_detail(request: HttpRequest, pk: int) -> HttpResponse:
     # "quick-item" is the row select asking for its bins.
     chosen = request.GET.get("quick-item") or request.GET.get("stock")
     context = _stock_context(part, scanned=chosen)
-    if part.is_tool:
-        context["section"] = "/tools/"
     return render(request, T + "part_detail.html", context)
 
 
@@ -404,7 +406,7 @@ def _stock_write(
             except SERVICE_ERRORS as exc:
                 form.add_service_error(exc)
             else:
-                if request.htmx:
+                if request.htmx and not part.is_tool:
                     return _stock_response(
                         request,
                         part,
@@ -414,6 +416,8 @@ def _stock_write(
                         chosen=request.POST.get("quick-item"),
                     )
                 messages.success(request, notice, extra_tags=str(a.event_id or "toast"))
+                if request.htmx:  # a tool's Maintenance section changes with its stock
+                    return HttpResponseClientRefresh()
                 return redirect("inventory:part_detail", pk=part.pk)
     except OperationalError:
         error = "The database is busy. Try again in a moment."

@@ -20,6 +20,7 @@
         <th role="columnheader" scope="col">Category</th>
         <th role="columnheader" scope="col" class="hw-num">Count</th>
         <th role="columnheader" scope="col">Home</th>
+        <th role="columnheader" scope="col">Job</th>
         <th role="columnheader" scope="col">Status</th>
       </tr>
     </thead>
@@ -31,6 +32,7 @@
         <td class="hw-muted">{{ row.part.category.name }}</td>
         <td class="hw-num" data-label="Count"><span class="hw-qty">{{ row.on_hand }}</span></td>
         <td data-label="Home"{% if not row.place %} class="hw-cell-empty"{% endif %}>{{ row.place }}</td>
+        <td data-label="Job"{% if not row.due %} class="hw-cell-empty"{% endif %}>{% for job in row.due %}<div>{% include "inventory/tools/_job_badge.html" with badge=job.badge %}<div class="hw-small">{{ job.name|nbsp_units }}</div></div>{% endfor %}</td>
         <td{% if not row.low %} class="hw-cell-empty"{% endif %}>{% if row.low %}{% include "inventory/catalog/_low_stock.html" %}{% endif %}</td>
       </tr>
       {% endfor %}

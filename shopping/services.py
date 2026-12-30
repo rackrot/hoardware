@@ -1,5 +1,5 @@
-"""Computed shopping list (PLAN 2.5). Only the shared ticks are stored; two queries however
-many parts."""
+"""Computed shopping list (PLAN 2.5). Only the shared ticks are stored; three queries
+however many parts."""
 
 from dataclasses import dataclass, field
 from decimal import Decimal
@@ -9,7 +9,7 @@ from django.db.models import F, Q
 from django.db.models.functions import Lower
 
 from audit.context import actor
-from inventory.models import PartType
+from inventory.models import MaintenanceTask, PartType, TaskSupply
 from inventory.units import SCALE, format_amount, format_quantity
 from projects.models import Project, ProjectLine
 from shopping.models import ShoppingTick
@@ -17,12 +17,13 @@ from shopping.models import ShoppingTick
 
 @dataclass(frozen=True)
 class Reason:
-    """Why a part is listed: a project's unheld need, or the minimum-stock top-up
-    (`project is None`)."""
+    """Why a part is listed: a project's unheld need, a maintenance job that cannot be
+    done with what is available (`job`), or the minimum-stock top-up (neither)."""
 
     project: Project | None
     amount: int  # base units
     unit: str
+    job: MaintenanceTask | None = None
 
     @property
     def amount_display(self) -> str:
@@ -101,8 +102,9 @@ def build(project: Project | None = None) -> list[ShoppingRow]:
 
     `to_buy = max(0, demand + min_stock - available)`, where demand sums each open
     (planned/active) line's `quantity - consumed - reserved` (its own hold is already out of
-    `available`, so it is not counted twice). With `project`, only that project's demand
-    counts and the minimum is omitted.
+    `available`, so it is not counted twice). A part is also topped up to the largest
+    amount one maintenance job uses (not the sum of the jobs). With `project`, only that
+    project's demand counts; the minimum and the jobs are omitted.
     """
     lines = ProjectLine.objects.filter(
         project__status__in=[Project.Status.PLANNED, Project.Status.ACTIVE]
@@ -118,9 +120,18 @@ def build(project: Project | None = None) -> list[ShoppingRow]:
         projects[line.project_id] = line.project
         demand.setdefault(line.part_type_id, {})[line.project_id] = line.unheld
 
+    largest: dict[int, TaskSupply] = {}  # part id -> the biggest job's supply line
     wanted = Q(pk__in=demand)
     if project is None:
-        wanted |= Q(min_stock__gt=F("on_hand") - F("reserved"))
+        for supply in (
+            TaskSupply.objects.filter(
+                task__finished=False, task__stock_item__quantity__gt=0
+            )
+            .select_related("task__stock_item__part_type")
+            .order_by("-quantity", Lower("task__name"), "task_id")
+        ):
+            largest.setdefault(supply.part_id, supply)
+        wanted |= Q(min_stock__gt=F("on_hand") - F("reserved")) | Q(pk__in=largest)
     parts = (
         PartType.objects.select_related("category", "shopping_tick")
         .filter(wanted)
@@ -133,14 +144,18 @@ def build(project: Project | None = None) -> list[ShoppingRow]:
         by_project = demand.get(part.pk, {})
         need = sum(by_project.values())
         minimum = (part.min_stock or 0) if project is None else 0
-        to_buy = max(0, need + minimum - available)
+        supply = largest.get(part.pk)
+        job_short = max(0, supply.quantity - available) if supply else 0
+        to_buy = max(0, need + minimum - available, job_short)
         if not to_buy:
             continue
         reasons = [
             Reason(projects[pid], amount, part.unit)
             for pid, amount in by_project.items()
         ]
-        if minimum > 0:  # to_buy = needs + minimum - available
+        if job_short:
+            reasons.append(Reason(None, supply.quantity, part.unit, supply.task))
+        if minimum > 0:  # listed whenever there is one: it raises what to buy
             reasons.append(Reason(None, minimum, part.unit))
         rows.append(ShoppingRow(part, to_buy, part.on_hand, available, reasons))
     return rows

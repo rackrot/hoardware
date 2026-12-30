@@ -84,20 +84,24 @@ def _add_to_item(item_id: int, delta: int) -> None:
     )
 
 
+def holders(part: PartType) -> str:
+    """Which projects hold some of `part`, and how much each."""
+    lines = ProjectLine.objects.filter(
+        part_type=part, reserved__gt=0, project__status__in=HOLDING_STATUSES
+    ).select_related("project")
+    return ", ".join(
+        f"{line.project.name} ({format_quantity(line.reserved, part.unit)})"
+        for line in lines
+    )
+
+
 def _add_to_part(part: PartType, delta: int) -> None:
     def refused() -> StockError:
         if delta > 0:
             return StockError("total stock for this part would exceed the maximum")
-        lines = ProjectLine.objects.filter(
-            part_type=part, reserved__gt=0, project__status__in=HOLDING_STATUSES
-        ).select_related("project")
-        holders = ", ".join(
-            f"{line.project.name} ({format_quantity(line.reserved, part.unit)})"
-            for line in lines
-        )
         return ReservedStock(
             f"{part.name}: cannot remove {format_quantity(-delta, part.unit)}; "
-            f"reserved by {holders or 'projects'}"
+            f"reserved by {holders(part) or 'projects'}"
         )
 
     _guarded_update(

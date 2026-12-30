@@ -547,6 +547,11 @@ def _plan_part(
             part.pk in db.stocked_parts
         ):
             raise ValueError("unit and tracking cannot change once stock exists")
+        if "unit" in changes:
+            try:
+                catalog.check_unit_unused_by_jobs(part)
+            except catalog.CatalogError as exc:
+                raise ValueError(str(exc)) from None
     if stated.get("is_tool", part is not None and part.is_tool):
         tracked = stated.get(
             "tracked_individually", part is not None and part.tracked_individually
@@ -555,6 +560,11 @@ def _plan_part(
             catalog.check_tool(
                 part or PartType(), unit=unit, tracked_individually=tracked
             )
+        except catalog.CatalogError as exc:
+            raise ValueError(str(exc)) from None
+    elif part is not None:
+        try:
+            catalog.check_no_jobs(part)
         except catalog.CatalogError as exc:
             raise ValueError(str(exc)) from None
     if part is not None:

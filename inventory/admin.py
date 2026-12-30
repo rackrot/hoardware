@@ -6,9 +6,12 @@ from .models import (
     AttributeDefinition,
     Category,
     Location,
+    MaintenanceLog,
+    MaintenanceTask,
     PartPhoto,
     PartType,
     StockItem,
+    TaskSupply,
 )
 
 
@@ -26,5 +29,15 @@ class ReadOnlyAdmin(admin.ModelAdmin):
         return request.user.is_active and request.user.is_staff
 
 
-for model in (Category, AttributeDefinition, PartType, PartPhoto, Location, StockItem):
+for model in (
+    Category,
+    AttributeDefinition,
+    PartType,
+    PartPhoto,
+    Location,
+    StockItem,
+    MaintenanceTask,
+    TaskSupply,
+    MaintenanceLog,
+):
     admin.site.register(model, ReadOnlyAdmin)

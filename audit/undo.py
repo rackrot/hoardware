@@ -25,11 +25,13 @@ from inventory import attributes as attribute_rules
 from inventory.models import (
     AttributeDefinition,
     Location,
+    MaintenanceTask,
     PartPhoto,
     PartType,
     StockItem,
+    TaskSupply,
 )
-from inventory.services.catalog import tool_problems
+from inventory.services.catalog import has_jobs, tool_problems
 from inventory.services.stock import HOLDING_STATUSES, recompute
 from projects.models import Project, ProjectLine
 from shopping.models import ShoppingTick
@@ -339,6 +341,11 @@ def _part_ids(obj: models.Model) -> list[int]:
         case Project():
             lines = ProjectLine.objects.filter(project_id=obj.pk)
             return list(lines.values_list("part_type_id", flat=True))
+        case TaskSupply():
+            return [obj.part_id]
+        case MaintenanceTask():
+            rows = StockItem.objects.filter(pk=obj.stock_item_id)
+            return list(rows.values_list("part_type_id", flat=True))
         case _:
             return [obj.part_type_id]
 
@@ -354,7 +361,14 @@ def _broken_rules(steps: list[_Step]) -> dict[tuple, str]:
     tool_part_ids: set[int] = set()  # whose tool rules the undo could break
     for step in steps:
         match step.obj:
-            case PartType() | StockItem() | ProjectLine() | Project():
+            case (
+                PartType()
+                | StockItem()
+                | ProjectLine()
+                | Project()
+                | MaintenanceTask()
+                | TaskSupply()
+            ):
                 tool_part_ids.update(_part_ids(step.obj))
         match step.obj:
             case PartType() if step.kind != "delete":
@@ -379,6 +393,11 @@ def _broken_rules(steps: list[_Step]) -> dict[tuple, str]:
             part, unit=part.unit, tracked_individually=part.tracked_individually
         ):
             broken["tool", part.pk, problem] = f"{part.name}: {problem}"
+    for part in PartType.objects.filter(pk__in=tool_part_ids, is_tool=False):
+        if has_jobs(part):
+            broken["job", part.pk] = (
+                f"{part.name}: it has maintenance jobs, so it stays a tool"
+            )
     for part in PartType.objects.filter(pk__in=photo_part_ids):
         live = part.photos.filter(removed_at__isnull=True).count()
         for n in range(settings.HOARDWARE_PHOTO_MAX_PER_PART, live):
@@ -399,7 +418,14 @@ def _broken_rules(steps: list[_Step]) -> dict[tuple, str]:
 
 def _newly_locked(steps: list[_Step]) -> list[str]:
     """A rule about the change itself, not the resulting rows (catalog's locked fields)."""
-    return [
+    units = [
+        f"{step.obj.name}: it is a job supply, so its unit is locked"
+        for step in steps
+        if isinstance(step.obj, PartType)
+        and "unit" in step.values
+        and TaskSupply.objects.filter(part_id=step.obj.pk).exists()
+    ]
+    return units + [
         f"{step.obj.name}: unit and tracking are locked once stock exists"
         for step in steps
         if isinstance(step.obj, PartType)
