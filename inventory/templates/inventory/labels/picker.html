@@ -1,34 +1,48 @@
 {% extends "base.html" %}
+{% load amounts %}
 {% block title %}Labels{% endblock %}
 {% block content %}
-<h1 class="text-2xl font-semibold">Labels</h1>
-<nav aria-label="Label kind" class="mt-4 flex flex-wrap gap-2">
+<div class="hw-pagehead hw-no-print">
+  <div>
+    <h1 class="hw-title">Labels</h1>
+    <p class="hw-muted">Black on white, 70 × 30 mm each.</p>
+  </div>
+  {% if kind %}
+  <div class="hw-actions" id="print-labels">
+    <button type="button" class="hw-btn hw-btn-primary" onclick="window.print()" data-testid="print"{% if not labels %} disabled{% endif %}><svg class="hw-icon" aria-hidden="true"><use href="#i-printer"/></svg>{% if labels %}Print {{ labels|length }} label{{ labels|length|pluralize }}{% else %}Print labels{% endif %}</button>
+  </div>
+  {% endif %}
+</div>
+<nav aria-label="Label kind" class="hw-segments hw-no-print mb-4">
   {% for k in kinds %}
-  <a href="?kind={{ k }}" data-testid="kind-{{ k }}"{% if k == kind %} aria-current="true"{% endif %}
-     class="min-h-11 inline-flex items-center rounded border border-gray-400 px-4 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600">{{ k|capfirst }}s</a>
+  <a href="?kind={{ k }}" data-testid="kind-{{ k }}"{% if k == kind %} aria-current="true"{% endif %}>{{ k|capfirst }}s</a>
   {% endfor %}
 </nav>
 {% if kind %}
-<form method="get" action="{% url 'inventory:labels' %}" class="mt-6" data-testid="picker-form">
-  <input type="hidden" name="kind" value="{{ kind }}">
-  <fieldset>
-    <legend class="font-medium">Choose {{ kind }}s to print (up to 200)</legend>
-    <ul class="mt-2 space-y-1">
-      {% for c in choices %}
-      <li>
-        <label class="flex min-h-11 items-center gap-2">
-          <input type="checkbox" name="ids" value="{{ c.pk }}" class="h-5 w-5"> {{ c.name }}
-        </label>
-      </li>
-      {% empty %}
-      <li data-testid="picker-empty">Nothing to label yet.</li>
-      {% endfor %}
-    </ul>
-    {% if truncated %}<p class="mt-2 text-sm" data-testid="picker-truncated">Only the first {{ max_labels }} are listed. Add <code>?kind={{ kind }}&amp;ids=1,2,3</code> to the address to print others (up to {{ max_labels }} at a time).</p>{% endif %}
-  </fieldset>
-  {% if choices %}
-  <button type="submit" class="mt-4 min-h-11 rounded bg-amber-700 px-4 font-medium text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-900">Make labels</button>
-  {% endif %}
-</form>
+<div class="grid grid-cols-1 items-start gap-4 lg:grid-cols-2 print:block">
+  {% include "inventory/labels/sheet.html" %}
+  <section class="hw-panel hw-no-print" aria-labelledby="pick-heading">
+    <div class="hw-panel-head"><h2 class="hw-holder" id="pick-heading">Pick {{ kind }}s</h2></div>
+    <form method="get" action="{% url 'inventory:labels' %}" data-testid="picker-form"
+          hx-get="{% url 'inventory:labels' %}" hx-trigger="change" hx-sync="this:replace"
+          hx-target="#label-sheet" hx-select="#label-sheet" hx-swap="outerHTML swap:240ms settle:20ms" hx-select-oob="#print-labels">
+      <input type="hidden" name="kind" value="{{ kind }}">
+      <fieldset>
+        <legend class="hw-muted px-4 pt-3">Choose up to {{ max_labels }} to print</legend>
+        <ul class="hw-list">
+          {% for c in choices %}
+          <li>
+            <label class="hw-check"><input type="checkbox" name="ids" value="{{ c.pk }}"{% if c.pk in selected %} checked{% endif %}> {{ c.name|nbsp_units }}</label>
+          </li>
+          {% empty %}
+          <li data-testid="picker-empty">Nothing to label yet.</li>
+          {% endfor %}
+        </ul>
+        {% if truncated %}<p class="hw-small px-4 pb-3" data-testid="picker-truncated">Only the first {{ max_labels }} are listed. Add <code>?kind={{ kind }}&amp;ids=1,2,3</code> to the address to print others (up to {{ max_labels }} at a time).</p>{% endif %}
+      </fieldset>
+      {% if choices %}<noscript><div class="hw-panel-body"><button type="submit" class="hw-btn">Show labels</button></div></noscript>{% endif %}
+    </form>
+  </section>
+</div>
 {% endif %}
 {% endblock %}

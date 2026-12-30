@@ -7,6 +7,8 @@ CHECK constraints stay exact on SQLite. Floats never enter this module.
 from decimal import Decimal, InvalidOperation
 
 SCALE = {"count": 1, "g": 1000, "m": 1000}
+# What people read; "count" is what is stored.
+UNIT_LABELS = {"count": "pcs", "g": "g", "m": "m"}
 
 # Largest single quantity (one StockItem) and largest per-part total, in base units.
 # SQLite turns integer overflow past 2**63 into REAL, so the PartType.on_hand CHECK
@@ -76,3 +78,8 @@ def format_quantity(base: int, unit: str) -> str:
         return f"{sign}{whole}"
     width = len(str(scale)) - 1
     return f"{sign}{whole}.{str(fraction).zfill(width).rstrip('0')}"
+
+
+def format_amount(base: int, unit: str) -> str:
+    """`format_quantity` with the unit label, for text people read."""
+    return f"{format_quantity(base, unit)} {UNIT_LABELS[unit]}"

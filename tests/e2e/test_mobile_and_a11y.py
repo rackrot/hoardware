@@ -72,15 +72,21 @@ def test_mobile_viewport_smoke(
         make_part(name="Card part")
 
         page.goto(live_server.url)
-        page.get_by_test_id("nav-catalog").click()
+        page.get_by_test_id("tab-catalog").click()
         expect(page.get_by_test_id("part-row")).to_have_count(1)
         # On a phone each row is a card, not a table row.
         display = page.get_by_test_id("part-row").evaluate(
             "el => getComputedStyle(el).display"
         )
         assert display != "table-row"
+        # The cards' `display` must not take the cells out of the accessibility tree.
+        # get_by_role reads the DOM; the CDP tree is what the browser itself exposes.
+        expect(page.get_by_test_id("part-row").get_by_role("cell")).to_have_count(4)
+        tree = context.new_cdp_session(page).send("Accessibility.getFullAXTree")
+        roles = [n["role"]["value"] for n in tree["nodes"] if not n["ignored"]]
+        assert roles.count("cell") == 4
 
-        page.get_by_test_id("nav-scan").click()
+        page.get_by_test_id("tab-scan").click()
         expect(page.get_by_test_id("manual-form")).to_be_visible()
     finally:
         context.close()

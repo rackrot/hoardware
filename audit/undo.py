@@ -31,6 +31,7 @@ from inventory.models import (
 )
 from inventory.services.stock import HOLDING_STATUSES, recompute
 from projects.models import Project, ProjectLine
+from shopping.models import ShoppingTick
 
 # Counters that revert by delta, so unrelated later changes to the same counter do not
 # conflict. Keyed by model label, never by bare field name: `ProjectLine.quantity` (BOM
@@ -117,6 +118,7 @@ def _undo_create(
         for objs in (*collector.model_objs.values(), collector.protected)
         for obj in objs
         if (obj._meta.label, str(obj.pk)) not in created
+        and not isinstance(obj, ShoppingTick)  # a disposable mark, not work
     }
     if dependants:
         conflicts.append(

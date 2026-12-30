@@ -1,86 +1,93 @@
 {% extends "base.html" %}
 {% block title %}{{ loc.name }}{% endblock %}
 {% block content %}
-<nav aria-label="Location path" data-testid="breadcrumb">
-  <span class="sr-only" data-testid="breadcrumb-path">{{ breadcrumb_path }}</span>
-  <ol class="flex flex-wrap items-center gap-1 text-sm">
-    <li class="flex items-center"><a href="{% url 'inventory:location_tree' %}" class="inline-flex min-h-6 items-center underline focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600">Locations</a></li>
+<nav aria-label="Location path" data-testid="breadcrumb" class="mb-2">
+  <span class="hw-sr" data-testid="breadcrumb-path">{{ breadcrumb_path }}</span>
+  <ol class="hw-crumbs">
+    <li><a href="{% url 'inventory:location_tree' %}" class="inline-flex min-h-6 items-center">Locations</a></li>
     {% if breadcrumb|length > 1 %}
     <li class="sm:hidden">
       <details data-testid="breadcrumb-collapsed">
-        <summary class="inline-flex min-h-6 cursor-pointer items-center focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"><span aria-hidden="true">&gt; ...</span><span class="sr-only">Show parent locations</span></summary>
+        <summary class="inline-flex min-h-11 min-w-11 cursor-pointer items-center"><span aria-hidden="true">...</span><span class="hw-sr">Show parent locations</span></summary>
         <ul class="ml-2">
-          {% for crumb in breadcrumb %}{% if not forloop.last %}<li><a href="{% url 'inventory:location_detail' crumb.pk %}" class="inline-flex min-h-6 items-center underline focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600">{{ crumb.name }}</a></li>{% endif %}{% endfor %}
+          {% for crumb in breadcrumb %}{% if not forloop.last %}<li><a href="{% url 'inventory:location_detail' crumb.pk %}" class="inline-flex min-h-6 items-center">{{ crumb.name }}</a></li>{% endif %}{% endfor %}
         </ul>
       </details>
     </li>
     {% endif %}
     {% for crumb in breadcrumb %}
-    <li class="{% if not forloop.last %}hidden sm:flex{% else %}flex{% endif %} min-w-0 items-center gap-1">
-      <span aria-hidden="true">&gt;</span>
+    <li class="{% if not forloop.last %}hidden sm:flex{% endif %} min-w-0">
       {% if forloop.last %}<span aria-current="page" class="truncate font-medium">{{ crumb.name }}</span>
-      {% else %}<a href="{% url 'inventory:location_detail' crumb.pk %}" class="inline-flex min-h-6 items-center truncate underline focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600">{{ crumb.name }}</a>{% endif %}
+      {% else %}<a href="{% url 'inventory:location_detail' crumb.pk %}" class="inline-flex min-h-6 items-center truncate">{{ crumb.name }}</a>{% endif %}
     </li>
     {% endfor %}
   </ol>
 </nav>
 
-<h1 class="mt-2 text-2xl font-semibold" data-testid="location-name">{{ loc.name }}</h1>
+<div class="hw-pagehead">
+  <h1 class="hw-title" data-testid="location-name">{{ loc.name }}</h1>
+</div>
 
-{% if children %}
-<h2 class="mt-6 text-lg font-semibold">Inside</h2>
-<ul class="mt-2 space-y-1" data-testid="child-list">
-  {% for child in children %}
-  <li><a href="{% url 'inventory:location_detail' child.pk %}" class="inline-flex min-h-6 items-center rounded px-1 underline focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600">{{ child.name }}</a></li>
-  {% endfor %}
-</ul>
-{% endif %}
+<div class="grid grid-cols-[minmax(0,1fr)] gap-6">
+  {% if children %}
+  <section class="hw-panel" aria-labelledby="inside-h">
+    <div class="hw-panel-head"><h2 class="hw-holder" id="inside-h">Inside</h2></div>
+    <ul class="hw-list" data-testid="child-list">
+      {% for child in children %}
+      <li><a class="hw-rowlink" href="{% url 'inventory:location_detail' child.pk %}">{{ child.name }}</a></li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
 
-{% include "inventory/locations/_stock.html" %}
+  {% include "inventory/locations/_stock.html" %}
 
-<section class="mt-8 max-w-md space-y-6" aria-label="Manage location">
-  <form method="post" action="{% url 'inventory:location_create' %}" data-testid="create-form">
-    {% csrf_token %}
-    <input type="hidden" name="parent" value="{{ loc.pk }}">
-    <label for="child-name" class="block text-sm font-medium">Add a location inside {{ loc.name }}</label>
-    <div class="mt-1 flex gap-2">
-      <input id="child-name" name="name" required maxlength="100" value="{{ forms.create.name.value|default:'' }}"{% if forms.create.errors %} aria-invalid="true" aria-describedby="create-errors"{% endif %} class="min-h-11 flex-1 rounded border border-gray-400 px-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600">
-      <button type="submit" class="min-h-11 rounded bg-amber-700 px-4 font-medium text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-900">Add</button>
-    </div>
-    {% include "inventory/locations/_errors.html" with form=forms.create testid="create-errors" %}
-  </form>
+  <section class="grid max-w-md grid-cols-[minmax(0,1fr)] gap-6" aria-label="Manage location">
+    <form method="post" action="{% url 'inventory:location_create' %}" class="hw-field" data-testid="create-form">
+      {% csrf_token %}
+      <input type="hidden" name="parent" value="{{ loc.pk }}">
+      <label for="child-name" class="hw-label">Add a location inside {{ loc.name }}</label>
+      <div class="flex gap-2">
+        <input id="child-name" name="name" required maxlength="100" value="{{ forms.create.name.value|default:'' }}"{% if forms.create.errors %} aria-invalid="true" aria-describedby="create-errors"{% endif %} class="hw-input">
+        <button type="submit" class="hw-btn">Add</button>
+      </div>
+      {% include "inventory/locations/_errors.html" with form=forms.create testid="create-errors" %}
+    </form>
 
-  <form method="post" action="{% url 'inventory:location_rename' loc.pk %}" data-testid="rename-form">
-    {% csrf_token %}
-    <label for="rename-name" class="block text-sm font-medium">Rename</label>
-    <div class="mt-1 flex gap-2">
-      <input id="rename-name" name="name" required maxlength="100" value="{% if forms.rename %}{{ forms.rename.name.value|default:'' }}{% else %}{{ loc.name }}{% endif %}"{% if forms.rename.errors %} aria-invalid="true" aria-describedby="rename-errors"{% endif %} class="min-h-11 flex-1 rounded border border-gray-400 px-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600">
-      <button type="submit" class="min-h-11 rounded border border-gray-500 px-4 font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600">Rename</button>
-    </div>
-    {% include "inventory/locations/_errors.html" with form=forms.rename testid="rename-errors" %}
-  </form>
+    <form method="post" action="{% url 'inventory:location_rename' loc.pk %}" class="hw-field" data-testid="rename-form">
+      {% csrf_token %}
+      <label for="rename-name" class="hw-label">Rename</label>
+      <div class="flex gap-2">
+        <input id="rename-name" name="name" required maxlength="100" value="{% if forms.rename %}{{ forms.rename.name.value|default:'' }}{% else %}{{ loc.name }}{% endif %}"{% if forms.rename.errors %} aria-invalid="true" aria-describedby="rename-errors"{% endif %} class="hw-input">
+        <button type="submit" class="hw-btn">Rename</button>
+      </div>
+      {% include "inventory/locations/_errors.html" with form=forms.rename testid="rename-errors" %}
+    </form>
 
-  <form method="post" action="{% url 'inventory:location_move' loc.pk %}" data-testid="move-form">
-    {% csrf_token %}
-    <label for="move-parent" class="block text-sm font-medium">Move to</label>
-    <div class="mt-1 flex gap-2">
-      <select id="move-parent" name="parent"{% if forms.move.errors %} aria-invalid="true" aria-describedby="move-errors"{% endif %} class="min-h-11 flex-1 rounded border border-gray-400 px-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600">
-        <option value="">(top level)</option>
-        {% for target in move_targets %}<option value="{{ target.pk }}"{% if forms.move %}{% if target.pk|stringformat:"s" == forms.move.parent.value|stringformat:"s" %} selected{% endif %}{% elif target.pk == loc.parent_id %} selected{% endif %}>{{ target.label }}</option>{% endfor %}
-      </select>
-      <button type="submit" class="min-h-11 rounded border border-gray-500 px-4 font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600">Move</button>
-    </div>
-    {% include "inventory/locations/_errors.html" with form=forms.move testid="move-errors" %}
-  </form>
+    <form method="post" action="{% url 'inventory:location_move' loc.pk %}" class="hw-field" data-testid="move-form">
+      {% csrf_token %}
+      <label for="move-parent" class="hw-label">Move to</label>
+      <div class="flex gap-2">
+        <select id="move-parent" name="parent"{% if forms.move.errors %} aria-invalid="true" aria-describedby="move-errors"{% endif %} class="hw-input">
+          <option value="">(top level)</option>
+          {% for target in move_targets %}<option value="{{ target.pk }}"{% if forms.move %}{% if target.pk|stringformat:"s" == forms.move.parent.value|stringformat:"s" %} selected{% endif %}{% elif target.pk == loc.parent_id %} selected{% endif %}>{{ target.label }}</option>{% endfor %}
+        </select>
+        <button type="submit" class="hw-btn">Move</button>
+      </div>
+      {% include "inventory/locations/_errors.html" with form=forms.move testid="move-errors" %}
+    </form>
 
-  <form method="post" action="{% url 'inventory:location_delete' loc.pk %}" data-testid="delete-form">
-    {% csrf_token %}
-    <details>
-      <summary class="min-h-6 cursor-pointer text-sm font-medium text-red-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600">Delete this location</summary>
-      <p class="mt-2 text-sm">Only an empty location with no locations inside it can be deleted.</p>
-      <button type="submit" class="mt-2 min-h-11 rounded bg-red-700 px-4 font-medium text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-red-900">Delete {{ loc.name }}</button>
-    </details>
-    {% include "inventory/locations/_errors.html" with form=forms.delete testid="delete-errors" %}
-  </form>
-</section>
+    <form method="post" action="{% url 'inventory:location_delete' loc.pk %}" class="hw-field" data-testid="delete-form">
+      {% csrf_token %}
+      <details class="hw-disclosure">
+        <summary>Delete this location</summary>
+        <div class="hw-panel-body grid justify-items-start gap-3">
+          <p>Only an empty location with no locations inside it can be deleted.</p>
+          <button type="submit" class="hw-btn hw-btn-danger">Delete {{ loc.name }}</button>
+        </div>
+      </details>
+      {% include "inventory/locations/_errors.html" with form=forms.delete testid="delete-errors" %}
+    </form>
+  </section>
+</div>
 {% endblock %}

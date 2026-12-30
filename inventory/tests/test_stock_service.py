@@ -313,6 +313,24 @@ def test_adjust_and_set_quantity_record_one_adjust_event_each() -> None:
     assert changes_by_model(second)["inventory.PartType"].after == {"on_hand": 10}
 
 
+def test_negative_adjustment_reads_as_use() -> None:
+    item = stock.receive(make_part(name="Washer"), make_location(), 5)
+    AuditEvent.objects.all().delete()
+
+    stock.adjust(item, -2)
+
+    assert only_event().summary == "Used 2 pcs of Washer"
+
+
+def test_recount_reads_as_count() -> None:
+    item = stock.receive(make_part(name="Washer"), make_location(), 5)
+    AuditEvent.objects.all().delete()
+
+    stock.set_quantity(item, 3)
+
+    assert only_event().summary == "Counted 3 pcs of Washer"
+
+
 def test_move_records_one_event_without_part_change() -> None:
     part, src, dst = make_part(), make_location(), make_location()
     source = stock.receive(part, src, 10)

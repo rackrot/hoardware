@@ -1,56 +1,71 @@
 {% extends "base.html" %}
-{% block title %}Shopping list - hoardware{% endblock %}
+{% load static amounts %}
+{% block title %}Shopping list{% endblock %}
 {% block content %}
-<div class="flex flex-wrap items-center justify-between gap-4">
-  <h1 class="text-2xl font-semibold">Shopping list</h1>
+<div class="hw-pagehead">
+  <h1 class="hw-title">Shopping list</h1>
   {% if rows %}
-  <a href="{% url 'shopping:export' %}{% if filtered and project %}?project={{ project.pk }}{% endif %}" class="inline-block min-h-6 rounded border px-4 py-2 underline focus:outline focus:outline-2 focus:outline-offset-2" data-testid="shopping-export">Download CSV</a>
+  <a href="{% url 'shopping:export' %}{% if filtered and project %}?project={{ project.pk }}{% endif %}" class="hw-btn" data-testid="shopping-export"><svg class="hw-icon" aria-hidden="true"><use href="#i-download"/></svg>Download CSV</a>
   {% endif %}
 </div>
 {% if filtered %}
-<p class="mt-2" data-testid="shopping-filter">
-  {% if project %}For project <a href="{% url 'projects:detail' project.pk %}" class="underline focus:outline focus:outline-2">{{ project.name }}</a>.{% else %}No such project.{% endif %}
-  <a href="{% url 'shopping:list' %}" class="underline focus:outline focus:outline-2" data-testid="shopping-filter-clear">Show everything</a>
+<p class="mb-4" data-testid="shopping-filter">
+  {% if project %}For project <a href="{% url 'projects:detail' project.pk %}">{{ project.name }}</a>.{% else %}No such project.{% endif %}
+  <a href="{% url 'shopping:list' %}" data-testid="shopping-filter-clear">Show everything</a>
 </p>
 {% endif %}
 {% if rows %}
-<table class="mt-4 w-full text-left max-md:block" data-testid="shopping-table">
-  <caption class="sr-only">Parts to buy, grouped by category</caption>
-  <thead class="max-md:sr-only"><tr><th scope="col" class="py-2">Part</th><th scope="col">To buy</th><th scope="col">Needs and stock</th><th scope="col">Supplier</th><th scope="col" class="text-right">Estimated cost</th></tr></thead>
+<div class="grid gap-4" data-testid="shopping-table">
   {% regroup rows by part.category as groups %}
   {% for group in groups %}
-  <tbody class="max-md:block" data-testid="shopping-group">
-    <tr class="max-md:block"><th scope="colgroup" colspan="5" class="pt-4 pb-1 text-lg font-semibold max-md:block">{{ group.grouper.name }}</th></tr>
-    {% for row in group.list %}
-    <tr class="border-t max-md:mb-2 max-md:block max-md:rounded max-md:border max-md:p-3" data-testid="shopping-row">
-      <th scope="row" class="py-2 font-normal max-md:block"><a href="{% url 'inventory:part_detail' row.part.pk %}" class="underline focus:outline focus:outline-2">{{ row.part.name }}</a></th>
-      <td class="font-mono max-md:block" data-testid="shopping-to-buy"><span class="md:hidden">To buy: </span>{{ row.to_buy_display }} {{ row.part.unit }}</td>
-      <td class="max-md:block" data-testid="shopping-reasons">
-        <ul>
-          {% for reason in row.reasons %}
-          <li data-testid="shopping-reason">
-            {% if reason.project %}
-            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="inline-block align-text-bottom"><path d="M4 4h16v16H4z"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>
-            Needs <span class="font-mono">{{ reason.amount_display }}</span> for <a href="{% url 'projects:detail' reason.project.pk %}" class="underline focus:outline focus:outline-2">{{ reason.project.name }}</a>
-            {% else %}
-            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="inline-block align-text-bottom"><path d="M12 3 2 21h20z"/><path d="M12 10v5M12 18h.01"/></svg>
-            Minimum stock to keep:
-            {% endif %}
-            {% if not reason.project %}<span class="font-mono">{{ reason.amount_display }}</span>{% endif %}
-          </li>
-          {% endfor %}
-          <li data-testid="shopping-stock">In stock <span class="font-mono">{{ row.in_stock_display }}</span> / available <span class="font-mono">{{ row.available_display }}</span></li>
-        </ul>
-      </td>
-      <td class="max-md:block">{% if row.supplier_url %}<a href="{{ row.supplier_url }}" rel="noopener noreferrer" class="underline focus:outline focus:outline-2" data-testid="shopping-supplier">Supplier<span class="sr-only"> for {{ row.part.name }}</span> <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="inline-block align-text-bottom"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg></a>{% else %}<span class="text-gray-700">No supplier link</span>{% endif %}</td>
-      <td class="font-mono md:text-right max-md:block" data-testid="shopping-cost">{% if row.estimated_cost_micros is not None %}{{ row.estimated_cost_display }}{% else %}<span class="text-gray-700">No price</span>{% endif %}</td>
-    </tr>
-    {% endfor %}
-  </tbody>
+  <section class="hw-panel" data-testid="shopping-group">
+    <div class="hw-panel-head"><h2 class="hw-holder">{{ group.grouper.name }}</h2></div>
+    <ul class="hw-list">
+      {% for row in group.list %}
+      <li id="row-{{ row.part.pk }}" data-testid="shopping-row">
+        <div class="flex items-center gap-3">
+          {% url 'shopping:tick' row.part.pk as tick_url %}
+          <form method="post" action="{{ tick_url }}{% if filtered and project %}?project={{ project.pk }}{% endif %}" hx-post="{{ tick_url }}{% if filtered and project %}?project={{ project.pk }}{% endif %}" hx-trigger="change" hx-swap="none">
+            {% csrf_token %}
+            <input type="hidden" name="amount" value="{{ row.to_buy }}">
+            <label class="hw-check"><input type="checkbox" name="ticked" id="tick-{{ row.part.pk }}" aria-label="Got {{ row.part.name }}"{% if row.ticked %} checked{% endif %}></label>
+            <noscript><button type="submit" class="hw-btn hw-btn-small">Save<span class="hw-sr"> tick for {{ row.part.name }}</span></button></noscript>
+          </form>
+          <span class="hw-strike"><a href="{% url 'inventory:part_detail' row.part.pk %}">{{ row.part.name|nbsp_units }}</a></span>
+        </div>
+        <span class="hw-data hw-qty ml-auto" data-testid="shopping-to-buy"><span class="hw-sr">To buy: </span>{{ row.to_buy_display }} <span class="hw-unit">{{ row.part.unit_label }}</span></span>
+        <div class="w-full hw-muted">
+          <ul data-testid="shopping-reasons">
+            {% for reason in row.reasons %}
+            <li data-testid="shopping-reason">
+              {% if reason.project %}
+              <svg class="hw-icon" aria-hidden="true"><use href="#i-folder-kanban"/></svg>
+              Needs <span class="hw-data hw-qty">{{ reason.amount_display }}</span> for <a href="{% url 'projects:detail' reason.project.pk %}">{{ reason.project.name }}</a>
+              {% else %}
+              <svg class="hw-icon" aria-hidden="true"><use href="#i-triangle-alert"/></svg>
+              Minimum stock to keep: <span class="hw-data hw-qty">{{ reason.amount_display }}</span>
+              {% endif %}
+            </li>
+            {% endfor %}
+            <li data-testid="shopping-stock">In stock <span class="hw-data hw-qty">{{ row.in_stock_display }}</span> / available <span class="hw-data hw-qty">{{ row.available_display }}</span></li>
+          </ul>
+          <div class="flex flex-wrap justify-between gap-4">
+            {% if row.supplier_url %}<a href="{{ row.supplier_url }}" rel="noopener noreferrer" data-testid="shopping-supplier">Supplier<span class="hw-sr"> for {{ row.part.name }}</span> <svg class="hw-icon" aria-hidden="true"><use href="#i-external-link"/></svg></a>{% else %}<span>No supplier link</span>{% endif %}
+            <span data-testid="shopping-cost">{% if row.estimated_cost_micros is not None %}<span class="hw-data">{{ row.estimated_cost_display }}</span>{% else %}No price{% endif %}</span>
+          </div>
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
   {% endfor %}
-</table>
-<p class="mt-4 text-right font-mono" data-testid="shopping-total">Total estimated: {{ total }} {{ currency }}</p>
+</div>
+<p class="mt-4 text-right hw-data" data-testid="shopping-total">Total estimated: {{ total }} {{ currency }}</p>
 {% else %}
-<p class="mt-4" data-testid="shopping-empty">Nothing to buy.</p>
+<div class="hw-panel hw-empty" data-testid="shopping-empty">
+  <img src="{% static 'img/empty-drawer.svg' %}" alt="" width="112">
+  <h2 class="hw-heading">Nothing to buy</h2>
+  <p>Parts short for a project or under their minimum appear here.</p>
+</div>
 {% endif %}
 {% endblock %}

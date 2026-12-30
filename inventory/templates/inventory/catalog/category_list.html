@@ -1,21 +1,23 @@
 {% extends "base.html" %}
-{% block title %}Categories - hoardware{% endblock %}
+{% block title %}Categories{% endblock %}
 {% block content %}
-<h1 class="text-2xl font-bold">Categories</h1>
-<ul class="mt-4 max-w-xl" data-testid="category-list">
-  {% for category in categories %}
-  <li class="flex items-center justify-between border-b border-stone-300 py-2" data-testid="category-row">
-    <a class="min-h-6 underline" href="{% url 'inventory:category_detail' category.pk %}" data-testid="category-link">{{ category.name }}</a>
-    <span class="text-sm text-stone-700">{{ category.part_count }} part{{ category.part_count|pluralize }}</span>
-  </li>
-  {% empty %}<li data-testid="no-categories">No categories yet.</li>
-  {% endfor %}
-</ul>
-<form method="post" class="mt-6 max-w-xl" data-testid="category-form" novalidate>
+<div class="hw-pagehead"><h1 class="hw-title">Categories</h1></div>
+<div class="hw-panel max-w-xl">
+  <ul class="hw-list" data-testid="category-list">
+    {% for category in categories %}
+    <li data-testid="category-row">
+      <a href="{% url 'inventory:category_detail' category.pk %}" data-testid="category-link" class="hw-rowlink">{{ category.name }}</a>
+      <span class="hw-muted hw-small">{{ category.part_count }} part{{ category.part_count|pluralize }}</span>
+    </li>
+    {% empty %}<li data-testid="no-categories">No categories yet.</li>
+    {% endfor %}
+  </ul>
+</div>
+<form method="post" class="hw-form mt-6" data-testid="category-form" novalidate>
   {% csrf_token %}
-  <h2 class="text-lg font-bold">New category</h2>
+  <h2 class="hw-heading">New category</h2>
   {% include "inventory/catalog/_form_errors.html" %}
   {% for field in form %}{% include "inventory/catalog/_field.html" %}{% endfor %}
-  {% include "inventory/catalog/_submit.html" with testid="category-create" label="Add category" %}
+  {% include "inventory/catalog/_submit.html" with testid="category-create" label="Add category" primary=True %}
 </form>
 {% endblock %}

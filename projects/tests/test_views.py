@@ -360,3 +360,59 @@ def test_unit_scaled_quantity_is_parsed_with_part_unit(client_logged_in):
         url("line_set", project.pk), {"part": part.pk, "quantity": "1.5"}
     )
     assert ProjectLine.objects.get().quantity == 1500
+
+
+@pytest.mark.django_db
+def test_fully_reserved_line_shows_as_held(client_logged_in):
+    part = stocked(5)
+    project = planned((part, 4))
+    reservations.reserve(project)
+    response = client_logged_in.get(url("detail", project.pk))
+    assert response.context["rows"][0].state == "held"
+    assert response.context["summary"]["held"] == 1
+    assert 'data-state="held"' in response.content.decode()
+
+
+@pytest.mark.django_db
+def test_partial_reserve_offers_only_the_free_amount(client_logged_in):
+    part = stocked(5)
+    project = planned((part, 8))
+    (row,) = client_logged_in.get(url("detail", project.pk)).context["rows"]
+    assert (row.can_reserve, row.reserve_amount) == (True, "5")
+    client_logged_in.post(url("reserve", project.pk), {"part": part.pk})
+    (row,) = client_logged_in.get(url("detail", project.pk)).context["rows"]
+    assert (row.can_reserve, row.can_release) == (False, True)
+    assert counters(part) == (5, 5)
+
+
+@pytest.mark.django_db
+def test_list_reports_readiness_of_open_projects_only(client_logged_in):
+    part = stocked(5)
+    planned((part, 4), (stocked(1), 3), name="Open")
+    done = planned((part, 1), name="Closed")
+    project_service.set_status(done, "cancelled")
+    response = client_logged_in.get(url("list"))
+    cards = {c.project.name: c.summary for c in response.context["cards"]}
+    assert (cards["Open"]["covered"], cards["Open"]["short"]) == (1, 1)
+    assert cards["Closed"] is None
+
+
+@pytest.mark.django_db
+def test_list_query_count_does_not_grow_with_projects(
+    client_logged_in, django_assert_max_num_queries
+):
+    part = stocked(5)
+    for i in range(8):
+        planned((part, 2), name=f"P{i}")
+    with django_assert_max_num_queries(6):
+        response = client_logged_in.get(url("list"))
+    assert [c.summary["available"] for c in response.context["cards"]] == [1] * 8
+
+
+@pytest.mark.django_db
+def test_release_of_nothing_without_script_is_a_toast_without_undo(client_logged_in):
+    project = planned((stocked(5), 2))
+    response = client_logged_in.post(url("release", project.pk), follow=True)
+    assert has_testid(response, "toast")
+    assert not has_testid(response, "toast-undo")
+    assert 'class="hw-notice"' not in response.content.decode()

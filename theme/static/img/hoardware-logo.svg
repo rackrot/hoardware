@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="512" height="512" role="img" aria-labelledby="title">
+  <title id="title">Hoardware logo: a parts-drawer cabinet with a dragon peering out of one drawer</title>
+  <!-- tail -->
+  <path d="M168 150 C188 150 192 128 180 120" fill="none" stroke="#2BB3A3" stroke-width="7" stroke-linecap="round"/>
+  <polygon points="172,122 182,106 190,124" fill="#2BB3A3"/>
+  <!-- ears / horns -->
+  <polygon points="54,34 60,20 66,34" fill="#2BB3A3"/>
+  <polygon points="74,34 80,22 86,34" fill="#2BB3A3"/>
+  <!-- cabinet -->
+  <rect x="30" y="34" width="140" height="140" rx="12" fill="#E8B04B"/>
+  <rect x="30" y="174" width="140" height="6" rx="3" fill="#B98424"/>
+  <!-- drawers -->
+  <rect x="44" y="48" width="52" height="32" rx="4" fill="#F6D48A"/>
+  <rect x="104" y="48" width="52" height="32" rx="4" fill="#F6D48A"/>
+  <rect x="44" y="90" width="52" height="32" rx="4" fill="#16181D"/>
+  <rect x="104" y="90" width="52" height="32" rx="4" fill="#F6D48A"/>
+  <rect x="44" y="132" width="52" height="32" rx="4" fill="#F6D48A"/>
+  <rect x="104" y="132" width="52" height="32" rx="4" fill="#F6D48A"/>
+  <!-- drawer pulls -->
+  <rect x="62" y="66" width="16" height="5" rx="2.5" fill="#8A5E14"/>
+  <rect x="122" y="66" width="16" height="5" rx="2.5" fill="#8A5E14"/>
+  <rect x="122" y="108" width="16" height="5" rx="2.5" fill="#8A5E14"/>
+  <rect x="62" y="150" width="16" height="5" rx="2.5" fill="#8A5E14"/>
+  <rect x="122" y="150" width="16" height="5" rx="2.5" fill="#8A5E14"/>
+  <!-- eyes -->
+  <ellipse cx="60" cy="106" rx="7" ry="4.5" fill="#2BB3A3"/>
+  <ellipse cx="80" cy="106" rx="7" ry="4.5" fill="#2BB3A3"/>
+  <ellipse cx="60" cy="106" rx="1.5" ry="4" fill="#16181D"/>
+  <ellipse cx="80" cy="106" rx="1.5" ry="4" fill="#16181D"/>
+</svg>

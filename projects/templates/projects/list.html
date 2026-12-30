@@ -1,31 +1,46 @@
 {% extends "base.html" %}
-{% block title %}Projects - hoardware{% endblock %}
+{% load static %}
+{% block title %}Projects{% endblock %}
 {% block content %}
-<div class="flex flex-wrap items-center justify-between gap-4">
-  <h1 class="text-2xl font-semibold">Projects</h1>
-  <a href="{% url 'projects:create' %}" class="inline-block min-h-6 rounded bg-teal-700 px-4 py-2 text-white focus:outline focus:outline-2 focus:outline-offset-2" data-testid="project-new">New project</a>
+<div class="hw-pagehead">
+  <h1 class="hw-title">Projects</h1>
+  <a href="{% url 'projects:create' %}" class="hw-btn hw-btn-primary" data-testid="project-new">New project</a>
 </div>
-<nav aria-label="Filter by status" class="mt-4 flex flex-wrap gap-2">
-  <a href="{% url 'projects:list' %}" class="inline-block min-h-6 px-3 py-1 underline focus:outline focus:outline-2" {% if not status %}aria-current="true"{% endif %} data-testid="filter-all">All</a>
+<nav aria-label="Filter by status" class="hw-segments mb-6">
+  <a href="{% url 'projects:list' %}" {% if not status %}aria-current="true"{% endif %} data-testid="filter-all">All</a>
   {% for value, label in statuses.choices %}
-  <a href="{% url 'projects:list' %}?status={{ value }}" class="inline-block min-h-6 px-3 py-1 underline focus:outline focus:outline-2" {% if status == value %}aria-current="true"{% endif %} data-testid="filter-{{ value }}">{{ label }}</a>
+  <a href="{% url 'projects:list' %}?status={{ value }}" {% if status == value %}aria-current="true"{% endif %} data-testid="filter-{{ value }}">{{ label }}</a>
   {% endfor %}
 </nav>
-{% if projects %}
-<table class="mt-4 w-full text-left" data-testid="project-list">
-  <caption class="sr-only">Projects</caption>
-  <thead><tr><th scope="col" class="py-2">Name</th><th scope="col">Status</th><th scope="col">Created</th></tr></thead>
-  <tbody>
-  {% for project in projects %}
-  <tr data-testid="project-row">
-    <th scope="row" class="py-2 font-normal"><a href="{% url 'projects:detail' project.pk %}" class="underline focus:outline focus:outline-2">{{ project.name }}</a></th>
-    <td data-testid="project-status">{% include "projects/_status_badge.html" with status=project.status label=project.get_status_display %}</td>
-    <td>{{ project.created_at|date:"Y-m-d" }}</td>
-  </tr>
+{% if cards %}
+<div class="grid gap-6" data-testid="project-list">
+  {% for card in cards %}
+  <section class="hw-panel" aria-labelledby="project-{{ card.project.pk }}" data-testid="project-row">
+    <div class="hw-panel-head">
+      <h2 class="hw-holder" id="project-{{ card.project.pk }}"><a href="{% url 'projects:detail' card.project.pk %}" class="hw-rowlink">{{ card.project.name }}</a></h2>
+      <span data-testid="project-status">{% include "projects/_status_badge.html" with status=card.project.status label=card.project.get_status_display %}</span>
+    </div>
+    <div class="hw-panel-body grid gap-3">
+      {% if card.project.description %}<p class="whitespace-pre-line">{{ card.project.description }}</p>{% endif %}
+      {% if card.summary %}
+      {% include "projects/_readiness.html" with summary=card.summary %}
+      {% else %}
+      <p>{{ card.lines }} line{{ card.lines|pluralize }}</p>
+      {% endif %}
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <p class="hw-muted hw-small">Created {{ card.project.created_at|date:"Y-m-d" }}</p>
+        <a href="{% url 'projects:detail' card.project.pk %}" class="hw-btn">Open parts list<span class="hw-sr"> for {{ card.project.name }}</span><svg class="hw-icon" aria-hidden="true"><use href="#i-chevron-right"/></svg></a>
+      </div>
+    </div>
+  </section>
   {% endfor %}
-  </tbody>
-</table>
+</div>
 {% else %}
-<p class="mt-4" data-testid="project-empty">No projects yet.</p>
+<div class="hw-panel">
+  <div class="hw-empty">
+    <img src="{% static 'img/empty-drawer.svg' %}" alt="" class="w-28">
+    <p class="hw-heading" data-testid="project-empty">No projects yet.</p>
+  </div>
+</div>
 {% endif %}
 {% endblock %}

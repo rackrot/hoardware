@@ -1,9 +1,9 @@
-from django.db.models import F
+from django.db.models import F, QuerySet
 from django.http import HttpRequest, HttpResponse
 from django.shortcuts import render
 
 from audit.models import AuditEvent
-from inventory.models import Location, PartType
+from inventory.models import PartType
 from inventory.units import format_quantity
 from projects.models import Project, ProjectLine
 
@@ -12,15 +12,20 @@ ATTENTION_LIMIT = 10
 RECENT_EVENTS = 10
 
 
+def _low_parts() -> QuerySet[PartType]:
+    """Parts with on_hand - reserved < min_stock; no minimum, never flagged."""
+    return PartType.objects.filter(min_stock__gt=F("on_hand") - F("reserved"))
+
+
 def low_stock_parts() -> list[dict]:
-    """Parts with on_hand < min_stock (PLAN 2.x flag); no minimum, never flagged."""
-    parts = PartType.objects.filter(on_hand__lt=F("min_stock")).order_by(
-        F("on_hand") - F("min_stock"), "name", "id"
+    """The low parts for the dashboard table, largest gap first."""
+    parts = _low_parts().order_by(
+        F("on_hand") - F("reserved") - F("min_stock"), "name", "id"
     )[:LOW_STOCK_LIMIT]
     return [
         {
             "part": p,
-            "available": format_quantity(p.on_hand, p.unit),
+            "available": format_quantity(p.on_hand - p.reserved, p.unit),
             "min_stock": format_quantity(p.min_stock, p.unit),
         }
         for p in parts
@@ -56,19 +61,19 @@ def projects_needing_attention() -> list[dict]:
 def home(request: HttpRequest) -> HttpResponse:
     attention = projects_needing_attention()
     part_count = PartType.objects.count()
-    location_count = Location.objects.count()
-    project_count = Project.objects.count()
     return render(
         request,
         "core/home.html",
         {
             "low_stock": low_stock_parts(),
+            "low_count": _low_parts().count(),
             "attention": attention[:ATTENTION_LIMIT],
             "attention_total": len(attention),
+            "open_project_count": Project.objects.filter(
+                status__in=[Project.Status.ACTIVE, Project.Status.PLANNED]
+            ).count(),
             "events": list(AuditEvent.objects.order_by("-at", "-id")[:RECENT_EVENTS]),
             "part_count": part_count,
-            "location_count": location_count,
-            "project_count": project_count,
-            "workshop_empty": not (part_count or project_count),
+            "workshop_empty": not (part_count or Project.objects.exists()),
         },
     )

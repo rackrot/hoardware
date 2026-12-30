@@ -1,3 +1,5 @@
+import re
+
 import pytest
 from django.db import OperationalError
 from django.test import Client
@@ -10,6 +12,7 @@ from inventory.tests.factories import (
     make_category,
     make_location,
     make_part,
+    make_photo,
     make_stock,
 )
 from projects.services import projects as project_service
@@ -124,12 +127,31 @@ def test_list_ignores_garbage_filter_values(client_logged_in: Client) -> None:
 
 
 @pytest.mark.django_db
-def test_list_rows_carry_literal_thumbnail_path(client_logged_in: Client) -> None:
-    part = make_part()
+def test_list_rows_show_the_photo_or_the_part_mark(client_logged_in: Client) -> None:
+    pictured = make_part(name="Pictured")
+    make_photo(pictured, is_primary=True)
+    bare = make_part(name="Bare", mark="bolt")
 
-    response = client_logged_in.get(reverse("inventory:catalog_list"))
+    page = client_logged_in.get(reverse("inventory:catalog_list")).content.decode()
 
-    assert f'src="/photos/part/{part.pk}/thumb/"'.encode() in response.content
+    assert f'src="/photos/part/{pictured.pk}/thumb/"' in page
+    assert f'src="/photos/part/{bare.pk}/thumb/"' not in page
+    assert 'href="#i-part-bolt"' in page
+
+
+@pytest.mark.django_db
+def test_list_search_matches_code_and_place_and_rows_show_the_place(
+    client_logged_in: Client,
+) -> None:
+    garage = make_location("Garage")
+    in_garage, elsewhere = make_part(name="Saw"), make_part(name="Drill")
+    make_stock(in_garage, make_location("Bin A2", parent=garage), 3)
+    make_stock(elsewhere, make_location("Attic"), 1)
+
+    assert listed(client_logged_in, q="garage") == {"Saw"}
+    assert listed(client_logged_in, q=elsewhere.code.lower()) == {"Drill"}
+    page = client_logged_in.get(reverse("inventory:catalog_list")).content.decode()
+    assert "Garage &gt; Bin A2" in page
 
 
 # --- detail ----------------------------------------------------------------
@@ -301,10 +323,138 @@ def test_notes_too_long_for_a_csv_cell_are_refused(client_logged_in: Client) -> 
 # --- stock forms -------------------------------------------------------------
 
 
+@pytest.mark.django_db
+def test_quick_use_takes_from_the_chosen_row(client_logged_in: Client) -> None:
+    part = make_part()
+    shelf = stock.receive(part, make_location("Shelf"), 5)
+    box = stock.receive(part, make_location("Box"), 2)
+    url = reverse("inventory:part_detail", args=[part.pk])
+    assert client_logged_in.get(url).context["selected"] == box  # smallest
+
+    response = post_stock(
+        client_logged_in,
+        "quick",
+        part,
+        {"quick-item": shelf.pk, "quick-do": "use-step"},
+    )
+
+    shelf.refresh_from_db()
+    box.refresh_from_db()
+    assert (shelf.quantity, box.quantity) == (4, 2)
+    assert response.context["notice"] == f"Used 1 pcs of {part.name} from Shelf."
+    assert response.context["selected"] == shelf
+    assert response.context["moved"] == {
+        "on_hand": "hw-down",
+        "available": "hw-down",
+        shelf.pk: "hw-down",
+    }
+    assert client_logged_in.get(url).context["moved"] == {}
+
+
+@pytest.mark.django_db
+def test_quick_use_of_reserved_stock_is_refused_on_the_page(
+    client_logged_in: Client,
+) -> None:
+    part = stocked_part(2)
+    item = part.stock_items.get()
+    reservations.reserve(project_service.create_project("Amp", [(part, 2)]))
+
+    response = post_stock(
+        client_logged_in,
+        "quick",
+        part,
+        {"quick-item": item.pk, "quick-do": "use-step"},
+    )
+
+    assert response.status_code == 422
+    assert b"reserved by Amp" in response.content
+    item.refresh_from_db()
+    assert item.quantity == 2
+
+
+@pytest.mark.django_db
+def test_quick_use_of_another_parts_row_says_why(client_logged_in: Client) -> None:
+    part = stocked_part(2)
+    other = stocked_part(3).stock_items.get()
+
+    response = post_stock(
+        client_logged_in,
+        "quick",
+        part,
+        {"quick-item": other.pk, "quick-do": "use-step"},
+    )
+
+    assert response.status_code == 422
+    assert b'data-testid="error-quick-item"' in response.content
+    other.refresh_from_db()
+    assert other.quantity == 3
+
+
+@pytest.mark.django_db
+def test_detail_bins_mark_the_open_one_and_an_empty_sibling(
+    client_logged_in: Client,
+) -> None:
+    cabinet = make_location("Cabinet")
+    open_bin = make_location("A1", cabinet)
+    make_location("A2", cabinet)
+    part = make_part(category=make_category("Fasteners"))
+    stock.receive(part, open_bin, 1)
+
+    response = client_logged_in.get(reverse("inventory:part_detail", args=[part.pk]))
+
+    bins = response.context["bins"]
+    assert [(b["name"], b["category"], b["open"]) for b in bins] == [
+        ("A1", "Fasteners", True),
+        ("A2", "Empty", False),
+    ]
+    assert response.content.count(b'aria-current="true"') == 1
+
+
 def post_stock(client: Client, name: str, part: PartType, data: dict):
     return client.post(
         reverse(f"inventory:part_stock_{name}", args=[part.pk]), data, headers=HX
     )
+
+
+def quick_use(client: Client, part: PartType):
+    item = part.stock_items.get()
+    return post_stock(
+        client, "quick", part, {"quick-item": item.pk, "quick-do": "use-step"}
+    )
+
+
+@pytest.mark.django_db
+def test_undo_from_the_toast_reverts_only_that_write(client_logged_in: Client) -> None:
+    part = stocked_part(5)
+    quick_use(client_logged_in, part)
+    second = quick_use(client_logged_in, part)
+    undo_url = reverse("audit:undo", args=[second.context["event_id"]])
+    assert f'hx-post="{undo_url}"'.encode() in second.content
+
+    response = client_logged_in.post(undo_url, headers=HX)
+
+    assert response.headers["HX-Refresh"] == "true"
+    assert part.stock_items.get().quantity == 4
+
+    again = client_logged_in.post(undo_url, headers=HX)
+
+    assert again.status_code == 409
+    detail = reverse("audit:detail", args=[second.context["event_id"]])
+    assert f'href="{detail}"'.encode() in again.content
+
+
+@pytest.mark.django_db
+def test_a_write_that_changed_nothing_offers_no_undo(client_logged_in: Client) -> None:
+    part = stocked_part(5)
+    item = part.stock_items.get()
+
+    response = post_stock(
+        client_logged_in, "set", part, {"set-item": item.pk, "set-quantity": "5"}
+    )
+
+    assert response.context["notice"]
+    assert response.context["event_id"] is None
+    assert b"/undo/" not in response.content
 
 
 @pytest.mark.django_db
@@ -780,3 +930,24 @@ def test_categories_are_listed_by_name_ignoring_case(client_logged_in: Client) -
 
     names = [c.name for c in response.context["categories"]]
     assert names == ["bolts", "Cables", "sensors"]
+
+
+def test_use_buttons_are_disabled_when_everything_is_reserved(
+    client_logged_in: Client,
+) -> None:
+    part = stocked_part(5)
+
+    def disabled() -> set[str]:
+        page = client_logged_in.get(
+            reverse("inventory:part_detail", args=[part.pk])
+        ).content.decode()
+        return {
+            testid
+            for testid in ("quick-use", "quick-use-amount", "quick-add")
+            if re.search(rf'data-testid="{testid}"[^>]*\sdisabled[\s>]', page)
+        }
+
+    assert disabled() == set()
+    project = project_service.create_project("Holder", [(part, 5)])
+    reservations.reserve(project)
+    assert disabled() == {"quick-use", "quick-use-amount"}

@@ -38,8 +38,9 @@ def test_create_read_only_token_show_once_and_revoke(
         .get_by_role("row")
         .filter(has_text="ci-reader")
     )
-    row.get_by_role("button").click()
-    expect(row.get_by_role("button")).to_have_count(0)
+    row.get_by_role("link").click()
+    page.get_by_test_id("revoke-confirm").click()
+    expect(row.get_by_role("link")).to_have_count(0)
     token.refresh_from_db()
     assert token.revoked_at is not None
     assert tokens.verify(secret) is None

@@ -1,55 +1,61 @@
 {% extends "base.html" %}
-{% block title %}{{ project.name }} - hoardware{% endblock %}
+{% block title %}{{ project.name }}{% endblock %}
 {% block content %}
-<div class="flex flex-wrap items-start justify-between gap-4">
+<div class="hw-pagehead">
   <div>
-    <h1 class="text-2xl font-semibold" data-testid="project-name">{{ project.name }}</h1>
+    <h1 class="hw-title" data-testid="project-name">{{ project.name }}</h1>
     <p data-testid="project-status">{% include "projects/_status_badge.html" with status=project.status label=project.get_status_display %}</p>
-    {% if project.description %}<p class="mt-2 whitespace-pre-line">{{ project.description }}</p>{% endif %}
+    {% if project.description %}<p class="hw-muted mt-2 whitespace-pre-line">{{ project.description }}</p>{% endif %}
   </div>
-  <div class="flex flex-wrap gap-2">
-    <a href="{% url 'projects:edit' project.pk %}" class="inline-block min-h-6 px-3 py-2 underline focus:outline focus:outline-2" data-testid="project-edit">Edit details</a>
-    <a href="/shopping/?project={{ project.pk }}" class="inline-block min-h-6 px-3 py-2 underline focus:outline focus:outline-2" data-testid="project-shopping">Shopping list for this project</a>
+  <div class="hw-actions">
+    <a href="{% url 'projects:edit' project.pk %}" class="hw-btn" data-testid="project-edit">Edit details</a>
+    <a href="/shopping/?project={{ project.pk }}" class="hw-btn" data-testid="project-shopping">Shopping list for this project</a>
   </div>
 </div>
 
 {% if editable %}
-<section aria-labelledby="lifecycle-h" class="mt-4">
-  <h2 id="lifecycle-h" class="font-semibold">Lifecycle</h2>
-  <div class="mt-2 flex flex-wrap gap-2">
+<section aria-labelledby="lifecycle-h" class="mb-6 grid gap-2">
+  <h2 id="lifecycle-h" class="hw-heading">Lifecycle</h2>
+  <div class="hw-actions">
     {% if project.status == "active" %}
-    <form method="post" action="{% url 'projects:status' project.pk 'planned' %}">{% csrf_token %}<button type="submit" class="min-h-6 border px-3 py-2 focus:outline focus:outline-2" data-testid="status-planned">Back to planned</button></form>
+    <form method="post" action="{% url 'projects:status' project.pk 'planned' %}">{% csrf_token %}<button type="submit" class="hw-btn" data-testid="status-planned">Back to planned</button></form>
     {% else %}
-    <form method="post" action="{% url 'projects:status' project.pk 'active' %}">{% csrf_token %}<button type="submit" class="min-h-6 border px-3 py-2 focus:outline focus:outline-2" data-testid="status-active">Start (active)</button></form>
+    <form method="post" action="{% url 'projects:status' project.pk 'active' %}">{% csrf_token %}<button type="submit" class="hw-btn" data-testid="status-active">Start (active)</button></form>
     {% endif %}
-    <a href="{% url 'projects:status' project.pk 'done' %}" class="inline-block min-h-6 border px-3 py-2 focus:outline focus:outline-2" data-testid="status-done">Mark as done...</a>
-    <a href="{% url 'projects:status' project.pk 'cancelled' %}" class="inline-block min-h-6 border px-3 py-2 focus:outline focus:outline-2" data-testid="status-cancelled">Cancel project...</a>
+    <a href="{% url 'projects:status' project.pk 'done' %}" class="hw-btn" data-testid="status-done">Mark as done...</a>
+    <a href="{% url 'projects:status' project.pk 'cancelled' %}" class="hw-btn" data-testid="status-cancelled">Cancel project...</a>
   </div>
 </section>
 {% endif %}
 
 <div id="notice" role="status" aria-live="polite" data-testid="notice"></div>
-<div id="bom" hx-on::after-swap="document.getElementById('bom-h')?.focus()">
+<div id="bom" hx-on::after-swap="if (document.activeElement === document.body) document.getElementById('bom-h')?.focus()">
 {% include "projects/_bom.html" %}
 </div>
   {% if editable %}
-  <form method="post" action="{% url 'projects:line_set' project.pk %}" hx-post="{% url 'projects:line_set' project.pk %}" hx-target="#bom" hx-swap="innerHTML" class="mt-4 flex flex-wrap items-end gap-2" data-testid="line-add-form">{% csrf_token %}
-    <div>
-      <label for="part-search" class="block">Find a part</label>
-      <input id="part-search" type="search" autocomplete="off" name="q" class="min-h-6 border px-2 focus:outline focus:outline-2"
-             hx-get="{% url 'projects:part_search' %}" hx-trigger="input changed delay:300ms" hx-target="#part-select" hx-swap="innerHTML">
-    </div>
-    <div>
-      <label for="part-select" class="block">Part</label>
-      <select id="part-select" name="part" required class="min-h-6 border px-2 focus:outline focus:outline-2"
-              hx-get="{% url 'projects:part_search' %}" hx-trigger="load" hx-target="this" hx-swap="innerHTML"></select>
-    </div>
-    <div>
-      <label for="add-qty" class="block">Quantity</label>
-      <input id="add-qty" name="quantity" required inputmode="decimal" size="6" class="min-h-6 border px-2 focus:outline focus:outline-2">
-    </div>
-    <button type="submit" class="min-h-6 border px-3 py-2 focus:outline focus:outline-2" data-testid="line-add">Add or update line</button>
-  </form>
+  <section class="hw-panel mt-6" aria-labelledby="add-h">
+    <div class="hw-panel-head"><h2 class="hw-holder" id="add-h">Add a part</h2></div>
+    <form method="post" action="{% url 'projects:line_set' project.pk %}" hx-post="{% url 'projects:line_set' project.pk %}" hx-target="#bom" hx-swap="innerHTML" hx-sync="this:drop" class="hw-filters" data-testid="line-add-form">{% csrf_token %}
+      <div class="hw-field">
+        <label for="part-search" class="hw-label">Find a part</label>
+        <input id="part-search" type="search" autocomplete="off" name="q" class="hw-input"
+               hx-get="{% url 'projects:part_search' %}" hx-trigger="input changed delay:300ms" hx-target="#part-select" hx-swap="innerHTML" hx-indicator="#part-wait">
+      </div>
+      <div class="hw-field">
+        <label for="part-select" class="hw-label">Part</label>
+        <div id="part-wait" class="hw-wait">
+          <select id="part-select" name="part" required class="hw-input"
+                  hx-get="{% url 'projects:part_search' %}" hx-trigger="load" hx-target="this" hx-swap="innerHTML" hx-indicator="#part-wait"></select>
+          <div class="hw-loading hw-panel grid-cols-1" aria-hidden="true"><div class="hw-skeleton m-3"></div></div>
+        </div>
+      </div>
+      <div class="hw-field">
+        <label for="add-qty" class="hw-label">Quantity</label>
+        <input id="add-qty" name="quantity" required inputmode="decimal" class="hw-input">
+      </div>
+      <button type="submit" class="hw-btn hw-btn-wait" data-testid="line-add"><span>Add or update line</span>{% include "core/_saving.html" %}</button>
+    </form>
+  </section>
   {% endif %}
 
 {% endblock %}

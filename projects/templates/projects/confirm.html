@@ -1,32 +1,38 @@
 {% extends "base.html" %}
-{% block title %}Confirm - {{ project.name }} - hoardware{% endblock %}
+{% load amounts %}
+{% block title %}Confirm - {{ project.name }}{% endblock %}
 {% block content %}
-<h1 class="text-2xl font-semibold">{% if new_status == "done" %}Mark {{ project.name }} as done?{% else %}Cancel {{ project.name }}?{% endif %}</h1>
-<div role="status" aria-live="polite" data-testid="confirm-notice">
+<div class="hw-pagehead"><h1 class="hw-title">{% if new_status == "done" %}Mark {{ project.name }} as done?{% else %}Cancel {{ project.name }}?{% endif %}</h1></div>
+<div role="status" aria-live="polite" data-testid="confirm-notice" class="grid gap-3">
 {% if new_status == "done" %}
-  <p class="mt-2">Done takes the reserved stock out of inventory for good.</p>
+  <p>Done takes the reserved stock out of inventory for good.</p>
   {% if shortfalls %}
-  <p class="mt-2 font-medium" data-testid="shortfall-heading">{% if blocked %}The project is unchanged: not enough stock to finish.{% else %}Not enough stock for every line.{% endif %}</p>
-  <ul class="mt-2 list-disc pl-6" data-testid="shortfalls">
-    {% for part, missing in shortfalls %}<li data-testid="shortfall-item">{{ part.name }}: short by {{ missing }} {{ part.unit }}</li>{% endfor %}
-  </ul>
+  <div class="hw-notice" data-status="short">
+    <svg class="hw-icon" aria-hidden="true"><use href="#i-package-minus"/></svg>
+    <div>
+      <p class="font-medium" data-testid="shortfall-heading">{% if blocked %}The project is unchanged: not enough stock to finish.{% else %}Not enough stock for every line.{% endif %}</p>
+      <ul class="list-disc pl-6" data-testid="shortfalls">
+        {% for part, missing in shortfalls %}<li data-testid="shortfall-item">{{ part.name|nbsp_units }}: short by {{ missing }} {{ part.unit_label }}</li>{% endfor %}
+      </ul>
+    </div>
+  </div>
   {% endif %}
 {% else %}
-  <p class="mt-2">Cancelling releases every hold and cannot be undone.</p>
+  <p>Cancelling releases every hold and cannot be undone.</p>
 {% endif %}
 </div>
-<div class="mt-4 flex flex-wrap gap-4">
+<div class="hw-actions mt-6">
   <form method="post" action="{% url 'projects:status' project.pk new_status %}">
     {% csrf_token %}
-    <button type="submit" class="min-h-6 rounded bg-teal-700 px-4 py-2 text-white focus:outline focus:outline-2 focus:outline-offset-2" data-testid="confirm-submit">{% if new_status == "done" %}{% if blocked %}Try again in full{% else %}Mark as done{% endif %}{% else %}Cancel project{% endif %}</button>
+    <button type="submit" class="hw-btn {% if new_status == "done" %}hw-btn-primary{% else %}hw-btn-danger{% endif %}" data-testid="confirm-submit">{% if new_status == "done" %}{% if blocked %}Try again in full{% else %}Mark as done{% endif %}{% else %}Cancel project{% endif %}</button>
   </form>
   {% if shortfalls %}
   <form method="post" action="{% url 'projects:status' project.pk new_status %}">
     {% csrf_token %}
     <input type="hidden" name="allow_partial" value="1">
-    <button type="submit" class="min-h-6 rounded border px-4 py-2 focus:outline focus:outline-2 focus:outline-offset-2" data-testid="allow-partial">Consume what is available</button>
+    <button type="submit" class="hw-btn" data-testid="allow-partial">Consume what is available</button>
   </form>
   {% endif %}
-  <a href="{% url 'projects:detail' project.pk %}" class="inline-block min-h-6 px-4 py-2 underline focus:outline focus:outline-2" data-testid="confirm-back">Back to project</a>
+  <a href="{% url 'projects:detail' project.pk %}" class="hw-btn" data-testid="confirm-back">Back to project</a>
 </div>
 {% endblock %}

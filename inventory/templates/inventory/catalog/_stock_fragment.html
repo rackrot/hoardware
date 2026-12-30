@@ -1,2 +1,3 @@
 <div id="stock-status" hx-swap-oob="innerHTML">{% include "inventory/catalog/_stock_message.html" %}</div>
+{% if notice %}<div id="toast" hx-swap-oob="innerHTML">{% include "audit/_toast.html" with text=notice testid="stock-notice" %}</div>{% endif %}
 {% include "inventory/catalog/_stock_section.html" %}

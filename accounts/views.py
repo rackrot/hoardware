@@ -4,7 +4,7 @@ from django import forms
 from django.contrib.auth.decorators import login_required
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_http_methods
 
 from accounts import tokens
 from accounts.models import ApiToken
@@ -59,8 +59,13 @@ def token_list(request):
 
 
 @login_required
-@require_POST
+@require_http_methods(["GET", "POST"])
 def token_revoke(request, pk):
+    """Revoking cannot be undone, so GET asks for confirmation and POST revokes."""
     token = get_object_or_404(ApiToken, pk=pk, user=request.user)
+    if request.method == "GET":
+        if token.revoked_at:
+            return redirect("accounts:tokens")
+        return render(request, "accounts/token_revoke.html", {"token": token})
     tokens.revoke(token)
     return redirect("accounts:tokens")

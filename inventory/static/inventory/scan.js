@@ -28,9 +28,8 @@
   var status = document.getElementById("scan-status");
   var form = document.getElementById("manual-form");
   var input = document.getElementById("manual-code");
-  var section = document.getElementById("camera-section");
-  var startBtn = document.getElementById("start-camera");
-  var stopBtn = document.getElementById("stop-camera");
+  var error = document.getElementById("code-error");
+  var toggle = document.getElementById("camera-toggle");
   var video = document.getElementById("preview");
   var stream = null;
   var timer = null;
@@ -38,6 +37,14 @@
 
   function say(message) {
     status.textContent = message;
+  }
+
+  // One button: "idle", "starting" (spinner, presses ignored) or "on".
+  function showToggle(state) {
+    toggle.querySelectorAll("[data-state]").forEach(function (el) {
+      el.hidden = el.getAttribute("data-state") !== state;
+    });
+    toggle.setAttribute("aria-busy", String(state === "starting"));
   }
 
   function go(code) {
@@ -49,8 +56,13 @@
   form.addEventListener("submit", function (event) {
     event.preventDefault();
     var code = parseScan(input.value);
-    if (code) go(code);
-    else say("That is not a Hoardware label code.");
+    if (code) return go(code);
+    error.querySelector("span").textContent = input.value.trim()
+      ? "That is not a Hoardware code. Codes have 9 letters and numbers and start with P, L or I."
+      : "Enter the code printed on the label.";
+    error.hidden = false;
+    input.setAttribute("aria-invalid", "true");
+    input.focus();
   });
 
   function stopCamera() {
@@ -61,8 +73,7 @@
     stream = null;
     video.srcObject = null;
     video.hidden = true;
-    stopBtn.hidden = true;
-    startBtn.hidden = false;
+    showToggle("idle");
   }
 
   if (!("BarcodeDetector" in window) || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
@@ -70,7 +81,7 @@
     return;
   }
 
-  section.hidden = false;
+  toggle.hidden = false;
   var detector = new window.BarcodeDetector({ formats: ["qr_code"] });
 
   function tick() {
@@ -88,8 +99,14 @@
   }
 
   // Camera is requested only here, on a user click.
-  startBtn.addEventListener("click", function () {
-    say("Starting camera...");
+  toggle.addEventListener("click", function () {
+    if (toggle.getAttribute("aria-busy") === "true") return;
+    if (stream) {
+      stopCamera();
+      say("Camera stopped.");
+      return;
+    }
+    showToggle("starting");
     var mine = ++generation;
     navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false })
       .then(function (s) {
@@ -100,27 +117,19 @@
         stream = s;
         video.srcObject = s;
         video.hidden = false;
-        startBtn.hidden = true;
-        stopBtn.hidden = false;
-        stopBtn.focus();
         return video.play();
       })
       .then(function () {
         if (mine !== generation) return;
+        showToggle("on");
         say("Point the camera at a label.");
         tick();
       })
       .catch(function () {
         if (mine !== generation) return;
         stopCamera();
-        say("Could not use the camera. Type the code instead.");
+        say("The camera did not start. Allow camera access, or type the code below.");
       });
-  });
-
-  stopBtn.addEventListener("click", function () {
-    stopCamera();
-    say("Camera stopped.");
-    startBtn.focus();
   });
 
   window.addEventListener("pagehide", stopCamera);

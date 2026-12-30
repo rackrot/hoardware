@@ -9,6 +9,7 @@ from django.db import transaction
 
 from audit.recorder import AuditAction, audit_action
 from inventory.models import PartType
+from inventory.units import format_amount
 from projects.models import Project, ProjectLine
 from projects.services.projects import (
     ProjectError,
@@ -42,6 +43,17 @@ def _target_lines(
     return found
 
 
+def summarise(verb: str, project: Project, moved: dict[int, int]) -> str:
+    """The activity sentence for `{part_id: amount}` reserved or released."""
+    if len(moved) == 1:
+        ((part_id, amount),) = moved.items()
+        part = PartType.objects.get(pk=part_id)
+        what = f"{format_amount(amount, part.unit)} of {part.name}"
+    else:
+        what = f"{len(moved)} parts"
+    return f"{verb} {what} for {project.name}"
+
+
 def reserve(
     project: Project, part: PartType | None = None, quantity: int | None = None
 ) -> dict[int, int]:
@@ -70,7 +82,7 @@ def reserve(
             if amount > 0:
                 hold(a, line, amount)
                 held[line.part_type_id] = amount
-        a.summary = f"Reserved stock for {project.name}"
+        a.summary = summarise("Reserved", project, held)
         return held
 
 
@@ -94,5 +106,5 @@ def release(
             if amount > 0:
                 release_hold(a, line, amount)
                 released[line.part_type_id] = amount
-        a.summary = f"Released stock for {project.name}"
+        a.summary = summarise("Released", project, released)
         return released

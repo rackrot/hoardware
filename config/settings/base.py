@@ -48,6 +48,9 @@ MIDDLEWARE = [
 
 ROOT_URLCONF = "config.urls"
 
+# No trailing colon on any form label.
+FORM_RENDERER = "core.forms.FormRenderer"
+
 TEMPLATES = [
     {
         "BACKEND": "django.template.backends.django.DjangoTemplates",

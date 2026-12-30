@@ -1,13 +1,17 @@
 {% extends "base.html" %}
-{% block title %}Edit {{ defn.label }} - hoardware{% endblock %}
+{% block title %}Edit {{ defn.label }}{% endblock %}
 {% block content %}
-<p><a class="underline" href="{% url 'inventory:category_detail' defn.category_id %}">Back to {{ defn.category.name }}</a></p>
-<h1 class="text-2xl font-bold">Edit attribute {{ defn.label }}</h1>
-<p class="text-stone-700">Key: <span class="font-mono">{{ defn.key }}</span></p>
-<form method="post" class="mt-4 max-w-xl" data-testid="attribute-form" novalidate>
+<p><a href="{% url 'inventory:category_detail' defn.category_id %}">Back to {{ defn.category.name }}</a></p>
+<div class="hw-pagehead">
+  <div>
+    <h1 class="hw-title">Edit attribute {{ defn.label }}</h1>
+    <p class="hw-muted">Key: <span class="hw-data">{{ defn.key }}</span></p>
+  </div>
+</div>
+<form method="post" class="hw-form" data-testid="attribute-form" novalidate>
   {% csrf_token %}
   {% include "inventory/catalog/_form_errors.html" %}
   {% for field in form %}{% include "inventory/catalog/_field.html" %}{% endfor %}
-  {% include "inventory/catalog/_submit.html" with testid="attribute-save" label="Save attribute" %}
+  {% include "inventory/catalog/_submit.html" with testid="attribute-save" label="Save attribute" primary=True %}
 </form>
 {% endblock %}

@@ -1,0 +1,200 @@
+/* Hoardware tokens.
+   Two sets of names, one set of values. The first block uses Open Design's shared names and holds
+   the values. The second block is Hoardware's own names: most point at the first, the rest (cabinet,
+   status tints, control heights) have no shared equivalent.
+   Colours use light-dark(), so one declaration holds both themes and follows color-scheme.
+   Force a theme on any element with data-theme="light" or data-theme="dark". */
+
+@font-face {
+  font-family: "Barlow Condensed";
+  src: url("../fonts/barlow-condensed-latin-500-normal.woff2") format("woff2");
+  font-weight: 500;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Barlow Condensed";
+  src: url("../fonts/barlow-condensed-latin-600-normal.woff2") format("woff2");
+  font-weight: 600;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Barlow Condensed";
+  src: url("../fonts/barlow-condensed-latin-700-normal.woff2") format("woff2");
+  font-weight: 700;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: light dark;
+
+  /* Steel: page, panels and text */
+  --bg: light-dark(#d5dada, #121516);
+  --surface: light-dark(#f0f2f2, #1d2223);
+  --surface-warm: light-dark(#e2e6e6, #272d2f);
+  --fg: light-dark(#161a1b, #e6eaea);
+  --fg-2: var(--fg);
+  --muted: light-dark(#454d4f, #a9b2b3);
+  --meta: var(--muted);
+  --border: light-dark(#5c6567, #7c888a);
+  --border-soft: light-dark(#b3baba, #374042);
+
+  /* Enamel teal: the one main action. Amber is not the accent, see --hw-cabinet */
+  --accent: light-dark(#006b65, #46b8ae);
+  --accent-on: light-dark(#f7fcfb, #0a1918);
+  --accent-hover: light-dark(#00544f, #63ccc2);
+  --accent-active: var(--accent-hover);
+
+  /* Status text and icons: always with an icon and a word */
+  --success: light-dark(#1b5e32, #7cd591);
+  --warn: light-dark(#704100, #f0ba59);
+  --danger: light-dark(#a00a1c, #ff9a98);
+
+  /* Type */
+  --font-display: "Barlow Condensed", "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  --font-body: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --text-xs: 0.875rem;
+  --text-sm: 0.875rem;
+  --text-base: 1rem;
+  --text-lg: 1.125rem;
+  --text-xl: 1.5rem;
+  --text-2xl: 1.75rem;
+  --text-3xl: 2.25rem;
+  --text-4xl: 2.75rem;
+  --leading-body: 1.5;
+  --leading-tight: 1.05;
+  --tracking-display: 0.01em;
+
+  /* Space, 4px base */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.25rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+  --space-12: 3rem;
+  --section-y-desktop: 3rem;
+  --section-y-tablet: 2rem;
+  --section-y-phone: 1.5rem;
+
+  /* Shape. Shadow only on things that float: undo messages and dialogs */
+  --radius-sm: 3px;
+  --radius-md: 4px;
+  --radius-lg: 4px;
+  --radius-pill: 9999px;
+  --elev-flat: none;
+  --elev-ring: 0 0 0 1px var(--border);
+  --elev-raised: 0 6px 20px rgb(0 0 0 / 0.35);
+  --focus-ring: 0 0 0 2px light-dark(#0a4fa3, #66c2ff);
+
+  /* Motion */
+  --motion-fast: 240ms;
+  --motion-base: 360ms;
+  --ease-standard: cubic-bezier(0.4, 0, 0.2, 1);
+
+  /* Layout */
+  --container-max: 80rem;
+  --container-gutter-desktop: 2rem;
+  --container-gutter-tablet: 1rem;
+  --container-gutter-phone: 1rem;
+}
+
+:root {
+  /* Steel */
+  --hw-bg: var(--bg);
+  --hw-surface: var(--surface);
+  --hw-raised: var(--surface-warm);
+  --hw-well: light-dark(#c6cccc, #0b0d0e);
+  --hw-card: light-dark(#fbfcfc, #30383a);
+  --hw-fg: var(--fg);
+  --hw-muted: var(--muted);
+  --hw-border: var(--border-soft);
+  --hw-edge: var(--border);
+
+  /* Cabinet: navigation, bins and the current selection */
+  --hw-cabinet: light-dark(#e8b04b, #181c1d);
+  --hw-cabinet-edge: light-dark(#7d5410, #7c888a);
+  --hw-drawer: light-dark(#f6d48a, #272d2f);
+  --hw-on-drawer: light-dark(#16181d, #e6eaea);
+  --hw-open: light-dark(#16181d, #e8b04b);
+  --hw-on-open: light-dark(#f6d48a, #16181d);
+  --hw-brand-text: light-dark(#724c0e, #ebbc63);
+
+  /* Enamel: the one main action, and links */
+  --hw-action: var(--accent);
+  --hw-action-hover: var(--accent-hover);
+  --hw-action-edge: light-dark(#003f3b, #1f7f77);
+  --hw-on-action: var(--accent-on);
+  --hw-link: light-dark(#005c57, #6ad3ca);
+  --hw-focus: light-dark(#0a4fa3, #66c2ff);
+
+  /* Status */
+  --hw-ok: var(--success);
+  --hw-ok-bg: light-dark(#cde5d4, #17321f);
+  --hw-warn: var(--warn);
+  --hw-warn-bg: light-dark(#f5ddab, #3a2a0c);
+  --hw-short: light-dark(#8f2c0d, #ff9e7a);
+  --hw-short-bg: light-dark(#f4d2c4, #44200f);
+  --hw-error: var(--danger);
+  --hw-error-bg: light-dark(#f5cdcf, #471719);
+  --hw-info: light-dark(#174f80, #8cc3fc);
+  --hw-info-bg: light-dark(#cddfef, #14304a);
+
+  /* Printed labels are paper in both themes, so a QR code always scans */
+  --hw-paper: #ffffff;
+  --hw-ink: #000000;
+
+  /* Type */
+  --hw-font-head: var(--font-display);
+  --hw-font-body: var(--font-body);
+  --hw-font-data: var(--font-mono);
+  --hw-text-figure: var(--text-4xl);
+  --hw-text-title: var(--text-3xl);
+  --hw-text-heading: var(--text-xl);
+  --hw-text-label: var(--text-lg);
+  --hw-text-body: var(--text-base);
+  --hw-text-small: var(--text-sm);
+
+  /* Space */
+  --hw-1: var(--space-1);
+  --hw-2: var(--space-2);
+  --hw-3: var(--space-3);
+  --hw-4: var(--space-4);
+  --hw-6: var(--space-6);
+  --hw-8: var(--space-8);
+  --hw-12: var(--space-12);
+
+  /* Shape */
+  --hw-radius-badge: 2px;
+  --hw-radius-control: var(--radius-sm);
+  --hw-radius-panel: var(--radius-md);
+  --hw-line: 1px;
+  --hw-line-strong: 2px;
+  --hw-line-holder: 3px;
+  --hw-shadow-float: var(--elev-raised);
+
+  /* Control heights */
+  --hw-control-small: 2.25rem;
+  --hw-control: 2.75rem;
+  --hw-control-bench: 3.5rem;
+
+  /* Motion */
+  --hw-fast: var(--motion-fast);
+  --hw-move: var(--motion-base);
+  --hw-ease-out: var(--ease-standard);
+
+  /* Component slots: components reset these on themselves */
+  --hw-face: var(--hw-card);
+  --hw-lip: var(--hw-edge);
+  --hw-text: var(--hw-fg);
+  --hw-tone: var(--hw-edge);
+  --hw-icon-size: 1.25rem;
+}
+
+[data-theme="light"] { color-scheme: light; }
+[data-theme="dark"] { color-scheme: dark; }
+
+@media (prefers-reduced-motion: reduce) {
+  :root:is(html) { --motion-fast: 0ms; --motion-base: 0ms; }
+}

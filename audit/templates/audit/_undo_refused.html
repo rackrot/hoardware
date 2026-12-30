@@ -1,0 +1,4 @@
+{# Stays until the next write: an error must not vanish on a timer. #}
+<div class="hw-toast" data-testid="toast" hx-on::load="this.querySelector('a').focus()">
+  <span data-testid="toast-error">Could not undo: {{ reason }} <a href="{% url 'audit:detail' event.pk %}">See the change</a></span>
+</div>

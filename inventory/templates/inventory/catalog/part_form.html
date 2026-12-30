@@ -1,18 +1,21 @@
 {% extends "base.html" %}
-{% block title %}{% if part %}Edit {{ part.name }}{% else %}New part{% endif %} - hoardware{% endblock %}
+{% load amounts %}
+{% block title %}{% if part %}Edit {{ part.name }}{% else %}New part{% endif %}{% endblock %}
 {% block content %}
-<h1 class="text-2xl font-bold">{% if part %}Edit {{ part.name }}{% else %}New {{ category.name }} part{% endif %}</h1>
-<form method="post" data-testid="part-form" class="mt-4 max-w-xl" novalidate>
+<div class="hw-pagehead"><h1 class="hw-title">{% if part %}Edit {{ part.name|nbsp_units }}{% else %}New {{ category.name }} part{% endif %}</h1></div>
+<form method="post" data-testid="part-form" class="hw-form" novalidate>
   {% csrf_token %}
   {% include "inventory/catalog/_form_errors.html" %}
   {% for field in form.main_fields %}{% include "inventory/catalog/_field.html" %}{% endfor %}
   {% if form.attribute_names %}
-  <fieldset class="mt-6 rounded border border-stone-300 p-3">
-    <legend class="px-1 font-medium">{{ category.name }} attributes</legend>
+  <fieldset>
+    <legend>{{ category.name }} attributes</legend>
     {% for field in form.attribute_fields %}{% include "inventory/catalog/_field.html" %}{% endfor %}
   </fieldset>
   {% endif %}
-  {% include "inventory/catalog/_submit.html" with testid="part-save" label="Save part" %}
-  <a href="{% if part %}{% url 'inventory:part_detail' part.pk %}{% else %}{% url 'inventory:catalog_list' %}{% endif %}" class="ml-3 inline-flex min-h-11 items-center underline">Cancel</a>
+  <div class="hw-actions">
+    {% include "inventory/catalog/_submit.html" with testid="part-save" label="Save part" primary=True %}
+    <a href="{% if part %}{% url 'inventory:part_detail' part.pk %}{% else %}{% url 'inventory:catalog_list' %}{% endif %}" class="hw-btn">Cancel</a>
+  </div>
 </form>
 {% endblock %}

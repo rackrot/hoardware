@@ -34,7 +34,13 @@ from inventory.models import (
 )
 from inventory.services import catalog, locations, stock
 from inventory.services.locations import fold as _ci
-from inventory.units import MAX_QUANTITY, SCALE, format_quantity, parse_quantity
+from inventory.units import (
+    MAX_QUANTITY,
+    SCALE,
+    format_amount,
+    format_quantity,
+    parse_quantity,
+)
 from projects.models import ProjectLine
 
 MAX_BYTES = 5 * 1024 * 1024
@@ -50,6 +56,7 @@ PARTS_COLUMNS = (
     "category",
     "name",
     "unit",
+    "mark",
     "tracked_individually",
     "min_stock",
     "supplier_url",
@@ -214,6 +221,7 @@ def export_parts() -> Iterator[list[str]]:
             _escape(part.category.name),
             _escape(part.name),
             part.unit,
+            part.mark,
             "true" if part.tracked_individually else "false",
             ""
             if part.min_stock is None
@@ -441,6 +449,12 @@ def _flag(text: str) -> bool:
     raise ValueError("must be true or false")
 
 
+def _mark(text: str) -> str:
+    if (mark := text.lower()) and mark not in PartType.Mark.values:
+        raise ValueError(f"must be one of {', '.join(PartType.Mark.values)}")
+    return mark
+
+
 def _visible_attributes(part: PartType, defs: dict[str, AttributeDefinition]) -> dict:
     return {k: v for k, v in part.attributes.items() if k in defs}
 
@@ -477,6 +491,7 @@ def _plan_part(
         ("supplier_url", lambda t: t or None),
         ("price", lambda t: parse_price(t) if t else None),
         ("notes", str),
+        ("mark", _mark),
     ):
         text = row.get(column)
         if text is None:
@@ -657,7 +672,7 @@ def _plan_stock(
             StockOp(line, part.pk, quantity, None, path, row.get("label") or "")
         )
         note = " (code not found: a new code is assigned)" if code else ""
-        return "create", f"Add {format_quantity(quantity, part.unit)} {part.unit}{note}"
+        return "create", f"Add {format_amount(quantity, part.unit)}{note}"
     if item.part_type_id != part.pk:
         raise ValueError(f"code {code} belongs to a different part")
     if [_ci(n) for n in state.names_of(item.location)] != [_ci(n) for n in path]:
@@ -667,7 +682,7 @@ def _plan_stock(
     remaining = state.on_hand[part.pk] - item.quantity + quantity
     if quantity < item.quantity and remaining < part.reserved:
         raise ValueError(
-            f"would leave {format_quantity(remaining, part.unit)} {part.unit} of "
+            f"would leave {format_amount(remaining, part.unit)} of "
             f"{part.name}, below the {format_quantity(part.reserved, part.unit)} "
             "reserved by projects"
         )
@@ -676,7 +691,7 @@ def _plan_stock(
     return (
         "update",
         f"Set from {format_quantity(item.quantity, part.unit)} "
-        f"to {format_quantity(quantity, part.unit)} {part.unit}",
+        f"to {format_amount(quantity, part.unit)}",
     )
 
 
@@ -749,6 +764,7 @@ def _apply_part(op: PartOp) -> None:
             supplier_url=op.fields.get("supplier_url"),
             price_micros=op.fields.get("price_micros"),
             notes=op.fields.get("notes", ""),
+            mark=op.fields.get("mark", ""),
         )
         return
     changes = dict(op.fields)
@@ -812,4 +828,5 @@ def apply_import(data: bytes, kind: str, *, expected_sha256: str) -> ImportPlan:
                     raise ImportConflict(
                         [RowResult(op.line, "error", message)]
                     ) from exc
+            a.summary = summary  # each write joined this action and set its own
     return plan

@@ -2,25 +2,36 @@
 {% load static %}
 {% block title %}Scan{% endblock %}
 {% block content %}
-<h1 class="text-2xl font-semibold">Scan a label</h1>
+<div class="hw-pagehead"><h1 class="hw-title">Scan a label</h1></div>
 
-<section id="camera-section" class="mt-4" hidden data-testid="camera-section">
-  <button type="button" id="start-camera" class="min-h-11 rounded bg-amber-700 px-4 font-medium text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-900">Start camera</button>
-  <button type="button" id="stop-camera" hidden class="min-h-11 rounded border border-gray-500 px-4 font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600">Stop camera</button>
-  <video id="preview" class="mt-3 w-full max-w-md rounded bg-black" playsinline muted hidden aria-label="Camera preview"></video>
-</section>
+<div class="grid max-w-2xl grid-cols-1 gap-4">
+  <section id="camera-section" class="hw-panel" aria-labelledby="camera-heading" data-testid="camera-section">
+    <div class="hw-panel-head"><h2 class="hw-holder" id="camera-heading">Camera</h2></div>
+    <div class="hw-panel-body grid justify-items-start gap-3">
+      <video id="preview" class="w-full" playsinline muted hidden aria-label="Camera preview"></video>
+      <button type="button" id="camera-toggle" class="hw-btn hw-btn-bench" hidden>
+        <span class="inline-flex items-center gap-2" data-state="idle"><svg class="hw-icon" aria-hidden="true"><use href="#i-camera"/></svg>Start camera</span>
+        <span class="inline-flex items-center gap-2" data-state="starting" hidden><span class="hw-spinner"></span>Starting camera</span>
+        <span class="inline-flex items-center gap-2" data-state="on" hidden><svg class="hw-icon" aria-hidden="true"><use href="#i-x"/></svg>Stop camera</span>
+      </button>
+      <p id="scan-status" role="status" aria-live="polite" data-testid="scan-status">Your phone's own camera can also open a label's link.</p>
+    </div>
+  </section>
 
-<form id="manual-form" class="mt-6 max-w-md" action="{% url 'inventory:scan' %}" method="get" data-testid="manual-form">
-  <label for="manual-code" class="block text-sm font-medium">Label code or scanned link</label>
-  <div class="mt-1 flex gap-2">
-    <input id="manual-code" name="code" type="text" value="{{ entered }}" autocomplete="off" autocapitalize="characters" spellcheck="false"
-           aria-describedby="scan-status"
-           class="min-h-11 flex-1 rounded border border-gray-400 px-3 font-mono focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600">
-    <button type="submit" class="min-h-11 rounded bg-amber-700 px-4 font-medium text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-900">Open</button>
-  </div>
-</form>
-
-<p id="scan-status" class="mt-3 min-h-6" role="status" aria-live="polite" data-testid="scan-status">{{ error|default:"" }}</p>
-<p class="mt-4 text-sm text-gray-700">Phone cameras can also open a label's link directly.</p>
+  <section class="hw-panel" aria-labelledby="code-heading">
+    <div class="hw-panel-head"><h2 class="hw-holder" id="code-heading">Type the code</h2></div>
+    <form id="manual-form" class="hw-panel-body hw-field" action="{% url 'inventory:scan' %}" method="get" data-testid="manual-form">
+      <label for="manual-code">Label code or scanned link</label>
+      <p class="hw-muted" id="code-hint">Printed on the label, for example <span class="hw-data">PK7M2XQ4A</span></p>
+      <div class="flex gap-3">
+        <input id="manual-code" name="code" type="text" value="{{ entered }}" autocomplete="off" autocapitalize="characters" spellcheck="false"
+               class="hw-input hw-input-bench hw-data min-w-0 flex-1"
+               aria-describedby="code-hint code-error"{% if error %} aria-invalid="true"{% endif %}>
+        <button type="submit" class="hw-btn hw-btn-primary hw-btn-bench">Open</button>
+      </div>
+      <p class="hw-error" id="code-error" role="alert" data-testid="scan-error"{% if not error %} hidden{% endif %}><svg class="hw-icon" aria-hidden="true"><use href="#i-octagon-x"/></svg><span>{{ error }}</span></p>
+    </form>
+  </section>
+</div>
 <script src="{% static 'inventory/scan.js' %}" defer></script>
 {% endblock %}

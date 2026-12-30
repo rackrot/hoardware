@@ -1,5 +1,6 @@
 """Read-only availability check for a project's bill of materials (PLAN 2.5)."""
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 from inventory.models import PartType
@@ -8,6 +9,7 @@ from projects.models import Project, ProjectLine
 
 @dataclass(frozen=True)
 class LineStatus:
+    line: ProjectLine
     part: PartType
     needed: int  # still to consume: quantity - consumed
     held: int  # this line's own hold
@@ -17,14 +19,20 @@ class LineStatus:
 
 def check(project: Project) -> list[LineStatus]:
     """One status per line. A single query, so the counters are read as one snapshot."""
-    lines = ProjectLine.objects.filter(project=project).select_related("part_type")
-    statuses = []
+    return check_many([project])[project.pk]
+
+
+def check_many(projects: Iterable[Project]) -> dict[int, list[LineStatus]]:
+    """`check` for several projects, by project id, still in a single query."""
+    statuses: dict[int, list[LineStatus]] = {project.pk: [] for project in projects}
+    lines = ProjectLine.objects.filter(project__in=statuses).select_related("part_type")
     for line in lines.order_by("id"):
         part = line.part_type
         needed = line.quantity - line.consumed
         available = part.on_hand - part.reserved
-        statuses.append(
+        statuses[line.project_id].append(
             LineStatus(
+                line=line,
                 part=part,
                 needed=needed,
                 held=line.reserved,

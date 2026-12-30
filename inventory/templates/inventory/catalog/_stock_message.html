@@ -1,2 +1,1 @@
-{% if notice %}<p class="font-medium text-green-900" data-testid="stock-notice"><span aria-hidden="true">&#10003;</span> {{ notice }}</p>{% endif %}
-{% if error %}<p role="alert" class="font-medium text-red-900" data-testid="stock-error"><span aria-hidden="true">&#9888;</span> <span class="sr-only">Error:</span> {{ error }}</p>{% endif %}
+{% if error %}<div role="alert" class="hw-notice{% if oob %} hw-appear{% endif %}" data-status="error" data-testid="stock-error"><svg class="hw-icon" aria-hidden="true"><use href="#i-octagon-x"/></svg><p><span class="hw-sr">Error:</span> {{ error }}</p></div>{% endif %}

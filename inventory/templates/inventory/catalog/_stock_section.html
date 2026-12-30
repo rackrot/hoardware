@@ -1,66 +1,130 @@
-<section class="mt-6" aria-labelledby="stock-heading" data-testid="stock-section">
-  <h2 id="stock-heading" tabindex="-1" class="text-xl font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-700">Stock</h2>
+<section class="hw-panel" aria-labelledby="stock-heading" data-testid="stock-section">
+  <div class="hw-panel-head">
+    <h2 id="stock-heading" tabindex="-1" class="hw-holder">Stock</h2>
+    {% if row.low %}<span{% if moved.available %} class="hw-appear"{% endif %}>{% include "inventory/catalog/_low_stock.html" %}</span>{% endif %}
+  </div>
 
-  <p class="mt-2 flex flex-wrap items-center gap-x-6 gap-y-1" data-testid="stock-totals">
-    <span>On hand: <strong class="font-mono" data-testid="on-hand">{{ row.on_hand }}</strong></span>
-    <span>Reserved: <strong class="font-mono" data-testid="reserved">{{ row.reserved }}</strong></span>
-    <span>Available: <strong class="font-mono" data-testid="available">{{ row.available }}</strong></span>
-    {% if row.min_stock %}<span>Minimum: <span class="font-mono">{{ row.min_stock }}</span></span>{% endif %}
-    {% if row.low %}{% include "inventory/catalog/_low_stock.html" %}{% endif %}
-  </p>
+  <dl class="hw-figures" data-testid="stock-totals">
+    <div class="hw-figure hw-figure-main"><dt>On hand</dt><dd data-testid="on-hand"><span class="inline-block {{ moved.on_hand }}">{{ row.on_hand }}</span></dd></div>
+    <div class="hw-figure"><dt>Reserved</dt><dd data-testid="reserved"><span class="inline-block {{ moved.reserved }}">{{ row.reserved }}</span></dd></div>
+    <div class="hw-figure"><dt>Available</dt><dd data-testid="available"><span class="inline-block {{ moved.available }}">{{ row.available }}</span></dd></div>
+    {% if row.min_stock %}<div class="hw-figure"><dt>Minimum</dt><dd>{{ row.min_stock }}</dd></div>{% endif %}
+  </dl>
 
-  {% if holders %}
-  <h3 class="mt-3 font-medium">Held by projects</h3>
-  <ul data-testid="holders">
-    {% for holder in holders %}<li data-testid="holder"><a class="underline" href="/projects/{{ holder.line.project_id }}/">{{ holder.line.project.name }}</a>: <span class="font-mono">{{ holder.reserved }}</span></li>{% endfor %}
-  </ul>
+  {% if has_rows %}
+  {# One tap. Each button posts by itself and is preserved across swaps, so a queued tap keeps its button; the queue lives on the region, which is never replaced. #}
+  {% url 'inventory:part_stock_quick' part.pk as quick_url %}
+  <div class="hw-panel-body grid gap-3" data-testid="quick-stock">
+    <form id="quick-form" class="hidden" method="post" action="{{ quick_url }}" novalidate>{% csrf_token %}</form>
+    {% include "inventory/catalog/_form_errors.html" with form=quick_form %}
+    {% for error in quick_form.item.errors %}<p role="alert" class="hw-error{% if oob %} hw-appear{% endif %}" data-testid="error-quick-item"><svg class="hw-icon" aria-hidden="true"><use href="#i-octagon-x"/></svg><span class="hw-sr">Error:</span> Stock row: {{ error }}</p>{% endfor %}
+    {% if choices|length > 1 %}
+    <div class="hw-field">
+      <label class="hw-label" for="quick-item">Stock row</label>
+      <select class="hw-input" id="quick-item" name="quick-item" form="quick-form" data-testid="quick-item"
+              hx-get="{% url 'inventory:part_detail' part.pk %}" hx-target="#where" hx-select="#where" hx-swap="outerHTML" hx-select-oob="#part-crumbs">
+        {% for pk, text in choices %}<option value="{{ pk }}"{% if pk == selected.pk %} selected{% endif %}>{{ text }}</option>{% endfor %}
+      </select>
+    </div>
+    {% else %}
+    <input type="hidden" id="quick-item" name="quick-item" value="{{ selected.pk }}" form="quick-form">
+    {% endif %}
+    <div class="grid {% if not part.tracked_individually %}grid-cols-2{% endif %} gap-3">
+      <button type="button" id="quick-use-step" name="quick-do" value="use-step" form="quick-form" class="hw-btn hw-btn-bench hw-btn-wait" data-testid="quick-use" data-quick data-take{% if not can_take %} disabled{% endif %}
+              hx-preserve="true" hx-post="{{ quick_url }}" hx-target="#stock-region" hx-swap="innerHTML" hx-sync="#stock-region:queue all"><span><svg class="hw-icon" aria-hidden="true"><use href="#i-minus"/></svg>Use {{ step }}</span>{% include "core/_saving.html" %}</button>
+      {% if not part.tracked_individually %}
+      <button type="button" id="quick-add-step" name="quick-do" value="add-step" form="quick-form" class="hw-btn hw-btn-bench hw-btn-wait" data-testid="quick-add" data-quick
+              hx-preserve="true" hx-post="{{ quick_url }}" hx-target="#stock-region" hx-swap="innerHTML" hx-sync="#stock-region:queue all"><span><svg class="hw-icon" aria-hidden="true"><use href="#i-plus"/></svg>Add {{ step }}</span>{% include "core/_saving.html" %}</button>
+      {% endif %}
+    </div>
+    <div class="hw-field">
+      <label class="hw-label" for="quick-amount">Another amount</label>
+      <div class="flex flex-wrap items-center gap-3">
+        <div class="hw-input-unit basis-full sm:flex-1 sm:basis-40">
+          <input class="hw-input hw-input-bench hw-data" id="quick-amount" name="quick-amount" form="quick-form" inputmode="decimal" autocomplete="off" value="{{ quick_form.amount.value|default_if_none:'' }}">
+          <span class="hw-unit">{{ part.unit_label }}</span>
+        </div>
+        <button type="submit" id="quick-use-amount" name="quick-do" value="use" form="quick-form" class="hw-btn hw-btn-primary hw-btn-bench hw-btn-wait flex-1 sm:flex-none" data-testid="quick-use-amount" data-quick data-take{% if not can_take %} disabled{% endif %}
+                hx-preserve="true" hx-post="{{ quick_url }}" hx-target="#stock-region" hx-swap="innerHTML" hx-sync="#stock-region:queue all"><span>Use</span>{% include "core/_saving.html" %}</button>
+        {% if not part.tracked_individually %}
+        <button type="submit" id="quick-add-amount" name="quick-do" value="add" form="quick-form" class="hw-btn hw-btn-bench hw-btn-wait flex-1 sm:flex-none" data-testid="quick-add-amount" data-quick
+                hx-preserve="true" hx-post="{{ quick_url }}" hx-target="#stock-region" hx-swap="innerHTML" hx-sync="#stock-region:queue all"><span>Receive</span>{% include "core/_saving.html" %}</button>
+        {% endif %}
+      </div>
+    </div>
+  </div>
   {% endif %}
 
   {% if items %}
-  <table class="mt-3 w-full max-w-2xl text-left" data-testid="stock-table">
-    <thead class="bg-stone-100"><tr>
-      <th scope="col" class="p-2">Location</th><th scope="col" class="p-2">Quantity</th><th scope="col" class="p-2">Label</th>
+  <table role="table" class="hw-table hw-table-cards" data-testid="stock-table">
+    <thead role="rowgroup"><tr role="row">
+      <th role="columnheader" scope="col">Location</th><th role="columnheader" scope="col" class="hw-num">Quantity</th><th role="columnheader" scope="col">Label</th>
     </tr></thead>
-    <tbody>
+    <tbody role="rowgroup">
       {% for entry in items %}
-      <tr id="stock-{{ entry.item.pk }}" class="border-b border-stone-300" data-testid="stock-row">
-        <td class="p-2"><a class="underline" href="/locations/{{ entry.item.location_id }}/">{{ entry.where }}</a></td>
-        <td class="p-2 font-mono" data-testid="stock-quantity">{{ entry.quantity }}{% if entry.initial %} of {{ entry.initial }}{% endif %}</td>
-        <td class="p-2">{{ entry.item.label }}</td>
+      <tr role="row" id="stock-{{ entry.item.pk }}" data-testid="stock-row">
+        <td><a href="/locations/{{ entry.item.location_id }}/">{{ entry.where }}</a></td>
+        <td class="hw-num" data-label="Quantity" data-testid="stock-quantity"><span class="inline-block {{ entry.moved }}">{{ entry.quantity }}{% if entry.initial %} of {{ entry.initial }}{% endif %}</span></td>
+        <td data-label="Label"{% if not entry.item.label %} class="hw-cell-empty"{% endif %}>{{ entry.item.label }}</td>
       </tr>
       {% endfor %}
     </tbody>
   </table>
   {% else %}
-  <p class="mt-3" data-testid="no-stock">No stock on hand.</p>
+  <p class="hw-panel-body" data-testid="no-stock">No stock on hand.</p>
   {% endif %}
 
-  <div class="mt-4 grid gap-6 lg:grid-cols-3">
-    <form method="post" action="{% url 'inventory:part_stock_receive' part.pk %}" data-testid="receive-form" novalidate
-          hx-post="{% url 'inventory:part_stock_receive' part.pk %}" hx-target="#stock-region" hx-swap="innerHTML">
+  <details class="hw-disclosure" data-testid="receive-details"{% if not has_rows or receive_form.errors %} open{% endif %}>
+    <summary>Receive to a location</summary>
+    <form method="post" action="{% url 'inventory:part_stock_receive' part.pk %}" data-testid="receive-form" novalidate class="hw-form hw-panel-body"
+          hx-post="{% url 'inventory:part_stock_receive' part.pk %}" hx-target="#stock-region" hx-swap="innerHTML" hx-sync="this:drop">
       {% csrf_token %}
-      <h3 class="font-medium">Receive</h3>
       {% include "inventory/catalog/_form_errors.html" with form=receive_form %}
       {% for field in receive_form %}{% include "inventory/catalog/_field.html" %}{% endfor %}
-      {% include "inventory/catalog/_submit.html" with testid="receive-submit" label="Receive" %}
+      {% include "inventory/catalog/_submit.html" with testid="receive-submit" label="Receive" primary=True %}
     </form>
-    {% if has_rows %}
-    <form method="post" action="{% url 'inventory:part_stock_adjust' part.pk %}" data-testid="adjust-form" novalidate
-          hx-post="{% url 'inventory:part_stock_adjust' part.pk %}" hx-target="#stock-region" hx-swap="innerHTML">
+  </details>
+  {% if has_rows %}
+  <details class="hw-disclosure" data-testid="adjust-details"{% if adjust_form.errors %} open{% endif %}>
+    <summary>Adjust</summary>
+    <form method="post" action="{% url 'inventory:part_stock_adjust' part.pk %}" data-testid="adjust-form" novalidate class="hw-form hw-panel-body"
+          hx-post="{% url 'inventory:part_stock_adjust' part.pk %}" hx-target="#stock-region" hx-swap="innerHTML" hx-sync="this:drop">
       {% csrf_token %}
-      <h3 class="font-medium">Adjust</h3>
       {% include "inventory/catalog/_form_errors.html" with form=adjust_form %}
       {% for field in adjust_form %}{% include "inventory/catalog/_field.html" %}{% endfor %}
       {% include "inventory/catalog/_submit.html" with testid="adjust-submit" label="Adjust" %}
     </form>
-    <form method="post" action="{% url 'inventory:part_stock_set' part.pk %}" data-testid="set-form" novalidate
-          hx-post="{% url 'inventory:part_stock_set' part.pk %}" hx-target="#stock-region" hx-swap="innerHTML">
+  </details>
+  <details class="hw-disclosure" data-testid="set-details"{% if set_form.errors %} open{% endif %}>
+    <summary>Recount</summary>
+    <form method="post" action="{% url 'inventory:part_stock_set' part.pk %}" data-testid="set-form" novalidate class="hw-form hw-panel-body"
+          hx-post="{% url 'inventory:part_stock_set' part.pk %}" hx-target="#stock-region" hx-swap="innerHTML" hx-sync="this:drop">
       {% csrf_token %}
-      <h3 class="font-medium">Recount</h3>
       {% include "inventory/catalog/_form_errors.html" with form=set_form %}
       {% for field in set_form %}{% include "inventory/catalog/_field.html" %}{% endfor %}
       {% include "inventory/catalog/_submit.html" with testid="set-submit" label="Set quantity" %}
     </form>
-    {% endif %}
-  </div>
+  </details>
+  {% endif %}
 </section>
+
+<div id="where" data-can-take="{{ can_take|yesno:'true,false' }}">
+  {% if selected %}
+  <section class="hw-panel mt-4" aria-labelledby="where-heading" data-testid="where">
+    <div class="hw-panel-head"><h2 class="hw-holder" id="where-heading">Where it is</h2></div>
+    <div class="hw-panel-body grid gap-3">
+      <p>{{ where }}</p>
+      {% if bins %}
+      <ul class="hw-bins" data-testid="bins">
+        {% for bin in bins %}
+        <li class="grid">
+          {% if bin.url %}<a class="hw-bin" href="{{ bin.url }}" data-testid="bin"{% if bin.open %} aria-current="true"{% endif %}><b>{{ bin.name }}</b><span>{{ bin.category }}</span></a>
+          {% else %}<div class="hw-bin !cursor-default" data-testid="bin"{% if bin.open %} aria-current="true"{% endif %}><b>{{ bin.name }}</b><span>{{ bin.category }}</span></div>{% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+    </div>
+  </section>
+  {% endif %}
+</div>

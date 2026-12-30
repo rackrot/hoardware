@@ -1,48 +1,64 @@
 {% extends "base.html" %}
 {% block title %}Import preview{% endblock %}
 {% block content %}
-<h1 class="text-2xl font-semibold">{% if applied %}Import complete{% else %}Import preview{% endif %}: {{ plan.kind }}.csv</h1>
+<div class="hw-pagehead">
+  <h1 class="hw-title">{% if applied %}Import complete{% else %}Import preview{% endif %}: {{ plan.kind }}.csv</h1>
+</div>
 
-<div role="status" aria-live="polite" data-testid="import-summary" class="mt-4 text-sm">
-  {% if plan.errors %}
-  <p role="alert" class="rounded border border-red-300 bg-red-50 p-2 text-red-900" data-testid="import-rejected">Nothing was imported. Fix the {{ counts.error }} problem{{ counts.error|pluralize }} below{% if plan.truncated %} (only the first problems are listed){% endif %} and upload the file again.</p>
-  {% elif applied %}
-  <p data-testid="import-applied">Imported: {{ counts.create }} created, {{ counts.update }} updated, {{ counts.unchanged }} unchanged, {{ counts.skip }} skipped.</p>
-  {% elif can_confirm %}
-  <p>Nothing is saved yet. This import would create {{ counts.create }}, update {{ counts.update }}, leave {{ counts.unchanged }} unchanged and skip {{ counts.skip }}.
-  {% if plan.new_categories %}It creates {{ plan.new_categories|length }} new categor{{ plan.new_categories|length|pluralize:"y,ies" }}, with text attributes.{% endif %}
-  {% if plan.new_attributes %}It creates {{ plan.new_attributes|length }} new text attribute{{ plan.new_attributes|length|pluralize }}.{% endif %}</p>
-  {% else %}
-  <p data-testid="import-nothing">Nothing to import: every row already matches the database or is skipped.</p>
+<div class="grid grid-cols-[minmax(0,1fr)] gap-6">
+  <div role="status" aria-live="polite" data-testid="import-summary">
+    {% if plan.errors %}
+    <div role="alert" class="hw-notice" data-status="error">
+      <svg class="hw-icon" aria-hidden="true"><use href="#i-octagon-x"/></svg>
+      <p data-testid="import-rejected">Nothing was imported. Fix the {{ counts.error }} problem{{ counts.error|pluralize }} below{% if plan.truncated %} (only the first problems are listed){% endif %} and upload the file again.</p>
+    </div>
+    {% elif applied %}
+    <div class="hw-notice" data-status="ok">
+      <svg class="hw-icon" aria-hidden="true"><use href="#i-circle-check"/></svg>
+      <p data-testid="import-applied">Imported: {{ counts.create }} created, {{ counts.update }} updated, {{ counts.unchanged }} unchanged, {{ counts.skip }} skipped.</p>
+    </div>
+    {% elif can_confirm %}
+    <div class="hw-notice" data-status="info">
+      <svg class="hw-icon" aria-hidden="true"><use href="#i-info"/></svg>
+      <p>Nothing is saved yet. This import would create {{ counts.create }}, update {{ counts.update }}, leave {{ counts.unchanged }} unchanged and skip {{ counts.skip }}.
+      {% if plan.new_categories %}It creates {{ plan.new_categories|length }} new categor{{ plan.new_categories|length|pluralize:"y,ies" }}, with text attributes.{% endif %}
+      {% if plan.new_attributes %}It creates {{ plan.new_attributes|length }} new text attribute{{ plan.new_attributes|length|pluralize }}.{% endif %}</p>
+    </div>
+    {% else %}
+    <div class="hw-notice">
+      <svg class="hw-icon" aria-hidden="true"><use href="#i-info"/></svg>
+      <p data-testid="import-nothing">Nothing to import: every row already matches the database or is skipped.</p>
+    </div>
+    {% endif %}
+  </div>
+
+  {% if can_confirm %}
+  <form method="post" action="{% url 'inventory:data_import_confirm' %}">
+    {% csrf_token %}
+    <input type="hidden" name="preview" value="{{ preview_id }}">
+    <button type="submit" data-testid="import-confirm" class="hw-btn hw-btn-primary">Confirm import</button>
+  </form>
   {% endif %}
+
+  {% if rows %}
+  <div class="hw-panel">
+    <table class="hw-table hw-table-cards" role="table" data-testid="import-rows">
+      <caption class="hw-sr">Import rows and their status</caption>
+      <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Line</th><th role="columnheader" scope="col">Status</th><th role="columnheader" scope="col">Detail</th></tr></thead>
+      <tbody role="rowgroup">
+        {% for row in rows %}
+        <tr role="row" data-testid="import-row" data-line="{{ row.line }}">
+          <td class="hw-data" data-label="Line">{% if row.line %}{{ row.line }}{% else %}file{% endif %}</td>
+          <td>{% include "inventory/data/_status.html" with status=row.status %}</td>
+          <td>{{ row.text }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if hidden_rows %}<p class="hw-muted">{{ hidden_rows }} more row{{ hidden_rows|pluralize }} not shown.</p>{% endif %}
+  {% endif %}
+
+  <p><a href="{% url 'inventory:data_index' %}">Back to import and export</a></p>
 </div>
-
-{% if can_confirm %}
-<form method="post" action="{% url 'inventory:data_import_confirm' %}" class="mt-4">
-  {% csrf_token %}
-  <input type="hidden" name="preview" value="{{ preview_id }}">
-  <button type="submit" data-testid="import-confirm" class="min-h-6 min-w-6 rounded border border-gray-500 bg-white px-3 py-1 font-semibold focus:outline-2 focus:outline-offset-2 focus:outline-blue-700">Confirm import</button>
-</form>
-{% endif %}
-
-{% if rows %}
-<div class="mt-4 overflow-x-auto">
-<table class="w-full text-left text-sm" data-testid="import-rows">
-  <caption class="sr-only">Import rows and their status</caption>
-  <thead><tr><th scope="col" class="px-2 py-1">Line</th><th scope="col" class="px-2 py-1">Status</th><th scope="col" class="px-2 py-1">Detail</th></tr></thead>
-  <tbody>
-    {% for row in rows %}
-    <tr class="border-t border-gray-300" data-testid="import-row" data-line="{{ row.line }}">
-      <td class="px-2 py-1 font-mono">{% if row.line %}{{ row.line }}{% else %}file{% endif %}</td>
-      <td class="px-2 py-1">{% include "inventory/data/_status.html" with status=row.status %}</td>
-      <td class="px-2 py-1">{{ row.text }}</td>
-    </tr>
-    {% endfor %}
-  </tbody>
-</table>
-</div>
-{% if hidden_rows %}<p class="mt-2 text-sm">{{ hidden_rows }} more row{{ hidden_rows|pluralize }} not shown.</p>{% endif %}
-{% endif %}
-
-<p class="mt-6"><a class="underline" href="{% url 'inventory:data_index' %}">Back to import and export</a></p>
 {% endblock %}

@@ -1,64 +1,79 @@
 {% extends "base.html" %}
+{% load amounts %}
 {% block title %}Audit event {{ event.pk }}{% endblock %}
 {% block content %}
-<p><a href="{% url 'audit:list' %}" class="underline">Audit log</a></p>
-<h1 class="mt-2 text-2xl font-semibold">{{ event.summary|default:event.action }}</h1>
-
-<dl class="mt-4 grid max-w-2xl grid-cols-[max-content_1fr] gap-x-6 gap-y-1 text-sm" data-testid="event-meta">
-  <dt class="font-medium">Action</dt><dd class="font-mono">{{ event.action }}</dd>
-  <dt class="font-medium">When</dt><dd><time datetime="{{ event.at|date:'c' }}">{{ event.at|date:"Y-m-d H:i:s" }}</time></dd>
-  <dt class="font-medium">User</dt><dd>{{ event.username|default:"system" }}</dd>
-  {% if event.token_name %}<dt class="font-medium">Token</dt><dd>{{ event.token_name }}</dd>{% endif %}
-  <dt class="font-medium">Source</dt><dd>{{ event.source }}</dd>
-  {% if event.undoes %}<dt class="font-medium">Undoes</dt><dd><a href="{% url 'audit:detail' event.undoes.pk %}" class="underline">Event {{ event.undoes.pk }}</a></dd>{% endif %}
-  {% if event.undone_by %}<dt class="font-medium">Undone by</dt><dd><a href="{% url 'audit:detail' event.undone_by.pk %}" class="underline">Event {{ event.undone_by.pk }}</a></dd>{% endif %}
-</dl>
-
-<div aria-live="polite" data-testid="undo-result">
-{% if conflicts %}
-<div role="alert" class="mt-4 max-w-2xl rounded border border-red-700 bg-red-50 p-4" data-testid="undo-conflicts">
-  <p class="font-medium">This change cannot be undone. Nothing was changed.</p>
-  <ul class="mt-2 list-disc pl-5">
-    {% for conflict in conflicts %}<li>{{ conflict }}</li>{% endfor %}
-  </ul>
-</div>
-{% endif %}
+<p class="mb-2"><a href="{% url 'audit:list' %}">Audit log</a></p>
+<div class="hw-pagehead">
+  <h1 class="hw-title">{{ event.summary|default:event.action|nbsp_units }}</h1>
 </div>
 
-<div class="mt-4">
-{% if event.undone_at %}
-  <p data-testid="already-undone">This change was undone on {{ event.undone_at|date:"Y-m-d H:i" }}.</p>
-{% else %}
-  <form method="post" action="{% url 'audit:undo' event.pk %}">
-    {% csrf_token %}
-    <button type="submit" class="min-h-11 rounded bg-amber-700 px-4 font-medium text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-900" data-testid="undo-button">Undo this change</button>
-    <span class="ml-2 text-sm text-gray-700">Reverts the changes listed below, all or none.</span>
-  </form>
-{% endif %}
-</div>
+<div class="grid grid-cols-[minmax(0,1fr)] gap-6">
+  <div class="hw-panel hw-panel-body">
+    <dl class="hw-facts" data-testid="event-meta">
+      <dt>Action</dt><dd class="hw-data">{{ event.action }}</dd>
+      <dt>When</dt><dd><time datetime="{{ event.at|date:'c' }}">{{ event.at|date:"Y-m-d H:i:s" }}</time></dd>
+      <dt>User</dt><dd>{{ event.username|default:"system" }}</dd>
+      {% if event.token_name %}<dt>Token</dt><dd>{{ event.token_name }}</dd>{% endif %}
+      <dt>Source</dt><dd>{{ event.source }}</dd>
+      {% if event.undoes %}<dt>Undoes</dt><dd><a href="{% url 'audit:detail' event.undoes.pk %}">Event {{ event.undoes.pk }}</a></dd>{% endif %}
+      {% if event.undone_by %}<dt>Undone by</dt><dd><a href="{% url 'audit:detail' event.undone_by.pk %}">Event {{ event.undone_by.pk }}</a></dd>{% endif %}
+    </dl>
+  </div>
 
-<h2 class="mt-8 text-xl font-semibold">Changes</h2>
-{% for item in changes %}
-<table class="mt-4 w-full text-left text-sm" data-testid="change-table">
-  <caption class="text-left font-medium">{{ item.change.get_op_display }} {{ item.change.model }} #{{ item.change.object_id }}</caption>
-  <thead class="bg-gray-100">
-    <tr>
-      <th scope="col" class="px-3 py-2">Field</th>
-      <th scope="col" class="px-3 py-2">Before</th>
-      <th scope="col" class="px-3 py-2">After</th>
-    </tr>
-  </thead>
-  <tbody>
-    {% for row in item.rows %}
-    <tr class="border-t border-gray-200">
-      <th scope="row" class="px-3 py-2 font-mono font-normal">{{ row.field }}</th>
-      <td class="px-3 py-2 font-mono">{% if row.has_before %}{{ row.before }}{% else %}<span class="text-gray-600">n/a</span>{% endif %}</td>
-      <td class="px-3 py-2 font-mono">{% if row.has_after %}{{ row.after }}{% else %}<span class="text-gray-600">n/a</span>{% endif %}</td>
-    </tr>
-    {% endfor %}
-  </tbody>
-</table>
-{% empty %}
-<p class="mt-2 text-gray-700">This event recorded no changes.</p>
-{% endfor %}
+  <div aria-live="polite" data-testid="undo-result">
+  {% if conflicts %}
+  <div role="alert" class="hw-notice" data-status="error" data-testid="undo-conflicts">
+    <svg class="hw-icon" aria-hidden="true"><use href="#i-octagon-x"/></svg>
+    <div>
+      <p><b>This change cannot be undone. Nothing was changed.</b></p>
+      <ul>
+        {% for conflict in conflicts %}<li>{{ conflict }}</li>{% endfor %}
+      </ul>
+    </div>
+  </div>
+  {% endif %}
+  </div>
+
+  <div>
+  {% if event.undone_at %}
+    <div class="hw-notice">
+      <svg class="hw-icon" aria-hidden="true"><use href="#i-undo-2"/></svg>
+      <p data-testid="already-undone">This change was undone on {{ event.undone_at|date:"Y-m-d H:i" }}.</p>
+    </div>
+  {% else %}
+    <form method="post" action="{% url 'audit:undo' event.pk %}" class="hw-actions items-center">
+      {% csrf_token %}
+      <button type="submit" class="hw-btn hw-btn-primary" data-testid="undo-button"><svg class="hw-icon" aria-hidden="true"><use href="#i-undo-2"/></svg>Undo this change</button>
+      <span class="hw-muted">Reverts the changes listed below, all or none.</span>
+    </form>
+  {% endif %}
+  </div>
+
+  <h2 class="hw-heading">Changes</h2>
+  {% for item in changes %}
+  <div class="hw-panel">
+    <table class="hw-table hw-table-cards hw-diff" role="table" data-testid="change-table">
+      <caption class="block px-4 py-2 text-left"><span class="hw-holder">{{ item.change.get_op_display }} {{ item.change.model }} #{{ item.change.object_id }}</span></caption>
+      <thead role="rowgroup">
+        <tr role="row">
+          <th role="columnheader" scope="col">Field</th>
+          <th role="columnheader" scope="col">Before</th>
+          <th role="columnheader" scope="col">After</th>
+        </tr>
+      </thead>
+      <tbody role="rowgroup">
+        {% for row in item.rows %}
+        <tr role="row">
+          <th role="rowheader" scope="row" class="hw-data">{{ row.field }}</th>
+          <td data-label="Before">{% if not row.has_before %}<span class="hw-muted">n/a</span>{% elif row.before is None %}<span class="hw-muted">Not set</span>{% else %}<del>{{ row.before }}</del>{% endif %}</td>
+          <td data-label="After">{% if not row.has_after %}<span class="hw-muted">n/a</span>{% elif row.after is None %}<span class="hw-muted">Not set</span>{% else %}<ins>{{ row.after }}</ins>{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% empty %}
+  <p class="hw-muted">This event recorded no changes.</p>
+  {% endfor %}
+</div>
 {% endblock %}

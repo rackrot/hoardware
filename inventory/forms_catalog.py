@@ -9,7 +9,13 @@ from django.forms.models import ModelChoiceIterator
 from inventory import attributes as attribute_rules
 from inventory.csvio import MAX_CELL_CHARS, format_price
 from inventory.labels import location_paths
-from inventory.models import AttributeDefinition, Category, Location, PartType
+from inventory.models import (
+    AttributeDefinition,
+    Category,
+    Location,
+    PartType,
+    StockItem,
+)
 from inventory.services.catalog import CatalogError
 from inventory.services.stock import StockError
 from inventory.units import format_quantity, parse_quantity
@@ -90,6 +96,12 @@ class CatalogForm(forms.Form):
 class PartTypeForm(CatalogForm):
     name = forms.CharField(max_length=200)
     unit = forms.ChoiceField(choices=PartType.Unit.choices)
+    mark = forms.ChoiceField(
+        required=False,
+        choices=[("", "Package (no mark)"), *PartType.Mark.choices],
+        label="Part mark",
+        help_text="Shown where the part has no photo.",
+    )
     tracked_individually = forms.BooleanField(
         required=False, label="Track each item individually"
     )
@@ -101,7 +113,9 @@ class PartTypeForm(CatalogForm):
         decimal_places=6,
         label="Price per unit",
     )
-    supplier_url = forms.URLField(required=False, max_length=500, assume_scheme="https")
+    supplier_url = forms.URLField(
+        required=False, max_length=500, assume_scheme="https", label="Supplier URL"
+    )
     notes = forms.CharField(
         required=False,
         max_length=MAX_CELL_CHARS,  # longer notes could not be imported again
@@ -138,6 +152,7 @@ class PartTypeForm(CatalogForm):
         return {
             "name": part.name,
             "unit": part.unit,
+            "mark": part.mark,
             "tracked_individually": part.tracked_individually,
             "min_stock": None
             if min_stock is None
@@ -190,6 +205,7 @@ class PartTypeForm(CatalogForm):
         return {
             "name": data["name"],
             "unit": data["unit"],
+            "mark": data["mark"],
             "tracked_individually": data["tracked_individually"],
             "attributes": data["attributes"],
             "min_stock": data["min_stock"],
@@ -272,6 +288,40 @@ class _ItemForm(CatalogForm):
             + (f" ({item.label})" if item.label else "")
             + f": {format_quantity(item.quantity, part.unit)}"
         )
+
+
+class QuickStockForm(CatalogForm):
+    """One tap on the part page: a step button, or the typed amount, on one stock row."""
+
+    # One tap, in display units.
+    STEPS = {"count": "1", "g": "10", "m": "1"}
+
+    item = forms.ModelChoiceField(queryset=StockItem.objects.none(), label="Stock row")
+    do = forms.ChoiceField(
+        choices=[(c, c) for c in ("use", "use-step", "add", "add-step")]
+    )
+    amount = forms.CharField(required=False)
+
+    def __init__(self, part: PartType, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.part = part
+        self.fields["item"].queryset = part.stock_items.select_related("location")
+
+    def clean(self) -> dict:
+        data = super().clean()
+        do = data.get("do", "")
+        step = do.endswith("-step")
+        text = self.STEPS[self.part.unit] if step else data.get("amount", "")
+        if do.startswith("add") and self.part.tracked_individually:
+            self.add_error(None, "Receive each tracked item on its own.")
+        elif not text:
+            self.add_error(None, "Enter an amount.")
+        else:
+            try:
+                data["quantity"] = parse_quantity(text, self.part.unit)
+            except ValueError as exc:
+                self.add_error(None, str(exc))
+        return data
 
 
 class AdjustForm(_ItemForm):

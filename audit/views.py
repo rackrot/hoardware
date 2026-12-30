@@ -14,6 +14,7 @@ from django.db import OperationalError
 from django.http import HttpRequest, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
+from django_htmx.http import HttpResponseClientRefresh
 
 from audit.filters import AuditEventFilter
 from audit.models import AuditChange, AuditEvent
@@ -22,13 +23,13 @@ from audit.undo import AlreadyUndone, UndoConflict, undo
 PAGE_SIZE = 50
 
 
-def _show(value: Any) -> str:
+def _show(value: Any) -> str | None:
     if value is None:
-        return ""
+        return None
     return value if isinstance(value, str) else json.dumps(value, sort_keys=True)
 
 
-def _change_rows(change: AuditChange) -> list[dict[str, str | bool]]:
+def _change_rows(change: AuditChange) -> list[dict[str, str | bool | None]]:
     """One row per field with its before and after text. `update` changes hold only the
     changed fields; `create` has no before and `delete` no after."""
     before, after = change.before or {}, change.after or {}
@@ -79,24 +80,46 @@ def event_detail(request: HttpRequest, pk: int) -> HttpResponse:
     return _detail_page(request, event)
 
 
+def _refused_toast(
+    request: HttpRequest, event: AuditEvent, reason: str, status: int
+) -> HttpResponse:
+    """An undo from the toast was refused: say why there, with a link to the event."""
+    context = {"event": event, "reason": reason}
+    return render(request, "audit/_undo_refused.html", context, status=status)
+
+
 @require_POST
 def event_undo(request: HttpRequest, pk: int) -> HttpResponse:
+    """Undo one event. From the toast (htmx) success reloads the page in place."""
     event = get_object_or_404(AuditEvent, pk=pk)
     try:
         undo_event = undo(event)
     except UndoConflict as exc:
+        if request.htmx:
+            return _refused_toast(request, event, "; ".join(exc.conflicts), 409)
         return _detail_page(request, event, conflicts=exc.conflicts, status=409)
     except AlreadyUndone:
-        messages.warning(request, "That change was already undone.")
+        reason = "That change was already undone."
+        if request.htmx:
+            return _refused_toast(request, event, reason, 409)
+        messages.warning(request, reason)
         return redirect("audit:detail", pk=event.pk)
     except PermissionDenied:
-        messages.error(request, "This session is read-only, so it cannot undo changes.")
+        reason = "This session is read-only, so it cannot undo changes."
+        if request.htmx:
+            return _refused_toast(request, event, reason, 403)
+        messages.error(request, reason)
         return _detail_page(request, event, status=403)
     except OperationalError as exc:
         # "lock timeout" is PostgreSQL's wording, the other two SQLite's.
         if not any(w in str(exc).lower() for w in ("locked", "busy", "lock timeout")):
             raise
-        messages.error(request, "The database is busy. Try again in a moment.")
+        reason = "The database is busy. Try again in a moment."
+        if request.htmx:
+            return _refused_toast(request, event, reason, 503)
+        messages.error(request, reason)
         return _detail_page(request, event, status=503)
     messages.success(request, f"Undone: {event.summary or event.action}.")
+    if request.htmx:
+        return HttpResponseClientRefresh()
     return redirect("audit:detail", pk=undo_event.pk)

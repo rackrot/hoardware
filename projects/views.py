@@ -5,19 +5,22 @@ never a 500. BOM actions answer an htmx request with the BOM partial plus an ari
 notice, and a plain POST with a redirect, so everything works without JavaScript.
 """
 
+from collections import Counter
 from dataclasses import dataclass
 
 from django.contrib import messages
 from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
+from audit.recorder import audit_action
 from inventory.models import PartType
 from inventory.services.stock import InsufficientStock
 from inventory.units import format_quantity
 from projects.forms import HoldForm, LineForm, NewProjectForm, ProjectForm
-from projects.models import Project, ProjectLine
+from projects.models import Project
 from projects.services import availability, reservations
 from projects.services import projects as project_service
 from projects.services.projects import ProjectError, ShortfallError
@@ -36,21 +39,37 @@ class BomRow:
     held: str
     available: str
     shortfall: str
-    state: str  # "available", "short" or "elsewhere"; "" once the project is closed
+    state: str  # "held", "available", "short" or "elsewhere"; "" once closed
+    can_reserve: bool
+    reserve_amount: str  # set only when free stock covers just part of what is left
     can_release: bool
+
+
+@dataclass(frozen=True)
+class ProjectCard:
+    project: Project
+    lines: int
+    summary: dict | None  # None once the project is closed
 
 
 def _is_htmx(request: HttpRequest) -> bool:
     return request.headers.get("HX-Request") == "true"
 
 
-def _bom_rows(project: Project) -> list[BomRow]:
-    lines = ProjectLine.objects.filter(project=project).order_by("id")
+def _bom_rows(
+    project: Project, statuses: list[availability.LineStatus]
+) -> list[BomRow]:
     rows = []
-    for line, status in zip(lines, availability.check(project), strict=True):
-        part, unit = status.part, status.part.unit
+    for status in statuses:
+        line, part, unit = status.line, status.part, status.part.unit
+        to_hold = status.needed - status.held
+        can_reserve = (
+            project.status in OPEN_STATUSES and to_hold > 0 and status.available > 0
+        )
         if project.status not in OPEN_STATUSES:
             state = ""
+        elif to_hold <= 0:
+            state = "held"
         elif status.shortfall == 0:
             state = "available"
         elif part.on_hand >= status.needed:
@@ -66,38 +85,68 @@ def _bom_rows(project: Project) -> list[BomRow]:
                 available=format_quantity(max(status.available, 0), unit),
                 shortfall=format_quantity(status.shortfall, unit),
                 state=state,
+                can_reserve=can_reserve,
+                reserve_amount=(
+                    format_quantity(status.available, unit)
+                    if can_reserve and status.available < to_hold
+                    else ""
+                ),
                 can_release=status.held > 0,
             )
         )
     return rows
 
 
-def _bom_context(project: Project, **extra) -> dict:
-    rows = _bom_rows(project)
-    summary = {
+def _summary(rows: list[BomRow]) -> dict:
+    states = Counter(r.state for r in rows)
+    return {
         "lines": len(rows),
-        "available": sum(r.state == "available" for r in rows),
-        "short": sum(r.state == "short" for r in rows),
-        "elsewhere": sum(r.state == "elsewhere" for r in rows),
-        "held": sum(r.can_release for r in rows),
+        "covered": states["held"] + states["available"],
+        "held": states["held"],
+        "available": states["available"],
+        "elsewhere": states["elsewhere"],
+        "short": states["short"],
     }
+
+
+def _bom_context(project: Project, **extra) -> dict:
+    rows = _bom_rows(project, availability.check(project))
     return {
         "project": project,
         "rows": rows,
-        "summary": summary,
+        "summary": _summary(rows),
         "editable": project.status in OPEN_STATUSES,
         **extra,
     }
 
 
 def _after_action(
-    request: HttpRequest, project: Project, notice: str, level: str = "success"
+    request: HttpRequest,
+    project: Project,
+    notice: str,
+    level: str = "success",
+    *,
+    toast: bool = False,
+    event_id: int | None = None,
 ) -> HttpResponse:
-    """htmx: re-render the BOM with the notice in the live region. Plain: flash and redirect."""
+    """htmx: re-render the BOM with the notice in the live region, or in the toast for a
+    stock change. Plain: flash and redirect."""
     if _is_htmx(request):
-        context = _bom_context(project, notice=notice, level=level, oob=True)
+        context = _bom_context(
+            project,
+            notice=notice,
+            level=level,
+            oob=True,
+            toast=toast,
+            event_id=event_id,
+        )
         return render(request, "projects/_bom.html", context)
-    messages.add_message(request, getattr(messages, level.upper()), notice)
+    messages.add_message(
+        request,
+        getattr(messages, level.upper()),
+        notice,
+        extra_tags=str(event_id or ("toast" if toast else "")),
+    )
     return redirect("projects:detail", pk=project.pk)
 
 
@@ -109,7 +158,18 @@ def project_list(request: HttpRequest) -> HttpResponse:
         projects = projects.filter(status=status)
     else:
         status = ""
-    context = {"projects": projects, "status": status, "statuses": Project.Status}
+    statuses = availability.check_many(projects)
+    cards = []
+    for project in projects:
+        rows = _bom_rows(project, statuses[project.pk])
+        summary = _summary(rows) if project.status in OPEN_STATUSES else None
+        cards.append(ProjectCard(project, len(rows), summary))
+    context = {
+        "projects": projects,
+        "cards": cards,
+        "status": status,
+        "statuses": Project.Status,
+    }
     return render(request, "projects/list.html", context)
 
 
@@ -205,12 +265,16 @@ def _hold_action(request: HttpRequest, pk: int, action, verb: str) -> HttpRespon
     if isinstance(quantity, str):  # blank: let the service decide how much
         quantity = None
     try:
-        changed = action(project, part, quantity)
+        with transaction.atomic(), audit_action(f"project.{verb}") as a:
+            changed = action(project, part, quantity)
     except SERVICE_ERRORS as exc:
         return _after_action(request, project, str(exc), "error")
     if not changed:
-        return _after_action(request, project, f"Nothing to {verb}.", "info")
-    return _after_action(request, project, f"{verb.capitalize()}d stock.")
+        return _after_action(
+            request, project, f"Nothing to {verb}.", "info", toast=True
+        )
+    notice = f"{a.summary}."
+    return _after_action(request, project, notice, toast=True, event_id=a.event_id)
 
 
 @require_POST

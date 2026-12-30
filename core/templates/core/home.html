@@ -1,82 +1,90 @@
 {% extends "base.html" %}
-{% block title %}Dashboard · hoardware{% endblock %}
+{% load amounts %}
+{% load static %}
+{% block title %}Dashboard{% endblock %}
 {% block content %}
-<h1 class="text-3xl font-bold">Dashboard</h1>
+<div class="hw-pagehead">
+  <h1 class="hw-title">Dashboard</h1>
+</div>
 
 {% if workshop_empty %}
-<section aria-labelledby="empty-h" class="mt-6 rounded border border-dashed border-gray-400 bg-white p-6" data-testid="empty-state">
-  <h2 id="empty-h" class="text-xl font-semibold">Your workshop is empty</h2>
-  <p class="mt-2">Start by adding a storage location, then the parts you keep in it.</p>
-  <p class="mt-4 flex flex-wrap gap-4">
-    <a href="/locations/" class="rounded bg-slate-900 px-4 py-2 text-white" data-testid="empty-add-location">Add a location</a>
-    <a href="/catalog/" class="underline" data-testid="empty-add-part">Go to the catalog</a>
+<section aria-labelledby="empty-h" class="hw-panel hw-empty" data-testid="empty-state">
+  <img src="{% static 'img/empty-drawer.svg' %}" alt="" width="112" height="72">
+  <h2 id="empty-h" class="hw-heading">Your workshop is empty</h2>
+  <p>Start by adding a storage location, then the parts you keep in it.</p>
+  <p class="hw-actions">
+    <a href="/locations/" class="hw-btn hw-btn-primary" data-testid="empty-add-location">Add a location</a>
+    <a href="/catalog/" class="hw-btn" data-testid="empty-add-part">Go to the catalog</a>
   </p>
 </section>
 {% else %}
-<section aria-labelledby="counts-h" class="mt-6">
-  <h2 id="counts-h" class="sr-only">Totals</h2>
-  <ul class="grid gap-4 sm:grid-cols-3">
-    <li class="rounded border border-gray-200 bg-white p-4"><a href="/catalog/" class="block"><span class="block text-2xl font-bold" data-testid="count-parts">{{ part_count }}</span> Parts</a></li>
-    <li class="rounded border border-gray-200 bg-white p-4"><a href="/locations/" class="block"><span class="block text-2xl font-bold" data-testid="count-locations">{{ location_count }}</span> Locations</a></li>
-    <li class="rounded border border-gray-200 bg-white p-4"><a href="/projects/" class="block"><span class="block text-2xl font-bold" data-testid="count-projects">{{ project_count }}</span> Projects</a></li>
-  </ul>
-</section>
+<div class="grid grid-cols-[minmax(0,1fr)] gap-6">
+  <section aria-labelledby="counts-h" class="hw-panel">
+    <h2 id="counts-h" class="hw-sr">Totals</h2>
+    <dl class="hw-figures">
+      <div class="hw-figure"><dt><a href="/catalog/">Parts</a></dt><dd data-testid="count-parts">{{ part_count }}</dd></div>
+      <div class="hw-figure"><dt><a href="/catalog/?low_stock=on">Below minimum</a></dt><dd data-testid="count-low">{{ low_count }}</dd></div>
+      <div class="hw-figure"><dt><a href="/projects/">Projects missing parts</a></dt><dd data-testid="count-projects">{{ attention_total }} <span class="hw-unit">of {{ open_project_count }}</span></dd></div>
+    </dl>
+  </section>
 
-<section aria-labelledby="low-h" class="mt-8">
-  <h2 id="low-h" class="text-xl font-semibold">Low stock</h2>
-  {% if low_stock %}
-  <div class="mt-3 overflow-x-auto">
-  <table class="w-full text-left" data-testid="low-stock">
-    <caption class="sr-only">Parts below their minimum stock</caption>
-    <thead><tr><th scope="col">Part</th><th scope="col">On hand</th><th scope="col">Minimum</th></tr></thead>
-    <tbody>
-    {% for row in low_stock %}
-      <tr data-testid="low-stock-row">
-        <th scope="row"><a href="/catalog/parts/{{ row.part.pk }}/" class="underline">{{ row.part.name }}</a></th>
-        <td><span aria-hidden="true">&#9888;</span> {{ row.available }} {{ row.part.unit }} (low)</td>
-        <td>{{ row.min_stock }} {{ row.part.unit }}</td>
-      </tr>
-    {% endfor %}
-    </tbody>
-  </table>
+  <div class="grid grid-cols-[minmax(0,1fr)] items-start gap-6 xl:grid-cols-2">
+    <section aria-labelledby="low-h" class="hw-panel">
+      <div class="hw-panel-head"><h2 id="low-h" class="hw-holder">Low stock</h2></div>
+      {% if low_stock %}
+      <table class="hw-table hw-table-cards" role="table" data-testid="low-stock">
+        <caption class="hw-sr">Parts below their minimum stock</caption>
+        <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Part</th><th role="columnheader" scope="col" class="hw-num">Available</th><th role="columnheader" scope="col" class="hw-num">Minimum</th></tr></thead>
+        <tbody role="rowgroup">
+        {% for row in low_stock %}
+          <tr role="row" data-testid="low-stock-row">
+            <th role="rowheader" scope="row"><a class="hw-rowlink" href="/catalog/parts/{{ row.part.pk }}/">{{ row.part.name|nbsp_units }}</a></th>
+            <td class="hw-num" data-label="Available"><span class="hw-qty">{{ row.available }} <span class="hw-unit">{{ row.part.unit_label }}</span></span></td>
+            <td class="hw-num" data-label="Minimum"><span class="hw-qty">{{ row.min_stock }} <span class="hw-unit">{{ row.part.unit_label }}</span></span></td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      <p class="hw-panel-body"><a href="/shopping/">See the shopping list</a></p>
+      {% else %}
+      <p class="hw-panel-body" data-testid="low-stock-empty">Nothing is below its minimum.</p>
+      {% endif %}
+    </section>
+
+    <section aria-labelledby="attn-h" class="hw-panel">
+      <div class="hw-panel-head"><h2 id="attn-h" class="hw-holder">Projects missing parts</h2></div>
+      {% if attention %}
+      <ul class="hw-list" data-testid="attention">
+        {% for row in attention %}
+        <li data-testid="attention-row">
+          <span><a class="hw-rowlink" href="/projects/{{ row.project.pk }}/">{{ row.project.name }}</a> <span class="hw-muted">{{ row.project.get_status_display }}</span></span>
+          <span class="hw-badge" data-status="short"><svg class="hw-icon" aria-hidden="true"><use href="#i-package-minus"/></svg>{{ row.short_lines }} line{{ row.short_lines|pluralize }} not covered</span>
+        </li>
+        {% endfor %}
+      </ul>
+      {% if attention_total > attention|length %}
+      <p class="hw-panel-body" data-testid="attention-more">Showing {{ attention|length }} of {{ attention_total }}. <a href="/projects/">All projects</a></p>
+      {% endif %}
+      {% else %}
+      <p class="hw-panel-body" data-testid="attention-empty">Every open project has what it needs.</p>
+      {% endif %}
+    </section>
   </div>
-  <p class="mt-2"><a href="/shopping/" class="underline">See the shopping list</a></p>
-  {% else %}
-  <p class="mt-3" data-testid="low-stock-empty">Nothing is below its minimum.</p>
-  {% endif %}
-</section>
 
-<section aria-labelledby="attn-h" class="mt-8">
-  <h2 id="attn-h" class="text-xl font-semibold">Projects needing parts</h2>
-  {% if attention %}
-  <ul class="mt-3 space-y-2" data-testid="attention">
-    {% for row in attention %}
-    <li data-testid="attention-row"><span aria-hidden="true">&#9888;</span>
-      <a href="/projects/{{ row.project.pk }}/" class="underline">{{ row.project.name }}</a>
-      ({{ row.project.get_status_display }}): {{ row.short_lines }} short line{{ row.short_lines|pluralize }}</li>
-    {% endfor %}
-  </ul>
-  {% if attention_total > attention|length %}
-  <p class="mt-2" data-testid="attention-more">Showing {{ attention|length }} of {{ attention_total }}. <a href="/projects/" class="underline">All projects</a></p>
-  {% endif %}
-  {% else %}
-  <p class="mt-3" data-testid="attention-empty">Every open project has what it needs.</p>
-  {% endif %}
-</section>
-
-<section aria-labelledby="recent-h" class="mt-8">
-  <h2 id="recent-h" class="text-xl font-semibold">Recent activity</h2>
-  {% if events %}
-  <ul class="mt-3 space-y-1" data-testid="recent-events">
-    {% for event in events %}
-    <li data-testid="event-row"><a href="/audit/{{ event.pk }}/" class="underline">{{ event.summary|default:event.action }}</a>
-      <span class="text-gray-600">by {{ event.username|default:"system" }}, <time datetime="{{ event.at|date:'c' }}">{{ event.at|date:"Y-m-d H:i" }}</time></span></li>
-    {% endfor %}
-  </ul>
-  <p class="mt-2"><a href="/audit/" class="underline">All activity</a></p>
-  {% else %}
-  <p class="mt-3" data-testid="events-empty">No activity yet.</p>
-  {% endif %}
-</section>
+  <section aria-labelledby="recent-h" class="hw-panel">
+    <div class="hw-panel-head"><h2 id="recent-h" class="hw-holder">Recent activity</h2></div>
+    {% if events %}
+    <ul class="hw-list" data-testid="recent-events">
+      {% for event in events %}
+      <li data-testid="event-row"><a class="hw-rowlink" href="/audit/{{ event.pk }}/">{{ event.summary|default:event.action|nbsp_units }}</a>
+        <span class="hw-muted">by {{ event.username|default:"system" }}, <time datetime="{{ event.at|date:'c' }}">{{ event.at|date:"Y-m-d H:i" }}</time></span></li>
+      {% endfor %}
+    </ul>
+    <p class="hw-panel-body"><a href="/audit/">All activity</a></p>
+    {% else %}
+    <p class="hw-panel-body" data-testid="events-empty">No activity yet.</p>
+    {% endif %}
+  </section>
+</div>
 {% endif %}
 {% endblock %}
