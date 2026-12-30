@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.5.0] - 2026-12-30
+
+### Features
+
+- Show how to connect an AI assistant on the tokens page
+
+### Documentation
+
+- Make the README quick start work from a fresh clone
 ## [0.4.0] - 2026-12-30
 
 ### Features
