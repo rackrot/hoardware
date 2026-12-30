@@ -202,7 +202,7 @@ Read-only enforcement (three layers):
 
 Audit attribution: `ActorContext` carries user and token; the recorder stamps both on every `AuditEvent`, with `source="mcp"`.
 
-Tool list (workflow level, 16 tools: 10 read, 6 write; quantities are display-decimal strings plus the unit, ids are returned everywhere):
+Tool list (workflow level, 25 tools: 12 read, 13 write; quantities are display-decimal strings plus the unit, ids are returned everywhere). `search_parts` and `low_stock` leave tools out:
 
 | Tool | Kind | Purpose |
 | --- | --- | --- |
@@ -216,11 +216,19 @@ Tool list (workflow level, 16 tools: 10 read, 6 write; quantities are display-de
 | `check_project_availability(project_id)` | read | Same shortfall data plus what to buy |
 | `shopping_list()` | read | Computed list with supplier URL and estimated cost |
 | `recent_changes(limit, source?)` | read | Audit events with before/after |
-| `add_part(category, name, unit, attributes, min_stock?, initial_quantity?, location_id?)` | write | Create part type, optionally with first stock |
+| `search_tools(query?, category?, location_id?, limit)` | read | Tools with where each lives, condition, who has it and kit contents |
+| `list_jobs(part_id?, due_only?, limit)` | read | Maintenance jobs with their supplies and what is available |
+| `add_part(category, name, unit, attributes, min_stock?, initial_quantity?, location_id?, is_tool?, tracked_individually?)` | write | Create part or tool type, optionally with first stock |
 | `adjust_stock(part_id, delta or set_to, location_id?, stock_item_id?, reason?)` | write | Receive, remove or recount |
 | `create_project(name, lines, status?)` | write | Project with BOM |
 | `reserve_for_project(project_id, part_ids?)` / `release_reservations(project_id, part_ids?)` | write | Hold or release stock (two tools) |
 | `set_project_status(project_id, status, allow_partial?)` | write | Done consumes, Cancelled releases |
+| `save_job(name, supplies, job_id?, part_id?, stock_item_id?, every_days?, due_on?, notes?)` | write | Add or edit a maintenance job |
+| `complete_job(job_id, done_on?, note?, amounts?)` | write | Record a job as done and take its supplies from stock |
+| `take_out(part_id?, stock_item_id?, quantity?, project_id?, holder?)` / `return_tool(checkout_id, quantity?)` | write | Take a tool out, bring it back (two tools) |
+| `write_off(reason, part_id?, stock_item_id?, quantity?, checkout_id?)` | write | Remove a lost or discarded tool from stock |
+| `set_condition(condition, part_id?, stock_item_id?)` | write | OK, needs repair or broken |
+| `set_kit(items, part_id?, stock_item_id?)` | write | Replace a kit's contents checklist |
 
 Deliberately omitted from MCP v1 (web only): delete operations, location edits, CSV, labels, photo upload, tokens, and `undo` (undo stays a human action in the audit UI). Writes apply immediately, as VISION specifies. Errors come back as readable tool errors (`InsufficientStock`, `ShortfallError`, validation messages), never stack traces.
 
