@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.0] - 2026-12-30
+
+### Features
+
+- Add a tool flag and a Tools page
+- Track maintenance jobs and their supplies
+- Take tools out, return them and record condition
 ## [0.5.0] - 2026-12-30
 
 ### Features
