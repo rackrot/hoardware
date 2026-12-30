@@ -16,6 +16,7 @@ from inventory.models import (
     AttributeDefinition,
     Category,
     Checkout,
+    KitItem,
     MaintenanceTask,
     PartType,
 )
@@ -229,6 +230,16 @@ def check_nothing_out(part: PartType) -> None:
         raise CatalogError(f"{part.name!r} has units taken out, so it stays a tool.")
 
 
+def has_kit(part: PartType) -> bool:
+    return KitItem.objects.filter(stock_item__part_type=part).exists()
+
+
+def check_no_kit(part: PartType) -> None:
+    """A part with a contents checklist stays a tool."""
+    if has_kit(part):
+        raise CatalogError(f"{part.name!r} has a contents list, so it stays a tool.")
+
+
 def check_unit_unused_by_jobs(part: PartType) -> None:
     """A job's amounts are stored in base units of the part's unit."""
     if part.job_supplies.exists():
@@ -327,6 +338,7 @@ def update_part_type(part: PartType, **fields: Any) -> PartType:
         else:
             check_no_jobs(part)
             check_nothing_out(part)
+            check_no_kit(part)
         _save(part)
         return part
 

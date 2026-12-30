@@ -8,7 +8,7 @@ from django.forms.models import ModelChoiceIterator
 
 from inventory import attributes as attribute_rules
 from inventory.csvio import MAX_CELL_CHARS, format_price
-from inventory.labels import location_paths
+from inventory.labels import location_paths, unit_names
 from inventory.models import (
     AttributeDefinition,
     Category,
@@ -289,10 +289,10 @@ class _ItemForm(CatalogForm):
         items = part.stock_items.select_related("location")
         paths = location_paths([item.location for item in items])
         self.fields["item"].queryset = items
+        names = unit_names(items, paths)
         self.fields["item"].label_from_instance = lambda item: (
-            # The choices are queried again at render time and may hold a newer bin.
-            paths.get(item.location_id, item.location.name)
-            + (f" ({item.label})" if item.label else "")
+            # The choices are queried again at render time and may hold a newer row.
+            (names.get(item.pk) or unit_names([item], paths)[item.pk])
             + f": {format_quantity(item.quantity, part.unit)}"
         )
 

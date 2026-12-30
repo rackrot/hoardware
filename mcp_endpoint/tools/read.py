@@ -11,6 +11,7 @@ from inventory.labels import location_paths
 from inventory.models import (
     Category,
     Checkout,
+    KitItem,
     Location,
     MaintenanceTask,
     PartType,
@@ -97,8 +98,8 @@ def search_tools(
 ) -> dict:
     """Find tools (things kept, not used up: hand and power tools, instruments, machines)
     with their stock rows; each row's location is where the tool lives, its `condition`
-    (individually tracked tools only) whether it is usable, and `take_outs` who has units
-    of it now.
+    (individually tracked tools only) whether it is usable, `take_outs` who has units
+    of it now, and `contents` a kit's checklist with how many of each are missing.
 
     The filters work as in search_parts, which does not list tools. A tool's part_id
     works with get_part and adjust_stock. Read only.
@@ -113,6 +114,11 @@ def search_tools(
     ):
         rows.setdefault(item.part_type_id, []).append(item)
     paths = location_paths([i.location for items in rows.values() for i in items])
+    contents: dict[int, list[dict]] = {}
+    for line in KitItem.objects.filter(stock_item__part_type__in=found):
+        contents.setdefault(line.stock_item_id, []).append(
+            {"name": line.name, "quantity": line.quantity, "missing": line.missing}
+        )
     taken: dict[int, list[dict]] = {}
     for checkout in CHECKOUTS.filter(stock_item__part_type__in=found, returned_at=None):
         taken.setdefault(checkout.stock_item_id, []).append(checkout_dict(checkout))
@@ -124,6 +130,7 @@ def search_tools(
             row["location"]["full_name"] = paths[item.location_id]
             row["condition"] = item.condition if part.tracked_individually else None
             row["take_outs"] = taken.get(item.pk, [])
+            row["contents"] = contents.get(item.pk, [])
             stock.append(row)
         out.append({**part_dict(part), "stock": stock})
     return {"tools": out, "truncated": truncated}

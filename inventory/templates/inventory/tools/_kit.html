@@ -1,0 +1,36 @@
+{% load amounts %}
+{% for kit in tool.kits %}
+<section class="hw-panel mb-4" aria-labelledby="contents-{{ kit.pk }}" data-testid="tool-kit">
+  <div class="hw-panel-head"><h2 class="hw-holder" id="contents-{{ kit.pk }}">Contents</h2>{% if kit.badge %}{% include "inventory/tools/_job_badge.html" with badge=kit.badge %}{% endif %}</div>
+  {% if kit.name %}<p class="hw-panel-body"><strong>{{ kit.name }}</strong></p>{% endif %}
+  {% if kit.items %}
+  <ul class="hw-list">
+    {% for item in kit.items %}
+    <li data-testid="kit-item">
+      <div>{{ item.name|nbsp_units }} <span class="hw-muted">× {{ item.quantity }}</span></div>
+      {% if item.missing %}<span class="hw-badge" data-status="short"><svg class="hw-icon" aria-hidden="true"><use href="#i-package-minus"/></svg>{{ item.missing }} missing</span>{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="hw-panel-body">No contents listed.</p>
+  {% endif %}
+  <details class="hw-disclosure" data-testid="kit-details"{% if kit.form.is_bound %} open{% endif %}>
+    <summary>Edit contents</summary>
+    <form method="post" action="{% url 'inventory:set_kit' part.pk %}" novalidate class="hw-form hw-panel-body" data-testid="kit-form">
+      {% csrf_token %}
+      {% include "inventory/catalog/_form_errors.html" with form=kit.form %}
+      {% for field in kit.form.hidden_fields %}{{ field }}{% endfor %}
+      {{ kit.form.lines.management_form }}
+      <p class="hw-muted hw-small">Clear an item's name to remove it. A blank quantity counts as 1.</p>
+      {% for line in kit.form.lines %}
+      <fieldset class="grid grid-cols-[minmax(0,1fr)_5rem_5rem] items-start gap-2">
+        <legend class="hw-sr">Item {{ forloop.counter }}</legend>
+        {% for field in line %}{% include "inventory/catalog/_field.html" %}{% endfor %}
+      </fieldset>
+      {% endfor %}
+      {% include "inventory/catalog/_submit.html" with testid="kit-submit" label="Save contents" %}
+    </form>
+  </details>
+</section>
+{% endfor %}

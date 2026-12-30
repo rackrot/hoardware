@@ -35,7 +35,7 @@ from inventory.forms_catalog import (
     SetQuantityForm,
 )
 from inventory.jobs_page import maintenance
-from inventory.labels import location_paths
+from inventory.labels import location_paths, unit_names
 from inventory.models import (
     AttributeDefinition,
     Category,
@@ -182,6 +182,7 @@ def _stock_context(
             project__status__in=stock.HOLDING_STATUSES,
         ).select_related("project")
     ]
+    names = unit_names(rows, paths)
     return {
         "row": part_row(part),
         "part": part,
@@ -201,12 +202,7 @@ def _stock_context(
         "bins": _bins(part, selected) if selected else [],
         # Emptied instances are history, not somewhere to take from.
         "choices": [
-            (
-                item.pk,
-                paths[item.location_id]
-                + (f" ({item.label})" if item.label else "")
-                + f": {_qty(item.quantity, part)}",
-            )
+            (item.pk, f"{names[item.pk]}: {_qty(item.quantity, part)}")
             for item in rows
             if item.quantity or not item.is_instance or item == selected
         ],

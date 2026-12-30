@@ -6,6 +6,7 @@ from .models import (
     AttributeDefinition,
     Category,
     Checkout,
+    KitItem,
     Location,
     MaintenanceLog,
     MaintenanceTask,
@@ -41,5 +42,6 @@ for model in (
     TaskSupply,
     MaintenanceLog,
     Checkout,
+    KitItem,
 ):
     admin.site.register(model, ReadOnlyAdmin)

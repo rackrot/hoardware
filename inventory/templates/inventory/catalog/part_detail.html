@@ -27,6 +27,7 @@
 {# A tool's whereabouts: first on a phone, top right on a wide screen. #}
 {% if tool %}<div class="grid gap-4 xl:col-start-2 xl:row-start-1">{% include "inventory/tools/_tool.html" %}</div>{% endif %}
 <div{% if tool %} class="xl:col-start-1 xl:row-span-2 xl:row-start-1"{% endif %}>
+{% if tool.kits %}{% include "inventory/tools/_kit.html" %}{% endif %}
 {% if maintenance %}{% include "inventory/tools/_maintenance.html" %}{% endif %}
 <div id="stock-status" role="status" aria-live="polite" data-testid="stock-status" class="*:mb-4">{% include "inventory/catalog/_stock_message.html" %}</div>
 {# htmx keeps the focus on a control with an id. If the used one is gone or disabled, a one-tap button takes it back and any other form hands it to the heading. The one-tap buttons are preserved across swaps, so their disabled state is set here. #}

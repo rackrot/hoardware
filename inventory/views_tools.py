@@ -1,5 +1,5 @@
-"""The Tools page, maintenance jobs and take-outs. A tool's own page is the part page
-(`views_catalog.part_detail`), with its take-outs and condition."""
+"""The Tools page, maintenance jobs, take-outs and kit contents. A tool's own page is the part page
+(`views_catalog.part_detail`), with its take-outs, condition and contents."""
 
 from collections.abc import Callable
 
@@ -21,7 +21,7 @@ from inventory.forms_tools import (
     supply_initial,
 )
 from inventory.jobs_page import due_jobs
-from inventory.labels import location_paths
+from inventory.labels import location_paths, unit_codes, unit_names
 from inventory.models import Checkout, MaintenanceTask, PartType, StockItem
 from inventory.services import tools
 from inventory.tool_page import ToolPage, whereabouts
@@ -52,8 +52,12 @@ def tool_list(request: HttpRequest) -> HttpResponse:
     paths = location_paths(
         [item.location for p in page.object_list for item in p.stocked]
     )
-    due = due_jobs(list(page.object_list))
-    state = whereabouts(list(page.object_list))
+    codes = {}
+    for part in page.object_list:
+        if part.tracked_individually:
+            codes |= unit_codes(part.stocked)
+    due = due_jobs(list(page.object_list), codes)
+    state = whereabouts(list(page.object_list), codes)
     rows = [
         part_row(p)
         | state[p.pk]
@@ -81,11 +85,9 @@ def job_add(request: HttpRequest, pk: int) -> HttpResponse:
     units = part.stock_items.select_related("location").filter(quantity__gt=0)
     if not units:
         raise Http404("There is no such tool in stock.")
-    paths = location_paths([item.location for item in units])
-    labels = {
-        item.pk: paths[item.location_id] + (f" ({item.label})" if item.label else "")
-        for item in units
-    }
+    # Named among all rows, as the page that showed the picker does.
+    rows = part.stock_items.select_related("location")
+    labels = unit_names(rows, location_paths([item.location for item in rows]))
     form = JobForm(request.POST, units=units, labels=labels, prefix="job")
     formset = SupplyFormSet(request.POST, prefix="supply")
     if all([form.is_valid(), formset.is_valid()]):
@@ -279,6 +281,25 @@ def set_condition(request: HttpRequest, pk: int) -> HttpResponse:
         return f"Saved the condition of {part.name}."
 
     return _write(request, part, "tool.condition", write)
+
+
+@require_POST
+@busy_503
+def set_kit(request: HttpRequest, pk: int) -> HttpResponse:
+    part = _tool(pk)
+    key = _key(part, request, "item")
+    item = _row(part, key)
+    form = ToolPage(part).kit_form(item.pk, request.POST)
+    if form.is_valid():
+        try:
+            with transaction.atomic(), audit_action("tool.kit") as a:
+                tools.set_kit(item, form.chosen(), seen=form.cleaned_data["seen"])
+        except SERVICE_ERRORS as exc:
+            form.add_service_error(exc)
+        else:
+            _toast(request, f"Saved the contents of {part.name}.", a.event_id)
+            return redirect("inventory:part_detail", pk=part.pk)
+    return _refused(request, part, "kit", item.pk, form)
 
 
 @require_POST
