@@ -448,11 +448,14 @@ def _broken_rules(steps: list[_Step]) -> dict[tuple, str]:
 def _newly_locked(steps: list[_Step]) -> list[str]:
     """A rule about the change itself, not the resulting rows (catalog's locked fields)."""
     units = [
-        f"{step.obj.name}: it is a job supply, so its unit is locked"
+        f"{step.obj.name}: it is {why}, so its unit is locked"
         for step in steps
-        if isinstance(step.obj, PartType)
-        and "unit" in step.values
-        and TaskSupply.objects.filter(part_id=step.obj.pk).exists()
+        if isinstance(step.obj, PartType) and "unit" in step.values
+        for used, why in (
+            (step.obj.project_lines, "on a project BOM"),
+            (step.obj.job_supplies, "a job supply"),
+        )
+        if used.exists()
     ]
     return units + [
         f"{step.obj.name}: unit and tracking are locked once stock exists"

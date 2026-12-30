@@ -549,7 +549,7 @@ def _plan_part(
             raise ValueError("unit and tracking cannot change once stock exists")
         if "unit" in changes:
             try:
-                catalog.check_unit_unused_by_jobs(part)
+                catalog.check_unit_unused(part)
             except catalog.CatalogError as exc:
                 raise ValueError(str(exc)) from None
     if stated.get("is_tool", part is not None and part.is_tool):

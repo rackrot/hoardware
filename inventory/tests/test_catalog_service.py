@@ -4,6 +4,7 @@ from django.utils import timezone
 
 from audit.context import ActorContext, use_actor
 from audit.models import AuditChange, AuditEvent
+from audit.undo import UndoConflict, undo
 from inventory.models import AttributeDefinition, PartType
 from inventory.services import catalog
 from inventory.tests.factories import (
@@ -22,6 +23,23 @@ Type = AttributeDefinition.Type
 
 def events() -> list[str]:
     return list(AuditEvent.objects.order_by("id").values_list("action", flat=True))
+
+
+def test_unit_is_locked_while_a_project_lists_the_part_also_for_undo(user) -> None:
+    part = make_part()
+    catalog.update_part_type(part, unit="g")
+    changed = AuditEvent.objects.latest("id")
+    line = ProjectLine.objects.create(
+        project=Project.objects.create(name="Stand"), part_type=part, quantity=5000
+    )
+
+    with pytest.raises(catalog.LockedField):
+        catalog.update_part_type(part, unit="m")
+    actor = ActorContext(user.pk, user.username, None, "", "web", False)
+    with use_actor(actor), pytest.raises(UndoConflict, match="unit is locked"):
+        undo(changed)
+    line.delete()
+    assert catalog.update_part_type(part, unit="m").unit == "m"
 
 
 def test_each_call_writes_one_event() -> None:
