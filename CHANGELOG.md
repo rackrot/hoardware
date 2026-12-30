@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.7.0] - 2026-12-30
+
+### Features
+
+- Add contents checklists to tool kits
+
+### Documentation
+
+- Describe tool tracking and what the app does now
 ## [0.6.0] - 2026-12-30
 
 ### Features
