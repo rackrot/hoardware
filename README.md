@@ -24,15 +24,19 @@ A Django web app that uses htmx for partial page updates and Tailwind CSS for st
 ## Quick start
 
 ```sh
-mise install
+mise trust && mise install
+export DJANGO_DEBUG=true   # debug is off by default; local development only
 uv sync
 uv run python manage.py tailwind install
 uv run python manage.py tailwind build
-export DJANGO_DEBUG=true   # debug is off by default; local development only
-uv run python manage.py runserver
+uv run python manage.py migrate
+uv run python manage.py createsuperuser
+uv run uvicorn config.asgi:application --reload   # not runserver: it has no /mcp
 ```
 
-Open <http://127.0.0.1:8000/>. While editing templates, run `mise run css` in a second terminal to rebuild the CSS on change.
+Open <http://127.0.0.1:8000/> and log in. While editing templates, run `mise run css` in a second terminal to rebuild the CSS on change.
+
+To connect an AI assistant over MCP, create a token under **Tokens**; that page shows the command and settings to use.
 
 ## Configuration
 

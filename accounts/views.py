@@ -1,6 +1,7 @@
 from datetime import datetime, time
 
 from django import forms
+from django.conf import settings
 from django.contrib.auth.decorators import login_required
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
@@ -25,6 +26,7 @@ class TokenForm(forms.Form):
 
 
 def _render_list(request, form, new_secret=None, status=200):
+    base = settings.HOARDWARE_BASE_URL or request.build_absolute_uri("/")
     response = render(
         request,
         "accounts/tokens.html",
@@ -32,6 +34,8 @@ def _render_list(request, form, new_secret=None, status=200):
             "tokens": ApiToken.objects.filter(user=request.user),
             "form": form,
             "new_secret": new_secret,
+            # The same public base as the QR labels (inventory.labels.scan_url).
+            "mcp_url": f"{base.rstrip('/')}/mcp",
         },
         status=status,
     )

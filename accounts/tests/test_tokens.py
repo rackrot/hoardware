@@ -112,6 +112,20 @@ def test_create_view_shows_secret_once_and_it_verifies(
     assert raw not in client_logged_in.get("/accounts/tokens/").content.decode()
 
 
+def test_connect_command_uses_the_public_url_and_a_new_token(
+    client_logged_in: Client, settings
+) -> None:
+    settings.HOARDWARE_BASE_URL = "https://inv.example/"
+
+    before = client_logged_in.get("/accounts/tokens/").content.decode()
+    response = client_logged_in.post("/accounts/tokens/", {"name": "laptop"})
+
+    command = "claude mcp add --transport http hoardware https://inv.example/mcp"
+    assert command in before and "Authorization: Bearer YOUR_TOKEN" in before
+    raw = response.context["new_secret"]
+    assert f"Authorization: Bearer {raw}" in response.content.decode()
+
+
 def test_create_view_rejects_past_expiry(client_logged_in: Client) -> None:
     yesterday = timezone.localdate() - timedelta(days=1)
 
