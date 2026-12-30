@@ -4,12 +4,14 @@
     {% if row.low %}<span{% if moved.available %} class="hw-appear"{% endif %}>{% include "inventory/catalog/_low_stock.html" %}</span>{% endif %}
   </div>
 
+  {% if not part.is_tool %}
   <dl class="hw-figures" data-testid="stock-totals">
     <div class="hw-figure hw-figure-main"><dt>On hand</dt><dd data-testid="on-hand"><span class="inline-block {{ moved.on_hand }}">{{ row.on_hand }}</span></dd></div>
     <div class="hw-figure"><dt>Reserved</dt><dd data-testid="reserved"><span class="inline-block {{ moved.reserved }}">{{ row.reserved }}</span></dd></div>
     <div class="hw-figure"><dt>Available</dt><dd data-testid="available"><span class="inline-block {{ moved.available }}">{{ row.available }}</span></dd></div>
     {% if row.min_stock %}<div class="hw-figure"><dt>Minimum</dt><dd>{{ row.min_stock }}</dd></div>{% endif %}
   </dl>
+  {% endif %}
 
   {# An individual tool with one row has nothing to tap or pick. #}
   {% if has_rows and not part.is_tool or has_rows and not part.tracked_individually or choices|length > 1 %}
@@ -117,7 +119,7 @@
 </section>
 
 <div id="where" data-can-take="{{ can_take|yesno:'true,false' }}">
-  {% if selected %}
+  {% if selected and not part.is_tool %}{# a tool's own panels say where it is #}
   <section class="hw-panel mt-4" aria-labelledby="where-heading" data-testid="where">
     <div class="hw-panel-head"><h2 class="hw-holder" id="where-heading">Where it is</h2></div>
     <div class="hw-panel-body grid gap-3">

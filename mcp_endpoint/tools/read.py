@@ -10,12 +10,14 @@ from audit.models import AuditChange, AuditEvent
 from inventory.labels import location_paths
 from inventory.models import (
     Category,
+    Checkout,
     Location,
     MaintenanceTask,
     PartType,
     StockItem,
 )
 from mcp_endpoint.serializers import (
+    checkout_dict,
     event_dict,
     job_dict,
     line_dict,
@@ -32,6 +34,8 @@ from shopping import services as shopping
 
 MAX_CHANGES_PER_EVENT = 50
 _PART_LIST = PartType.objects.select_related("category")
+
+CHECKOUTS = Checkout.objects.select_related("stock_item__part_type", "project")
 
 
 def _matching(
@@ -92,7 +96,9 @@ def search_tools(
     limit: Limit = DEFAULT_LIMIT,
 ) -> dict:
     """Find tools (things kept, not used up: hand and power tools, instruments, machines)
-    with their stock rows; each row's location is where the tool lives.
+    with their stock rows; each row's location is where the tool lives, its `condition`
+    (individually tracked tools only) whether it is usable, and `take_outs` who has units
+    of it now.
 
     The filters work as in search_parts, which does not list tools. A tool's part_id
     works with get_part and adjust_stock. Read only.
@@ -107,12 +113,17 @@ def search_tools(
     ):
         rows.setdefault(item.part_type_id, []).append(item)
     paths = location_paths([i.location for items in rows.values() for i in items])
+    taken: dict[int, list[dict]] = {}
+    for checkout in CHECKOUTS.filter(stock_item__part_type__in=found, returned_at=None):
+        taken.setdefault(checkout.stock_item_id, []).append(checkout_dict(checkout))
     out = []
     for part in found:
         stock = []
         for item in rows.get(part.pk, []):
             row = stock_item_dict(item)
             row["location"]["full_name"] = paths[item.location_id]
+            row["condition"] = item.condition if part.tracked_individually else None
+            row["take_outs"] = taken.get(item.pk, [])
             stock.append(row)
         out.append({**part_dict(part), "stock": stock})
     return {"tools": out, "truncated": truncated}
@@ -329,6 +340,10 @@ def project_detail(project: Project) -> dict:
     return {
         **project_dict(project, _short_lines(project)),
         "lines": project_lines(project),
+        "tools_out": [
+            checkout_dict(c)
+            for c in CHECKOUTS.filter(project=project, returned_at=None)
+        ],
     }
 
 
@@ -336,6 +351,7 @@ def project_detail(project: Project) -> dict:
 def get_project(project_id: Id) -> dict:
     """One project with its bill of materials: per line the quantity needed, the amount
     held (reserved) for it, the amount consumed, what is available, and the shortfall.
+    `tools_out` lists the tools still out for it.
 
     Use before reserve_for_project, release_reservations or set_project_status to see what
     would happen. Read only.

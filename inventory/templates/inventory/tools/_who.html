@@ -1,0 +1,1 @@
+{% if takeout.checkout.project_id %}<a class="hw-rowlink" href="{% url 'projects:detail' takeout.checkout.project_id %}">{{ takeout.who }}</a>{% else %}<strong>{{ takeout.who }}</strong>{% endif %}{% if since %}, since {{ takeout.checkout.taken_at|date:"j M Y" }}{% endif %}

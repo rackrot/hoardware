@@ -15,6 +15,7 @@ from inventory import attributes as attribute_rules
 from inventory.models import (
     AttributeDefinition,
     Category,
+    Checkout,
     MaintenanceTask,
     PartType,
 )
@@ -216,6 +217,18 @@ def check_no_jobs(part: PartType) -> None:
         raise CatalogError(f"{part.name!r} has maintenance jobs, so it stays a tool.")
 
 
+def has_tools_out(part: PartType) -> bool:
+    return Checkout.objects.filter(
+        stock_item__part_type=part, returned_at=None
+    ).exists()
+
+
+def check_nothing_out(part: PartType) -> None:
+    """A part with units taken out stays a tool."""
+    if has_tools_out(part):
+        raise CatalogError(f"{part.name!r} has units taken out, so it stays a tool.")
+
+
 def check_unit_unused_by_jobs(part: PartType) -> None:
     """A job's amounts are stored in base units of the part's unit."""
     if part.job_supplies.exists():
@@ -313,6 +326,7 @@ def update_part_type(part: PartType, **fields: Any) -> PartType:
             )
         else:
             check_no_jobs(part)
+            check_nothing_out(part)
         _save(part)
         return part
 

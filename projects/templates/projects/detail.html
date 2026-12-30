@@ -32,6 +32,16 @@
 <div id="bom" hx-on::after-swap="if (document.activeElement === document.body) document.getElementById('bom-h')?.focus()">
 {% include "projects/_bom.html" %}
 </div>
+  {% if tools_out %}
+  <section class="hw-panel mt-6" aria-labelledby="out-h" data-testid="tools-out">
+    <div class="hw-panel-head"><h2 class="hw-holder" id="out-h">Tools still out</h2></div>
+    <ul class="hw-list">
+      {% for checkout, amount, home in tools_out %}
+      <li><div><a class="hw-rowlink" href="{% url 'inventory:part_detail' checkout.stock_item.part_type_id %}">{{ checkout.stock_item.part_type.name }}</a><div class="hw-muted hw-small">Since {{ checkout.taken_at|date:"j M Y" }} · from {{ home }}</div></div><span class="hw-data hw-qty">{{ amount }}</span></li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
   {% if editable %}
   <section class="hw-panel mt-6" aria-labelledby="add-h">
     <div class="hw-panel-head"><h2 class="hw-holder" id="add-h">Add a part</h2></div>

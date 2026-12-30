@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from audit.recorder import audit_action
 from inventory.models import (
     Category,
+    Checkout,
     Location,
     MaintenanceTask,
     PartType,
@@ -23,7 +24,13 @@ from inventory.models import (
 )
 from inventory.services import catalog, stock, tools
 from inventory.units import format_amount
-from mcp_endpoint.serializers import job_dict, part_dict, qty, stock_item_dict
+from mcp_endpoint.serializers import (
+    checkout_dict,
+    job_dict,
+    part_dict,
+    qty,
+    stock_item_dict,
+)
 from mcp_endpoint.tools.common import (
     Id,
     Quantity,
@@ -33,7 +40,7 @@ from mcp_endpoint.tools.common import (
     parse_qty,
     tool,
 )
-from mcp_endpoint.tools.read import JOBS, project_detail
+from mcp_endpoint.tools.read import CHECKOUTS, JOBS, project_detail
 from projects.models import Project, ProjectLine
 from projects.services import projects as project_service
 from projects.services import reservations
@@ -71,15 +78,15 @@ def _amounts(supplies: list[Supply]) -> list[tuple[PartType, int]]:
     return out
 
 
-def _job_tool_row(part_id: int | None, stock_item_id: int | None) -> StockItem:
-    """The tool row a new job goes on: the one named, or the tool's only one."""
+def _tool_row(part_id: int | None, stock_item_id: int | None) -> StockItem:
+    """The tool row a write works on: the one named, or the tool's only one in stock."""
     if stock_item_id is not None:
         item = get_row(StockItem, stock_item_id, "stock item")
         if part_id is not None and item.part_type_id != part_id:
             raise ToolError(f"Stock item {item.pk} does not belong to part {part_id}.")
         return item
     if part_id is None:
-        raise ToolError("Give part_id or stock_item_id for a new job.")
+        raise ToolError("Give part_id or stock_item_id.")
     part = get_row(PartType, part_id, "part")
     rows = list(StockItem.objects.filter(part_type=part, quantity__gt=0)[:2])
     if len(rows) != 1:
@@ -118,7 +125,7 @@ def save_job(
             raise ToolError("A job stays on its tool; give only job_id to change it.")
         job = get_row(MaintenanceTask, job_id, "job")
     else:
-        item = _job_tool_row(part_id, stock_item_id)
+        item = _tool_row(part_id, stock_item_id)
     job = tools.save_job(
         item,
         job=job,
@@ -152,6 +159,88 @@ def complete_job(
         job, done_on or timezone.localdate(), note=note, amounts=used
     )
     return {"used": log.used, "short": short, "job": job_dict(JOBS.get(pk=job.pk))}
+
+
+def _units(text: str | None, name: str = "quantity") -> int | None:
+    return None if text is None else parse_qty(text, "count", name)
+
+
+@tool(write=True)
+def take_out(
+    part_id: Id | None = None,
+    stock_item_id: Id | None = None,
+    quantity: Quantity = "1",
+    project_id: Id | None = None,
+    holder: Annotated[str, Field(max_length=200)] = "",
+) -> dict:
+    """Record that a tool is taken out, for a project or with a person. Writes data;
+    stock, location and availability are unchanged.
+
+    Name the tool with `part_id`, or `stock_item_id` when it has several rows. Give
+    exactly one of `project_id` (a planned or active project) and `holder` (a free-text
+    name). `quantity` is how many of a counted tool. `warning` says if the tool is broken;
+    it is still taken out.
+    """
+    item = _tool_row(part_id, stock_item_id)
+    project = None if project_id is None else get_row(Project, project_id, "project")
+    checkout = tools.take_out(item, _units(quantity), project=project, holder=holder)
+    broken = item.condition == StockItem.Condition.BROKEN
+    return {
+        "take_out": checkout_dict(checkout),
+        "warning": "This tool is broken." if broken else None,
+    }
+
+
+@tool(write=True)
+def return_tool(checkout_id: Id, quantity: Quantity | None = None) -> dict:
+    """Return a tool that was taken out. Writes data; stock is unchanged.
+
+    `checkout_id` comes from search_tools or get_project. Without `quantity` everything
+    still out on it is returned; with it only that many, and the rest stays out.
+    """
+    checkout = get_row(Checkout, checkout_id, "take-out")
+    tools.return_tool(checkout, _units(quantity))
+    return {"take_out": checkout_dict(CHECKOUTS.get(pk=checkout.pk))}
+
+
+@tool(write=True)
+def write_off(
+    reason: Annotated[str, Field(min_length=1, max_length=200)],
+    part_id: Id | None = None,
+    stock_item_id: Id | None = None,
+    quantity: Quantity = "1",
+    checkout_id: Id | None = None,
+) -> dict:
+    """Remove a lost or discarded tool from stock. Writes data and CHANGES STOCK.
+
+    Name it with `part_id` (or `stock_item_id` when it has several rows). An individually
+    tracked tool that is out has its take-out closed. For a counted tool `checkout_id`
+    writes off units that are out on it; without it they come from those in place. One
+    audit event, which a person can undo in the web audit log.
+    """
+    checkout = None
+    if checkout_id is not None:
+        checkout = get_row(Checkout, checkout_id, "take-out")
+        if part_id is None and stock_item_id is None:
+            stock_item_id = checkout.stock_item_id
+    item = _tool_row(part_id, stock_item_id)
+    tools.write_off(item, _units(quantity), reason, checkout=checkout)
+    return _part_result(item.part_type_id)
+
+
+@tool(write=True)
+def set_condition(
+    condition: Literal["ok", "needs_repair", "broken"],
+    part_id: Id | None = None,
+    stock_item_id: Id | None = None,
+) -> dict:
+    """Set the condition of an individually tracked tool. Writes data; stock is unchanged.
+
+    Name it with `part_id`, or `stock_item_id` when there are several units.
+    """
+    item = _tool_row(part_id, stock_item_id)
+    tools.set_condition(item, condition)
+    return _part_result(item.part_type_id)
 
 
 def _part_result(part_id: int) -> dict:

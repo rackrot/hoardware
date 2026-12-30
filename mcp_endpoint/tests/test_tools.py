@@ -22,12 +22,13 @@ from core.views import low_stock_parts
 from inventory.filters import PartTypeFilter
 from inventory.models import (
     Category,
+    Checkout,
     MaintenanceTask,
     PartPhoto,
     PartType,
     StockItem,
 )
-from inventory.services import catalog, stock
+from inventory.services import catalog, stock, tools
 from inventory.tests.factories import (
     make_category,
     make_location,
@@ -735,6 +736,8 @@ def db_state() -> tuple:
     """Everything a write tool could change."""
     return (
         AuditEvent.objects.count(),
+        list(Checkout.objects.values_list("id", "quantity", "returned_at")),
+        list(StockItem.objects.values_list("id", "condition")),
         list(PartType.objects.values_list("id", "on_hand", "reserved")),
         list(StockItem.objects.values_list("id", "quantity")),
         list(Project.objects.values_list("id", "status")),
@@ -760,9 +763,15 @@ def write_calls() -> dict[str, dict]:
     wrench = make_part(name="Printer", is_tool=True, tracked_individually=True)
     item = stock.receive(wrench, place, 1)
     job = MaintenanceTask.objects.create(stock_item=item, name="Lubricate")
+    saw = make_part(name="Saw", is_tool=True)
+    lent = tools.take_out(stock.receive(saw, place, 1), holder="Alex")
     return {
         "complete_job": {"job_id": job.pk},
         "save_job": {"name": "Tighten", "supplies": [], "part_id": wrench.pk},
+        "take_out": {"part_id": wrench.pk, "holder": "Sam"},
+        "return_tool": {"checkout_id": lent.pk},
+        "write_off": {"reason": "lost", "stock_item_id": item.pk},
+        "set_condition": {"condition": "broken", "stock_item_id": item.pk},
         "add_part": {"category": "Cat", "name": "New", "unit": "count"},
         "adjust_stock": {"part_id": part.pk, "delta": "1", "location_id": place.pk},
         "create_project": {"name": "New", "lines": []},
@@ -783,6 +792,10 @@ def test_every_write_tool_has_a_guard_case() -> None:
         "set_project_status",
         "save_job",
         "complete_job",
+        "take_out",
+        "return_tool",
+        "write_off",
+        "set_condition",
     }
 
 
@@ -898,7 +911,7 @@ def test_registry_imports_first_in_a_fresh_process() -> None:
         check=False,
     )
     assert done.returncode == 0, done.stderr
-    assert done.stdout.strip() == "20"
+    assert done.stdout.strip() == "24"
 
 
 def test_adjust_stock_ignores_emptied_rows_when_picking_the_target() -> None:

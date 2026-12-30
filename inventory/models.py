@@ -272,6 +272,13 @@ class Location(TimeStampedModel):
 
 
 class StockItem(TimeStampedModel):
+    class Condition(models.TextChoices):
+        """How usable an individually tracked tool is."""
+
+        OK = "ok", "OK"
+        NEEDS_REPAIR = "needs_repair", "Needs repair"
+        BROKEN = "broken", "Broken"
+
     part_type = models.ForeignKey(
         PartType, on_delete=models.PROTECT, related_name="stock_items"
     )
@@ -286,6 +293,7 @@ class StockItem(TimeStampedModel):
     is_instance = models.BooleanField(
         default=False, editable=False
     )  # copied from the part on create
+    condition = models.CharField(max_length=12, choices=Condition, default=Condition.OK)
     code = models.CharField(
         max_length=9, unique=True, default=new_stock_code, editable=False
     )
@@ -314,6 +322,43 @@ class StockItem(TimeStampedModel):
 
     def __str__(self) -> str:
         return f"{self.part_type} @ {self.location}"
+
+
+class Checkout(models.Model):
+    """Units of a tool that are out, for a project or with a named person. A returned one
+    keeps `returned_at`; on an open one `quantity` is what is still out."""
+
+    stock_item = models.ForeignKey(
+        StockItem, on_delete=models.PROTECT, related_name="checkouts"
+    )
+    quantity = models.BigIntegerField()
+    project = models.ForeignKey(
+        "projects.Project",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="checkouts",
+    )
+    holder = models.CharField(max_length=200, blank=True)
+    taken_at = models.DateTimeField(default=timezone.now)
+    returned_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["taken_at", "id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(quantity__gt=0, quantity__lte=MAX_QUANTITY),
+                name="checkout_quantity_between_1_and_max",
+            ),
+            models.CheckConstraint(
+                condition=Q(project__isnull=False, holder="")
+                | (Q(project__isnull=True) & ~Q(holder="")),
+                name="checkout_project_or_holder",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.quantity} of stock item {self.stock_item_id} out"
 
 
 class MaintenanceTask(TimeStampedModel):
