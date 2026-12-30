@@ -240,8 +240,10 @@ def check_no_kit(part: PartType) -> None:
         raise CatalogError(f"{part.name!r} has a contents list, so it stays a tool.")
 
 
-def check_unit_unused_by_jobs(part: PartType) -> None:
-    """A job's amounts are stored in base units of the part's unit."""
+def check_unit_unused(part: PartType) -> None:
+    """Project lines and job supplies store amounts in base units of the part's unit."""
+    if part.project_lines.exists():
+        raise LockedField(f"{part.name!r} is on a project BOM, so its unit is locked.")
     if part.job_supplies.exists():
         raise LockedField(f"{part.name!r} is a job supply, so its unit is locked.")
 
@@ -321,7 +323,7 @@ def update_part_type(part: PartType, **fields: Any) -> PartType:
         if changes_lock and part.stock_items.exists():
             raise LockedField("Unit and tracking are locked once stock exists.")
         if "unit" in fields and fields["unit"] != part.unit:
-            check_unit_unused_by_jobs(part)
+            check_unit_unused(part)
         if "attributes" in fields:
             visible = {d.key for d in part.category.attribute_definitions.all()}
             hidden = {k: v for k, v in part.attributes.items() if k not in visible}
