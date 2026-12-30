@@ -1,6 +1,31 @@
 # Changelog
 
-## [0.3.2] - 2026-12-28
+## [0.4.0] - 2026-12-30
+
+### Features
+
+- Show pcs and describe stock activity in sentences
+- Flag parts as low on available stock and show it on the dashboard
+- Add the new Hoardware design tokens, components and fonts
+- Replace the top bar with a side menu and a phone tab bar
+- Tick items off the shopping list
+- Show project readiness and held lines
+- Print 70 x 30 mm labels that show where the part lives
+- Restyle the dashboard, locations, audit, login, tokens and data pages
+- Restyle the parts pages and give each part a picture mark
+- Use or add stock with one tap and show the neighbouring bins
+- Offer undo right after a stock change
+- Add loading states, page motion and focus handling to the new screens
+- Finish the part page and tidy the remaining wording and layout gaps
+
+### Bug fixes
+
+- Keep quick key presses on new buttons from reloading the page
+
+### Refactor
+
+- Drop redundant table cell roles and label the checkbox
+## [0.3.2] - 2026-12-29
 
 ### Bug fixes
 
