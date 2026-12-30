@@ -4,12 +4,20 @@ from typing import Literal
 
 from django.db.models import F, Q, QuerySet
 from django.db.models.functions import Lower
+from django.utils import timezone
 
 from audit.models import AuditChange, AuditEvent
 from inventory.labels import location_paths
-from inventory.models import Category, Location, PartType, StockItem
+from inventory.models import (
+    Category,
+    Location,
+    MaintenanceTask,
+    PartType,
+    StockItem,
+)
 from mcp_endpoint.serializers import (
     event_dict,
+    job_dict,
     line_dict,
     part_dict,
     project_dict,
@@ -108,6 +116,36 @@ def search_tools(
             stock.append(row)
         out.append({**part_dict(part), "stock": stock})
     return {"tools": out, "truncated": truncated}
+
+
+JOBS = MaintenanceTask.objects.select_related("stock_item__part_type").prefetch_related(
+    "supplies__part", "logs"
+)
+
+
+@tool(write=False)
+def list_jobs(
+    part_id: Id | None = None,
+    due_only: bool = False,
+    limit: Limit = DEFAULT_LIMIT,
+) -> dict:
+    """List maintenance jobs on tools, earliest due date first (jobs with no date last),
+    with each job's supplies and what is available of them.
+
+    `part_id` limits to one tool. `due_only` keeps jobs due today or earlier on a tool
+    that is still there. A `finished` job is a one-date job already done. Read only.
+    """
+    jobs = JOBS.order_by(F("due_on").asc(nulls_last=True), Lower("name"), "id")
+    if part_id is not None:
+        jobs = jobs.filter(stock_item__part_type=get_row(PartType, part_id, "part"))
+    if due_only:
+        jobs = jobs.filter(
+            finished=False,
+            due_on__lte=timezone.localdate(),
+            stock_item__quantity__gt=0,
+        )
+    found, truncated = page(jobs, limit)
+    return {"jobs": [job_dict(j) for j in found], "truncated": truncated}
 
 
 @tool(write=False)
@@ -315,16 +353,24 @@ def _to_buy(row: shopping.ShoppingRow) -> dict:
         "available": qty(row.available, unit),
         "supplier_url": row.supplier_url,
         "estimated_cost": row.estimated_cost_display,
-        "reasons": [
-            {
-                "project_id": r.project.pk if r.project else None,
-                "project": r.project.name if r.project else None,
-                "why": "project need" if r.project else "minimum stock",
-                "amount": qty(r.amount, unit),
-            }
-            for r in row.reasons
-        ],
+        "reasons": [_reason(r, unit) for r in row.reasons],
     }
+
+
+def _reason(reason: shopping.Reason, unit: str) -> dict:
+    project, job = reason.project, reason.job
+    why = "project need" if project else "maintenance job" if job else "minimum stock"
+    data = {
+        "project_id": project.pk if project else None,
+        "project": project.name if project else None,
+        "why": why,
+        "amount": qty(reason.amount, unit),
+    }
+    if job:
+        data["job_id"] = job.pk
+        data["job"] = job.name
+        data["tool_part_id"] = job.stock_item.part_type_id
+    return data
 
 
 @tool(write=False)
@@ -350,7 +396,8 @@ def check_project_availability(project_id: Id) -> dict:
 @tool(write=False)
 def shopping_list(limit: Limit = DEFAULT_LIMIT) -> dict:
     """The computed shopping list: parts to buy to cover open projects' unheld needs plus
-    each part's minimum stock, with supplier URL and estimated cost.
+    each part's minimum stock, and to have enough for the largest maintenance job that
+    uses the part, with supplier URL and estimated cost.
 
     Nothing is stored; it reflects current stock and projects. `estimated_cost` totals the
     whole list, not just the `limit` rows returned. Read only.

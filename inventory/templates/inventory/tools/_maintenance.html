@@ -1,0 +1,68 @@
+{% load amounts %}
+<section class="hw-panel mb-4" aria-labelledby="maintenance-heading" data-testid="maintenance">
+  <div class="hw-panel-head"><h2 class="hw-holder" id="maintenance-heading">Maintenance</h2></div>
+  {% if maintenance.jobs %}
+  <ul class="hw-list">
+    {% for entry in maintenance.jobs %}
+    <li data-testid="job">
+      <div class="w-full flex flex-wrap items-center justify-between gap-2"><strong>{{ entry.job.name|nbsp_units }}</strong>{% include "inventory/tools/_job_badge.html" with badge=entry.badge %}</div>
+      <p class="w-full hw-muted">{{ entry.cadence }}{% if entry.unit %} · {{ entry.unit }}{% endif %} · <a href="{% url 'inventory:job_edit' entry.job.pk %}">Edit<span class="hw-sr"> {{ entry.job.name }}</span></a></p>
+      {% if entry.job.notes %}<p class="w-full whitespace-pre-line">{{ entry.job.notes }}</p>{% endif %}
+      {% if entry.supplies %}
+      <ul class="w-full grid gap-1">
+        {% for supply in entry.supplies %}
+        <li class="flex flex-wrap items-center gap-2"><a href="{% url 'inventory:part_detail' supply.part.pk %}">{{ supply.part.name|nbsp_units }}</a> <span class="hw-data hw-qty">{{ supply.amount }}</span>{% if supply.short and entry.form %} <span class="hw-badge" data-status="short"><svg class="hw-icon" aria-hidden="true"><use href="#i-package-minus"/></svg>Short by {{ supply.short }}</span><span class="hw-muted hw-small">{{ supply.available }} available</span>{% endif %}</li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+      {% if entry.form %}
+      <div class="w-full">
+        <details class="hw-disclosure" data-testid="done-details"{% if entry.form.is_bound %} open{% endif %}>
+          <summary>Done<span class="hw-sr">: {{ entry.job.name }}</span></summary>
+          <form method="post" action="{% url 'inventory:job_done' entry.job.pk %}" novalidate class="hw-form hw-panel-body" data-testid="done-form">
+            {% csrf_token %}
+            {% include "inventory/catalog/_form_errors.html" with form=entry.form %}
+            {% for field in entry.form.hidden_fields %}{{ field }}{% endfor %}
+            {% for field in entry.form.visible_fields %}{% include "inventory/catalog/_field.html" %}{% endfor %}
+            {% include "inventory/catalog/_submit.html" with testid="done-submit" label="Done" primary=entry.job.is_due %}
+          </form>
+        </details>
+      </div>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="hw-panel-body">No jobs yet.</p>
+  {% endif %}
+  {% if maintenance.add_form %}
+  <details class="hw-disclosure" data-testid="job-add-details"{% if maintenance.add_form.is_bound %} open{% endif %}>
+    <summary>Add a job</summary>
+    <form method="post" action="{% url 'inventory:job_add' part.pk %}" novalidate class="hw-form hw-panel-body" data-testid="job-add-form">
+      {% csrf_token %}
+      {% include "inventory/tools/_job_fields.html" with form=maintenance.add_form formset=maintenance.add_formset %}
+      {% include "inventory/catalog/_submit.html" with testid="job-add-submit" label="Add job" %}
+    </form>
+  </details>
+  {% endif %}
+</section>
+{% if maintenance.history %}
+<section class="hw-panel mb-4" aria-labelledby="history-heading" data-testid="job-history">
+  <div class="hw-panel-head"><h2 class="hw-holder" id="history-heading">Job history</h2></div>
+  <table role="table" class="hw-table hw-table-cards">
+    <thead role="rowgroup"><tr role="row">
+      <th role="columnheader" scope="col">Done on</th><th role="columnheader" scope="col">Job</th><th role="columnheader" scope="col">Used</th><th role="columnheader" scope="col">Note</th>
+    </tr></thead>
+    <tbody role="rowgroup">
+      {% for entry in maintenance.history %}
+      <tr role="row">
+        <th role="rowheader" scope="row">{{ entry.log.done_on|date:"j M Y" }}</th>
+        <td>{{ entry.log.task.name }}{% if entry.unit %} <span class="hw-muted">· {{ entry.unit }}</span>{% endif %}</td>
+        <td data-label="Used"{% if not entry.log.used %} class="hw-cell-empty"{% endif %}>{{ entry.log.used|nbsp_units }}</td>
+        <td data-label="Note"{% if not entry.log.note %} class="hw-cell-empty"{% endif %}>{{ entry.log.note }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}

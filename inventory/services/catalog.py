@@ -12,7 +12,12 @@ from django.db.models import Q
 
 from audit.recorder import audit_action
 from inventory import attributes as attribute_rules
-from inventory.models import AttributeDefinition, Category, PartType
+from inventory.models import (
+    AttributeDefinition,
+    Category,
+    MaintenanceTask,
+    PartType,
+)
 from inventory.services.stock import HOLDING_STATUSES
 
 
@@ -201,6 +206,22 @@ def check_tool(part: PartType, *, unit: str, tracked_individually: bool) -> None
         raise CatalogError(problem)
 
 
+def has_jobs(part: PartType) -> bool:
+    return MaintenanceTask.objects.filter(stock_item__part_type=part).exists()
+
+
+def check_no_jobs(part: PartType) -> None:
+    """A part with maintenance jobs stays a tool."""
+    if has_jobs(part):
+        raise CatalogError(f"{part.name!r} has maintenance jobs, so it stays a tool.")
+
+
+def check_unit_unused_by_jobs(part: PartType) -> None:
+    """A job's amounts are stored in base units of the part's unit."""
+    if part.job_supplies.exists():
+        raise LockedField(f"{part.name!r} is a job supply, so its unit is locked.")
+
+
 def tool_problems(
     part: PartType, *, unit: str, tracked_individually: bool
 ) -> list[str]:
@@ -212,6 +233,8 @@ def tool_problems(
         return problems
     if part.project_lines.filter(project__status__in=HOLDING_STATUSES).exists():
         problems.append(f"{part.name!r} is on an open project, so it is not a tool.")
+    if part.job_supplies.exists():
+        problems.append(f"{part.name!r} is a job supply, so it is not a tool.")
     # A lot row would let a move merge two tools into one row.
     not_single = Q(quantity__gt=1) | Q(is_instance=False)
     if tracked_individually and part.stock_items.filter(not_single).exists():
@@ -273,6 +296,8 @@ def update_part_type(part: PartType, **fields: Any) -> PartType:
         )
         if changes_lock and part.stock_items.exists():
             raise LockedField("Unit and tracking are locked once stock exists.")
+        if "unit" in fields and fields["unit"] != part.unit:
+            check_unit_unused_by_jobs(part)
         if "attributes" in fields:
             visible = {d.key for d in part.category.attribute_definitions.all()}
             hidden = {k: v for k, v in part.attributes.items() if k not in visible}
@@ -286,6 +311,8 @@ def update_part_type(part: PartType, **fields: Any) -> PartType:
             check_tool(
                 part, unit=part.unit, tracked_individually=part.tracked_individually
             )
+        else:
+            check_no_jobs(part)
         _save(part)
         return part
 
@@ -299,6 +326,8 @@ def delete_part_type(part: PartType) -> None:
             raise InUse(f"{part.name!r} has stock rows.")
         if part.project_lines.exists():
             raise InUse(f"{part.name!r} is on a project BOM.")
+        if part.job_supplies.exists():
+            raise InUse(f"{part.name!r} is a supply for a maintenance job.")
         if part.photos.filter(removed_at__isnull=True).exists():
             raise InUse(f"{part.name!r} has photos; remove them first.")
         for photo in part.photos.all():  # soft-removed rows cascade with the part

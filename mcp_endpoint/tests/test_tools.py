@@ -7,6 +7,7 @@ import logging
 import os
 import subprocess
 import sys
+from datetime import timedelta
 
 import pytest
 from django.db import OperationalError
@@ -16,9 +17,16 @@ from mcp.server.mcpserver.exceptions import ToolError
 from accounts.tokens import create_token, verify
 from audit.context import SYSTEM_ACTOR, use_actor
 from audit.models import AuditChange, AuditEvent
+from audit.undo import undo
 from core.views import low_stock_parts
 from inventory.filters import PartTypeFilter
-from inventory.models import Category, PartPhoto, PartType, StockItem
+from inventory.models import (
+    Category,
+    MaintenanceTask,
+    PartPhoto,
+    PartType,
+    StockItem,
+)
 from inventory.services import catalog, stock
 from inventory.tests.factories import (
     make_category,
@@ -749,7 +757,12 @@ def write_calls() -> dict[str, dict]:
     held = planned((part, 2), name="Held")
     reservations.reserve(held)
     place = make_location()
+    wrench = make_part(name="Printer", is_tool=True, tracked_individually=True)
+    item = stock.receive(wrench, place, 1)
+    job = MaintenanceTask.objects.create(stock_item=item, name="Lubricate")
     return {
+        "complete_job": {"job_id": job.pk},
+        "save_job": {"name": "Tighten", "supplies": [], "part_id": wrench.pk},
         "add_part": {"category": "Cat", "name": "New", "unit": "count"},
         "adjust_stock": {"part_id": part.pk, "delta": "1", "location_id": place.pk},
         "create_project": {"name": "New", "lines": []},
@@ -768,6 +781,8 @@ def test_every_write_tool_has_a_guard_case() -> None:
         "reserve_for_project",
         "release_reservations",
         "set_project_status",
+        "save_job",
+        "complete_job",
     }
 
 
@@ -883,7 +898,7 @@ def test_registry_imports_first_in_a_fresh_process() -> None:
         check=False,
     )
     assert done.returncode == 0, done.stderr
-    assert done.stdout.strip() == "17"
+    assert done.stdout.strip() == "20"
 
 
 def test_adjust_stock_ignores_emptied_rows_when_picking_the_target() -> None:
@@ -918,3 +933,45 @@ def test_check_project_availability_reports_short_lines() -> None:
     check = call("check_project_availability", project_id=project.pk)
 
     assert check["project"]["short_lines"] == 1
+
+
+def test_grease_for_a_job_is_on_the_shopping_list_until_bought_and_done() -> None:
+    """The case this was built for: no minimum is set on the grease."""
+    grease = stocked(3000, name="White lithium grease", unit="g")
+    printer = make_part(name="3D printer", is_tool=True, tracked_individually=True)
+    stock.receive(printer, make_location(), 1)
+
+    job = call(
+        "save_job",
+        name="Lubricate",
+        part_id=printer.pk,
+        every_days=90,
+        supplies=[{"part_id": grease.pk, "quantity": "5"}],
+    )
+
+    [item] = call("shopping_list")["items"]
+    assert (item["part_id"], item["to_buy"]["amount"]) == (grease.pk, "2")
+    [reason] = item["reasons"]
+    assert (reason["why"], reason["job_id"], reason["tool_part_id"]) == (
+        "maintenance job",
+        job["id"],
+        printer.pk,
+    )
+
+    stock.receive(grease, grease.stock_items.get().location, 10_000)
+    assert call("shopping_list")["items"] == []
+    result = call("complete_job", job_id=job["id"])
+
+    assert (result["used"], result["short"]) == ("White lithium grease 5 g", [])
+    today = timezone.localdate()
+    assert result["job"]["due_on"] == (today + timedelta(days=90)).isoformat()
+    assert counters(grease)[0] == 8000
+    [listed] = call("list_jobs", part_id=printer.pk)["jobs"]
+    assert listed["last_done"] == today.isoformat()
+    assert call("list_jobs", due_only=True)["jobs"] == []
+
+    undo(last_event())
+
+    assert counters(grease)[0] == 13_000
+    assert call("list_jobs")["jobs"][0]["due_on"] is None
+    verify_clean()

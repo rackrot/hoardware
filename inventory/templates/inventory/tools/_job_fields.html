@@ -1,0 +1,6 @@
+<div>{% include "inventory/catalog/_form_errors.html" %}</div>
+{% for field in form %}{% include "inventory/catalog/_field.html" %}{% endfor %}
+{{ formset.management_form }}
+{% for line in formset %}
+{% for field in line %}{% include "inventory/catalog/_field.html" %}{% endfor %}
+{% endfor %}

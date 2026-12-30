@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% load amounts %}
+{% block title %}Edit {{ job.name }}{% endblock %}
+{% block content %}
+<div class="hw-pagehead">
+  <div class="min-w-0"><h1 class="hw-title">Edit {{ job.name|nbsp_units }}</h1><p class="hw-muted">{{ part.name|nbsp_units }}</p></div>
+</div>
+<form method="post" data-testid="job-edit-form" class="hw-form" novalidate>
+  {% csrf_token %}
+  {% include "inventory/tools/_job_fields.html" %}
+  <div class="hw-actions">
+    {% include "inventory/catalog/_submit.html" with testid="job-save" label="Save job" primary=True %}
+    <a href="{% url 'inventory:part_detail' part.pk %}" class="hw-btn">Cancel</a>
+  </div>
+</form>
+<form method="post" action="{% url 'inventory:job_delete' job.pk %}" class="mt-6">
+  {% csrf_token %}
+  <button type="submit" class="hw-btn hw-btn-danger" data-testid="job-delete"><svg class="hw-icon" aria-hidden="true"><use href="#i-trash-2"/></svg>Delete job and its history</button>
+</form>
+{% endblock %}

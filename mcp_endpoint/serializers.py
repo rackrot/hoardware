@@ -8,7 +8,7 @@ bytes or storage names: photos carry metadata and the web path `/photos/<id>/` o
 from decimal import Decimal
 
 from audit.models import AuditChange, AuditEvent
-from inventory.models import PartPhoto, PartType, StockItem
+from inventory.models import MaintenanceTask, PartPhoto, PartType, StockItem
 from inventory.units import format_quantity
 from projects.models import Project, ProjectLine
 from projects.services.availability import LineStatus
@@ -101,6 +101,35 @@ def stock_item_dict(item: StockItem) -> dict:
         "is_instance": item.is_instance,
         "initial_quantity": opt_qty(item.initial_quantity, unit),
         "label": item.label,
+    }
+
+
+def job_dict(job: MaintenanceTask) -> dict:
+    """A maintenance job with its tool and supplies. Prefetch "supplies__part" and "logs"
+    when asking for many."""
+    tool = job.stock_item.part_type
+    last = max((log.done_on for log in job.logs.all()), default=None)
+    return {
+        "id": job.pk,
+        "name": job.name,
+        "part_id": tool.pk,
+        "tool": tool.name,
+        "stock_item_id": job.stock_item_id,
+        "every_days": job.every_days,
+        "due_on": job.due_on.isoformat() if job.due_on else None,
+        "due": job.is_due,
+        "finished": job.finished,
+        "last_done": last.isoformat() if last else None,
+        "notes": job.notes,
+        "supplies": [
+            {
+                "part_id": s.part_id,
+                "part": s.part.name,
+                "quantity": qty(s.quantity, s.part.unit),
+                "available": qty(s.part.on_hand - s.part.reserved, s.part.unit),
+            }
+            for s in job.supplies.all()
+        ],
     }
 
 

@@ -5,17 +5,25 @@ one audit event carrying the token and user. Writes apply immediately. Undo is d
 not exposed here (it is a human action in the web audit log).
 """
 
+import datetime
 from typing import Annotated, Any, Literal
 
 from django.db import transaction
+from django.utils import timezone
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import BaseModel, ConfigDict, Field
 
 from audit.recorder import audit_action
-from inventory.models import Category, Location, PartType, StockItem
-from inventory.services import catalog, stock
+from inventory.models import (
+    Category,
+    Location,
+    MaintenanceTask,
+    PartType,
+    StockItem,
+)
+from inventory.services import catalog, stock, tools
 from inventory.units import format_amount
-from mcp_endpoint.serializers import part_dict, qty, stock_item_dict
+from mcp_endpoint.serializers import job_dict, part_dict, qty, stock_item_dict
 from mcp_endpoint.tools.common import (
     Id,
     Quantity,
@@ -25,7 +33,7 @@ from mcp_endpoint.tools.common import (
     parse_qty,
     tool,
 )
-from mcp_endpoint.tools.read import project_detail
+from mcp_endpoint.tools.read import JOBS, project_detail
 from projects.models import Project, ProjectLine
 from projects.services import projects as project_service
 from projects.services import reservations
@@ -40,6 +48,110 @@ class BomLine(BaseModel):
 
     part_id: Id
     quantity: Quantity
+
+
+class Supply(BaseModel):
+    """What a job uses of one part, in the part's unit."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    part_id: Id
+    quantity: Quantity
+
+
+def _amounts(supplies: list[Supply]) -> list[tuple[PartType, int]]:
+    parts = PartType.objects.in_bulk([s.part_id for s in supplies])
+    out = []
+    for supply in supplies:
+        part = parts.get(supply.part_id)
+        if part is None:
+            raise ToolError(f"No part with id {supply.part_id}.")
+        name = f"quantity of part {part.pk}"
+        out.append((part, parse_qty(supply.quantity, part.unit, name)))
+    return out
+
+
+def _job_tool_row(part_id: int | None, stock_item_id: int | None) -> StockItem:
+    """The tool row a new job goes on: the one named, or the tool's only one."""
+    if stock_item_id is not None:
+        item = get_row(StockItem, stock_item_id, "stock item")
+        if part_id is not None and item.part_type_id != part_id:
+            raise ToolError(f"Stock item {item.pk} does not belong to part {part_id}.")
+        return item
+    if part_id is None:
+        raise ToolError("Give part_id or stock_item_id for a new job.")
+    part = get_row(PartType, part_id, "part")
+    rows = list(StockItem.objects.filter(part_type=part, quantity__gt=0)[:2])
+    if len(rows) != 1:
+        raise ToolError(
+            f"{part.name} has {'no' if not rows else 'more than one'} unit in stock; "
+            "give stock_item_id (see search_tools)."
+        )
+    return rows[0]
+
+
+@tool(write=True)
+def save_job(
+    name: PartName,
+    supplies: Annotated[list[Supply], Field(max_length=50)],
+    job_id: Id | None = None,
+    part_id: Id | None = None,
+    stock_item_id: Id | None = None,
+    every_days: Annotated[int, Field(strict=True, ge=1, le=36500)] | None = None,
+    due_on: datetime.date | None = None,
+    notes: Annotated[str, Field(max_length=2000)] = "",
+) -> dict:
+    """Add or change a maintenance job on an individually tracked tool. Writes data but
+    changes no stock.
+
+    Without `job_id` a job is added: name the tool with `part_id` (or `stock_item_id` when
+    there are several units). With `job_id` the whole job is REPLACED and is no longer
+    finished, so send every field (see list_jobs): an omitted `every_days`, `due_on` or
+    `notes` is cleared, and `supplies` is the complete list of {part_id, quantity} used
+    each time (may be empty). `every_days` repeats the job; `due_on` is the one date, or
+    the next one. A tool cannot be a supply.
+    """
+    name = clean_name(name)
+    job = item = None
+    if job_id is not None:
+        if part_id is not None or stock_item_id is not None:
+            raise ToolError("A job stays on its tool; give only job_id to change it.")
+        job = get_row(MaintenanceTask, job_id, "job")
+    else:
+        item = _job_tool_row(part_id, stock_item_id)
+    job = tools.save_job(
+        item,
+        job=job,
+        name=name,
+        every_days=every_days,
+        due_on=due_on,
+        notes=notes,
+        supplies=_amounts(supplies),
+    )
+    return job_dict(JOBS.get(pk=job.pk))
+
+
+@tool(write=True)
+def complete_job(
+    job_id: Id,
+    done_on: datetime.date | None = None,
+    note: Reason = "",
+    amounts: Annotated[list[Supply], Field(max_length=50)] | None = None,
+) -> dict:
+    """Record that a maintenance job was done. Writes data and CHANGES STOCK.
+
+    Takes each supply from stock, logs the run and sets the next due date (`done_on` plus
+    `every_days`; a one-date job becomes finished). `done_on` defaults to today. `amounts`
+    ([{part_id, quantity}]) replaces what a supply usually takes ("0" takes none). No more
+    than is available is taken: `short` says what was cut and who holds the rest. One
+    audit event, which a person can undo in the web audit log.
+    """
+    job = get_row(MaintenanceTask, job_id, "job")
+    used = None if amounts is None else {p.pk: q for p, q in _amounts(amounts)}
+    log, short = tools.done(
+        job, done_on or timezone.localdate(), note=note, amounts=used
+    )
+    return {"used": log.used, "short": short, "job": job_dict(JOBS.get(pk=job.pk))}
 
 
 def _part_result(part_id: int) -> dict:

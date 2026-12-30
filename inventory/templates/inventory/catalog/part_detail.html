@@ -25,6 +25,7 @@
 {# Two columns on a wide screen: stock on the left; on a phone it comes first. #}
 <div class="grid grid-cols-[minmax(0,1fr)] items-start gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
 <div>
+{% if maintenance %}{% include "inventory/tools/_maintenance.html" %}{% endif %}
 <div id="stock-status" role="status" aria-live="polite" data-testid="stock-status" class="*:mb-4">{% include "inventory/catalog/_stock_message.html" %}</div>
 {# htmx keeps the focus on a control with an id. If the used one is gone or disabled, a one-tap button takes it back and any other form hands it to the heading. The one-tap buttons are preserved across swaps, so their disabled state is set here. #}
 <div id="stock-region" hx-on::after-swap="const where = document.getElementById('where'); this.querySelectorAll('[data-take]').forEach((b) => b.disabled = where.dataset.canTake !== 'true'); if (event.detail.requestConfig.verb === 'post' && document.activeElement === document.body) { const used = event.detail.requestConfig.elt; (used.hasAttribute('data-quick') && used.isConnected && !used.disabled ? used : document.getElementById('stock-heading')).focus(); }">

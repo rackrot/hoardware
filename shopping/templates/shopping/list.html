@@ -41,6 +41,9 @@
               {% if reason.project %}
               <svg class="hw-icon" aria-hidden="true"><use href="#i-folder-kanban"/></svg>
               Needs <span class="hw-data hw-qty">{{ reason.amount_display }}</span> for <a href="{% url 'projects:detail' reason.project.pk %}">{{ reason.project.name }}</a>
+              {% elif reason.job %}
+              <svg class="hw-icon" aria-hidden="true"><use href="#i-wrench"/></svg>
+              Needs <span class="hw-data hw-qty">{{ reason.amount_display }}</span> for <a href="{% url 'inventory:part_detail' reason.job.stock_item.part_type_id %}">{{ reason.job.name }}</a> on {{ reason.job.stock_item.part_type.name|nbsp_units }}
               {% else %}
               <svg class="hw-icon" aria-hidden="true"><use href="#i-triangle-alert"/></svg>
               Minimum stock to keep: <span class="hw-data hw-qty">{{ reason.amount_display }}</span>
@@ -65,7 +68,7 @@
 <div class="hw-panel hw-empty" data-testid="shopping-empty">
   <img src="{% static 'img/empty-drawer.svg' %}" alt="" width="112">
   <h2 class="hw-heading">Nothing to buy</h2>
-  <p>Parts short for a project or under their minimum appear here.</p>
+  <p>Parts short for a project or a maintenance job, or under their minimum, appear here.</p>
 </div>
 {% endif %}
 {% endblock %}
