@@ -1,0 +1,88 @@
+{% load amounts %}
+{% if tool.counted %}
+<section class="hw-panel" aria-labelledby="count-heading" data-testid="tool-count">
+  <div class="hw-panel-head"><h2 class="hw-holder" id="count-heading">Count</h2></div>
+  <dl class="hw-figures">
+    <div class="hw-figure hw-figure-main"><dt>In place</dt><dd>{{ tool.in_place }}</dd></div>
+    <div class="hw-figure"><dt>Out</dt><dd>{{ tool.out }}</dd></div>
+    <div class="hw-figure"><dt>Owned</dt><dd>{{ tool.owned }}</dd></div>
+  </dl>
+</section>
+<section class="hw-panel" aria-labelledby="out-heading" data-testid="tool-out">
+  <div class="hw-panel-head"><h2 class="hw-holder" id="out-heading">Out now</h2></div>
+  {% if tool.takeouts %}
+  <ul class="hw-list">
+    {% for takeout in tool.takeouts %}
+    <li data-testid="takeout">
+      <div>{% include "inventory/tools/_who.html" %}<div class="hw-muted hw-small">Since {{ takeout.checkout.taken_at|date:"j M Y" }}{% if takeout.from %} · from {{ takeout.from }}{% endif %}</div></div>
+      <span class="hw-data hw-qty">{{ takeout.amount }}</span>
+      <div class="w-full">{% url 'inventory:return_tool' takeout.checkout.pk as action %}{% include "inventory/tools/_tool_form.html" with form=takeout.form testid="return-form" label="Return" tone="primary" bare=True %}</div>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="hw-panel-body">Nothing is out.</p>
+  {% endif %}
+  {% if tool.take_out_form %}
+  <details class="hw-disclosure" data-testid="take-out-details"{% if tool.take_out_form.is_bound %} open{% endif %}>
+    <summary>Take out</summary>
+    {% url 'inventory:take_out' part.pk as action %}{% include "inventory/tools/_tool_form.html" with form=tool.take_out_form testid="take-out-form" label="Take out" %}
+  </details>
+  {% endif %}
+</section>
+{% if tool.write_off_form %}
+<section class="hw-panel" aria-labelledby="home-heading" data-testid="tool-home">
+  <div class="hw-panel-head"><h2 class="hw-holder" id="home-heading">Home</h2></div>
+  <ul class="hw-list">
+    {% for location_id, where in tool.homes %}<li><a href="{% url 'inventory:location_detail' location_id %}">{{ where }}</a></li>{% endfor %}
+  </ul>
+  <details class="hw-disclosure" data-testid="write-off-details"{% if tool.write_off_form.is_bound %} open{% endif %}>
+    <summary>Write off</summary>
+    {% url 'inventory:write_off' part.pk as action %}{% include "inventory/tools/_tool_form.html" with form=tool.write_off_form testid="write-off-form" label="Write off" tone="danger" %}
+  </details>
+</section>
+{% endif %}
+{% else %}
+{% for unit in tool.units %}
+<section class="hw-panel" aria-labelledby="whereabouts-{{ unit.item.pk }}" data-testid="tool-unit">
+  <div class="hw-panel-head"><h2 class="hw-holder" id="whereabouts-{{ unit.item.pk }}">Where it is</h2></div>
+  <div class="hw-panel-body grid gap-3">
+    {% if unit.name %}<p><strong>{{ unit.name }}</strong></p>{% endif %}
+    <dl class="hw-facts">
+      <dt>Now</dt>
+      <dd>{% if unit.takeout %}<span class="hw-badge" data-status="info"><svg class="hw-icon" aria-hidden="true"><use href="#i-user"/></svg>Out</span> {% include "inventory/tools/_who.html" with takeout=unit.takeout since=True %}{% else %}In place{% endif %}</dd>
+      <dt>Home</dt>
+      <dd><a href="{% url 'inventory:location_detail' unit.item.location_id %}">{{ unit.home }}</a></dd>
+    </dl>
+    {% if unit.broken and not unit.takeout %}<div class="hw-notice" data-status="warn" data-testid="broken-warning"><svg class="hw-icon" aria-hidden="true"><use href="#i-triangle-alert"/></svg><p>This tool is broken.</p></div>{% endif %}
+    {% if unit.takeout %}{% url 'inventory:return_tool' unit.takeout.checkout.pk as action %}{% include "inventory/tools/_tool_form.html" with form=unit.takeout.form testid="return-form" label="Return" tone="primary" bare=True %}{% endif %}
+  </div>
+  {% if unit.take_out_form %}
+  <details class="hw-disclosure" data-testid="take-out-details"{% if unit.take_out_form.is_bound %} open{% endif %}>
+    <summary>Take out</summary>
+    {% url 'inventory:take_out' part.pk as action %}{% include "inventory/tools/_tool_form.html" with form=unit.take_out_form testid="take-out-form" label="Take out" %}
+  </details>
+  {% endif %}
+</section>
+<section class="hw-panel" aria-labelledby="condition-{{ unit.item.pk }}" data-testid="tool-condition">
+  <div class="hw-panel-head"><h2 class="hw-holder" id="condition-{{ unit.item.pk }}">Condition</h2></div>
+  <div class="hw-panel-body grid gap-3">
+    {% if unit.name %}<p><strong>{{ unit.name }}</strong></p>{% endif %}
+    <p>{% include "inventory/tools/_job_badge.html" with badge=unit.condition %}</p>
+  </div>
+  <details class="hw-disclosure" data-testid="condition-details"{% if unit.condition_form.is_bound %} open{% endif %}>
+    <summary>Change condition</summary>
+    {% url 'inventory:set_condition' part.pk as action %}{% include "inventory/tools/_tool_form.html" with form=unit.condition_form testid="condition-form" label="Save" %}
+  </details>
+  <details class="hw-disclosure" data-testid="write-off-details"{% if unit.write_off_form.is_bound %} open{% endif %}>
+    <summary>Write off</summary>
+    {% url 'inventory:write_off' part.pk as action %}{% include "inventory/tools/_tool_form.html" with form=unit.write_off_form testid="write-off-form" label="Write off" tone="danger" %}
+  </details>
+</section>
+{% empty %}
+<section class="hw-panel" aria-labelledby="whereabouts-heading">
+  <div class="hw-panel-head"><h2 class="hw-holder" id="whereabouts-heading">Where it is</h2></div>
+  <p class="hw-panel-body">None in stock.</p>
+</section>
+{% endfor %}
+{% endif %}

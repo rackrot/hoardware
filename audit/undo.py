@@ -24,6 +24,7 @@ from audit.recorder import audit_action, snapshot
 from inventory import attributes as attribute_rules
 from inventory.models import (
     AttributeDefinition,
+    Checkout,
     Location,
     MaintenanceTask,
     PartPhoto,
@@ -31,8 +32,8 @@ from inventory.models import (
     StockItem,
     TaskSupply,
 )
-from inventory.services.catalog import has_jobs, tool_problems
-from inventory.services.stock import HOLDING_STATUSES, recompute
+from inventory.services.catalog import has_jobs, has_tools_out, tool_problems
+from inventory.services.stock import HOLDING_STATUSES, out_quantity, recompute
 from projects.models import Project, ProjectLine
 from shopping.models import ShoppingTick
 
@@ -343,7 +344,7 @@ def _part_ids(obj: models.Model) -> list[int]:
             return list(lines.values_list("part_type_id", flat=True))
         case TaskSupply():
             return [obj.part_id]
-        case MaintenanceTask():
+        case MaintenanceTask() | Checkout():
             rows = StockItem.objects.filter(pk=obj.stock_item_id)
             return list(rows.values_list("part_type_id", flat=True))
         case _:
@@ -359,6 +360,7 @@ def _broken_rules(steps: list[_Step]) -> dict[tuple, str]:
     category_ids: set[int] = set()
     photo_part_ids: set[int] = set()
     tool_part_ids: set[int] = set()  # whose tool rules the undo could break
+    row_ids: set[int] = set()  # stock rows that could end up below what is out
     for step in steps:
         match step.obj:
             case (
@@ -368,8 +370,14 @@ def _broken_rules(steps: list[_Step]) -> dict[tuple, str]:
                 | Project()
                 | MaintenanceTask()
                 | TaskSupply()
+                | Checkout()
             ):
                 tool_part_ids.update(_part_ids(step.obj))
+        match step.obj:
+            case StockItem():
+                row_ids.add(step.obj.pk)
+            case Checkout():
+                row_ids.add(step.obj.stock_item_id)
         match step.obj:
             case PartType() if step.kind != "delete":
                 part_ids.add(step.obj.pk)
@@ -397,6 +405,16 @@ def _broken_rules(steps: list[_Step]) -> dict[tuple, str]:
         if has_jobs(part):
             broken["job", part.pk] = (
                 f"{part.name}: it has maintenance jobs, so it stays a tool"
+            )
+        if has_tools_out(part):
+            broken["checkout", part.pk] = (
+                f"{part.name}: units are taken out, so it stays a tool"
+            )
+    for item in StockItem.objects.filter(pk__in=row_ids).select_related("part_type"):
+        if (out := out_quantity(item.pk)) > item.quantity:
+            broken["out", item.pk] = (
+                f"{item.part_type.name}: {out} would be out of a row that holds "
+                f"{item.quantity}"
             )
     for part in PartType.objects.filter(pk__in=photo_part_ids):
         live = part.photos.filter(removed_at__isnull=True).count()

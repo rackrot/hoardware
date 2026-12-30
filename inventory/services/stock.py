@@ -12,7 +12,7 @@ from django.db import IntegrityError, transaction
 from django.db.models import F, QuerySet, Sum
 
 from audit.recorder import AuditAction, audit_action
-from inventory.models import Location, PartType, StockItem
+from inventory.models import Checkout, Location, PartType, StockItem
 from inventory.units import MAX_QUANTITY, format_amount, format_quantity
 from projects.models import Project, ProjectLine
 from shopping.models import ShoppingTick
@@ -53,6 +53,19 @@ def _check_tool_row(part: PartType, quantity: int) -> None:
     """An individually tracked tool row is one physical item: it holds 0 or 1."""
     if part.is_tool and part.tracked_individually and quantity > 1:
         raise StockError(f"{part.name}: each tool is its own stock row of 1")
+
+
+def out_quantity(item_id: int) -> int:
+    """How many units of this stock row are taken out."""
+    taken = Checkout.objects.filter(stock_item_id=item_id, returned_at=None)
+    return taken.aggregate(s=Sum("quantity"))["s"] or 0
+
+
+def check_not_out(item: StockItem, remaining: int) -> None:
+    """A row never holds less than what is out of it."""
+    out = out_quantity(item.pk)
+    if 0 <= remaining < out:
+        raise StockError(f"{out} of these are out, so return them first")
 
 
 def _require_int(value: int, name: str, *, minimum: int) -> None:
@@ -194,6 +207,8 @@ def adjust(item: StockItem, delta: int, *, reason: str = "") -> StockItem:
         item = StockItem.objects.get(pk=item.pk)
         part = _fresh_part(a, item.part_type_id)
         _check_tool_row(part, item.quantity + delta)
+        if delta < 0:
+            check_not_out(item, item.quantity + delta)
         a.track(item)
         verb = "Received" if delta > 0 else "Used"
         a.summary = f"{verb} {format_amount(abs(delta), part.unit)} of {part.name}" + (
@@ -257,6 +272,7 @@ def move(
             item.location = to_location
             item.save(update_fields=["location", "updated_at"])
             return item
+        check_not_out(item, item.quantity - quantity)
         destination = _lot(part.pk, to_location.pk)
         if destination is None:
             destination = StockItem.objects.create(

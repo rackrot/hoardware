@@ -44,6 +44,7 @@ from inventory.models import (
     StockItem,
 )
 from inventory.services import catalog, stock
+from inventory.tool_page import tool_context
 from inventory.units import format_amount
 from inventory.views_locations import breadcrumb
 from projects.models import ProjectLine
@@ -211,6 +212,7 @@ def _stock_context(
         ],
         "holders": holders,
         "maintenance": maintenance(part, forms),
+        "tool": tool_context(part, forms.get("tool_form")),
         "section": "/tools/" if part.is_tool else None,
         **{
             key: forms.get(key) or cls(part, prefix=kind, initial=_posted(kind, posted))

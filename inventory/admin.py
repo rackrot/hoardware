@@ -5,6 +5,7 @@ from django.contrib import admin
 from .models import (
     AttributeDefinition,
     Category,
+    Checkout,
     Location,
     MaintenanceLog,
     MaintenanceTask,
@@ -39,5 +40,6 @@ for model in (
     MaintenanceTask,
     TaskSupply,
     MaintenanceLog,
+    Checkout,
 ):
     admin.site.register(model, ReadOnlyAdmin)

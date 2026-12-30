@@ -565,6 +565,7 @@ def _plan_part(
     elif part is not None:
         try:
             catalog.check_no_jobs(part)
+            catalog.check_nothing_out(part)
         except catalog.CatalogError as exc:
             raise ValueError(str(exc)) from None
     if part is not None:
@@ -707,6 +708,11 @@ def _plan_stock(
         return "unchanged", f"{format_quantity(quantity, part.unit)} already recorded"
     if part.is_tool and part.tracked_individually and quantity > 1:
         raise ValueError("each individually tracked tool is its own row of 1")
+    if quantity < item.quantity:
+        try:
+            stock.check_not_out(item, quantity)
+        except stock.StockError as exc:
+            raise ValueError(str(exc)) from None
     remaining = state.on_hand[part.pk] - item.quantity + quantity
     if quantity < item.quantity and remaining < part.reserved:
         raise ValueError(

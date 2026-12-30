@@ -1,4 +1,4 @@
-"""Forms for maintenance jobs. Writes happen in `inventory.services.tools`."""
+"""Forms for maintenance jobs and take-outs. Writes happen in `inventory.services.tools`."""
 
 from django import forms
 from django.utils import timezone
@@ -7,6 +7,7 @@ from inventory.forms_catalog import CatalogForm, QuantityField
 from inventory.models import MaintenanceTask, PartType, StockItem, TaskSupply
 from inventory.services import stock
 from inventory.units import format_amount, format_quantity, parse_quantity
+from projects.models import Project
 
 
 def _date_field(**kwargs) -> forms.DateField:
@@ -144,3 +145,88 @@ class DoneForm(CatalogForm):
             for name, value in self.cleaned_data.items()
             if name.startswith("amount_")
         }
+
+
+# --- take-outs -----------------------------------------------------------------
+#
+# Choices are only what the page offers: the views take whatever id was posted and leave
+# refusing it to the service, so a second submit says what happened.
+
+
+def _pick(choices: list[tuple], label: str) -> forms.Widget:
+    """A select, or a hidden value when there is nothing to choose."""
+    if len(choices) == 1:
+        return forms.HiddenInput()
+    return forms.Select(choices=choices, attrs={"aria-label": label})
+
+
+class _ToolForm(CatalogForm):
+    def __init__(self, *args, counted: bool = True, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        if not counted:
+            del self.fields["quantity"]
+
+
+class TakeOutForm(_ToolForm):
+    """`rows` are `(stock item id, label)` to take from."""
+
+    item = forms.IntegerField(label="From")
+    quantity = QuantityField(unit="count", label="How many", initial="1")
+    project = forms.ModelChoiceField(
+        queryset=Project.objects.filter(status__in=stock.HOLDING_STATUSES),
+        required=False,
+        empty_label="No project",
+    )
+    holder = forms.CharField(
+        required=False,
+        max_length=200,
+        label="Or a name",
+        help_text="Fill in a project or a name, not both.",
+    )
+    seen = forms.IntegerField(widget=forms.HiddenInput)
+
+    def __init__(self, *args, rows: list[tuple] = (), **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        if rows:
+            self.fields["item"].widget = _pick(rows, "From")
+            self.fields["item"].initial = rows[0][0]
+
+    def clean(self) -> dict:
+        data = super().clean()
+        if "project" in data and bool(data["project"]) == bool(data.get("holder")):
+            self.add_error(None, "Give a project or a name, not both.")
+        return data
+
+
+class ReturnForm(_ToolForm):
+    quantity = QuantityField(unit="count", label="Returning")
+    seen = forms.IntegerField(widget=forms.HiddenInput)
+
+
+class ConditionForm(CatalogForm):
+    item = forms.IntegerField(widget=forms.HiddenInput)
+    condition = forms.ChoiceField(choices=StockItem.Condition.choices)
+
+
+class WriteOffForm(_ToolForm):
+    """`sources` are `("item:<id>", label)` for units in place and `("out:<id>", label)`
+    for those of an open take-out."""
+
+    source = forms.CharField(label="From")
+    quantity = QuantityField(unit="count", label="How many", initial="1")
+    reason = forms.CharField(
+        max_length=200, help_text="Lost or discarded. This closes any take-out."
+    )
+    seen = forms.IntegerField(widget=forms.HiddenInput)
+
+    def __init__(self, *args, sources: list[tuple] = (), **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        if sources:
+            self.fields["source"].widget = _pick(sources, "From")
+            self.fields["source"].initial = sources[0][0]
+
+    def clean_source(self) -> tuple[str, int]:
+        kind, _, pk = self.cleaned_data["source"].partition(":")
+        if kind not in ("item", "out") or not pk.isdecimal():
+            raise forms.ValidationError("Choose where from.")
+        return kind, int(pk)

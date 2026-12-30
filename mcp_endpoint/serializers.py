@@ -8,7 +8,13 @@ bytes or storage names: photos carry metadata and the web path `/photos/<id>/` o
 from decimal import Decimal
 
 from audit.models import AuditChange, AuditEvent
-from inventory.models import MaintenanceTask, PartPhoto, PartType, StockItem
+from inventory.models import (
+    Checkout,
+    MaintenanceTask,
+    PartPhoto,
+    PartType,
+    StockItem,
+)
 from inventory.units import format_quantity
 from projects.models import Project, ProjectLine
 from projects.services.availability import LineStatus
@@ -101,6 +107,24 @@ def stock_item_dict(item: StockItem) -> dict:
         "is_instance": item.is_instance,
         "initial_quantity": opt_qty(item.initial_quantity, unit),
         "label": item.label,
+    }
+
+
+def checkout_dict(checkout: Checkout) -> dict:
+    """A take-out. `select_related("stock_item__part_type", "project")` for many."""
+    tool = checkout.stock_item.part_type
+    returned = checkout.returned_at
+    return {
+        "checkout_id": checkout.pk,
+        "part_id": tool.pk,
+        "tool": tool.name,
+        "stock_item_id": checkout.stock_item_id,
+        "quantity": qty(checkout.quantity, tool.unit),
+        "project_id": checkout.project_id,
+        "project": checkout.project.name if checkout.project else None,
+        "holder": checkout.holder or None,
+        "taken_at": checkout.taken_at.isoformat(),
+        "returned_at": returned.isoformat() if returned else None,
     }
 
 

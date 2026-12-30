@@ -16,9 +16,10 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
 from audit.recorder import audit_action
+from inventory.labels import location_paths
 from inventory.models import PartType
 from inventory.services.stock import InsufficientStock
-from inventory.units import format_quantity
+from inventory.units import format_amount, format_quantity
 from projects.forms import HoldForm, LineForm, NewProjectForm, ProjectForm
 from projects.models import Project
 from projects.services import availability, reservations
@@ -215,7 +216,22 @@ def project_edit(request: HttpRequest, pk: int) -> HttpResponse:
 @require_GET
 def project_detail(request: HttpRequest, pk: int) -> HttpResponse:
     project = get_object_or_404(Project, pk=pk)
-    return render(request, "projects/detail.html", _bom_context(project))
+    taken = list(
+        project.checkouts.filter(returned_at=None).select_related(
+            "stock_item__part_type", "stock_item__location"
+        )
+    )
+    homes = location_paths([c.stock_item.location for c in taken])
+    tools_out = [
+        (
+            c,
+            format_amount(c.quantity, c.stock_item.part_type.unit),
+            homes[c.stock_item.location_id],
+        )
+        for c in taken
+    ]
+    context = _bom_context(project, tools_out=tools_out)
+    return render(request, "projects/detail.html", context)
 
 
 @require_GET

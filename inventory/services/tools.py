@@ -1,4 +1,4 @@
-"""Audited writes for maintenance jobs on tools.
+"""Audited writes for tools: maintenance jobs, take-outs, returns, condition, write-off.
 
 Every function runs in its own transaction, refuses a read-only actor first and re-reads
 the rows it works on. Rows are recorded one by one, never through a cascade, so undo gets
@@ -9,11 +9,13 @@ import datetime
 from collections.abc import Iterable
 
 from django.db import transaction
+from django.db.models import Max
 from django.db.models.functions import Lower
 from django.utils import timezone
 
-from audit.recorder import audit_action
+from audit.recorder import AuditAction, audit_action
 from inventory.models import (
+    Checkout,
     MaintenanceLog,
     MaintenanceTask,
     PartType,
@@ -21,8 +23,9 @@ from inventory.models import (
     TaskSupply,
 )
 from inventory.services import stock
-from inventory.services.stock import StockError
+from inventory.services.stock import HOLDING_STATUSES, StockError
 from inventory.units import format_amount
+from projects.models import Project
 
 
 def save_job(
@@ -185,3 +188,177 @@ def done(
             job.save()
         a.summary = f"Done: {job.name} on {tool.name}"  # last: `adjust` sets its own
         return log, short
+
+
+def _tool_row(item: StockItem) -> StockItem:
+    """The row, freshly read, with its part; refused unless that is a tool."""
+    item = StockItem.objects.select_related("part_type").get(pk=item.pk)
+    if not item.part_type.is_tool:
+        raise StockError(f"{item.part_type.name} is not a tool")
+    return item
+
+
+def last_checkout(part: PartType) -> int:
+    """The id of the tool's newest take-out, 0 for none: what a form was shown with."""
+    taken = Checkout.objects.filter(stock_item__part_type=part)
+    return taken.aggregate(m=Max("pk"))["m"] or 0
+
+
+def take_out(
+    item: StockItem,
+    quantity: int = 1,
+    *,
+    project: Project | None = None,
+    holder: str = "",
+    seen: int | None = None,
+) -> Checkout:
+    """Record that units of a tool row are out, for an open project or with a named person.
+    Stock, location and availability stay as they are. `seen` is `last_checkout` as the
+    caller saw it; a newer take-out refuses this one."""
+    with transaction.atomic(), audit_action("tool.take_out") as a:
+        a.require_write()
+        item = _tool_row(item)
+        tool = item.part_type
+        if seen is not None and last_checkout(tool) > seen:
+            raise StockError(
+                f"{tool.name} was already taken out since this page was opened."
+            )
+        stock._require_int(quantity, "quantity", minimum=1)
+        holder = holder.strip()
+        if bool(project) == bool(holder):
+            raise StockError("Give a project or a name, not both.")
+        if len(holder) > Checkout._meta.get_field("holder").max_length:
+            raise StockError("That name is too long.")
+        if project:
+            project = Project.objects.get(pk=project.pk)
+            if project.status not in HOLDING_STATUSES:
+                raise StockError(f"{project.name} is {project.status}")
+        free = item.quantity - stock.out_quantity(item.pk)
+        if quantity > free:
+            raise StockError(f"{tool.name}: only {free} in place")
+        checkout = Checkout.objects.create(
+            stock_item=item, quantity=quantity, project=project, holder=holder
+        )
+        a.created(checkout)
+        who = project.name if project else holder
+        a.summary = (
+            f"Took out {format_amount(quantity, tool.unit)} of {tool.name} for {who}"
+        )
+        return checkout
+
+
+def _close(a: AuditAction, checkout: Checkout, quantity: int) -> None:
+    """End `quantity` of an open take-out. A part of it is split off as a returned row."""
+    a.track(checkout)
+    now = timezone.now()
+    if quantity == checkout.quantity:
+        checkout.returned_at = now
+        checkout.save(update_fields=["returned_at"])
+        return
+    checkout.quantity -= quantity
+    checkout.save(update_fields=["quantity"])
+    a.created(
+        Checkout.objects.create(
+            stock_item_id=checkout.stock_item_id,
+            quantity=quantity,
+            project_id=checkout.project_id,
+            holder=checkout.holder,
+            taken_at=checkout.taken_at,
+            returned_at=now,
+        )
+    )
+
+
+def return_tool(
+    checkout: Checkout, quantity: int | None = None, *, seen: int | None = None
+) -> None:
+    """Return all of a take-out, or `quantity` of it. `seen` is the number out as the
+    caller saw it; a different one refuses the return."""
+    with transaction.atomic(), audit_action("tool.return") as a:
+        a.require_write()
+        checkout = Checkout.objects.select_related("stock_item__part_type").get(
+            pk=checkout.pk
+        )
+        tool = checkout.stock_item.part_type
+        if checkout.returned_at:
+            raise StockError(f"{tool.name} was already returned")
+        if seen is not None and seen != checkout.quantity:
+            raise StockError(
+                f"{tool.name} was already returned in part since this page was opened."
+            )
+        quantity = checkout.quantity if quantity is None else quantity
+        stock._require_int(quantity, "quantity", minimum=1)
+        if quantity > checkout.quantity:
+            raise StockError(f"{tool.name}: only {checkout.quantity} are out")
+        _close(a, checkout, quantity)
+        a.summary = f"Returned {format_amount(quantity, tool.unit)} of {tool.name}"
+
+
+def set_condition(item: StockItem, condition: str) -> None:
+    """Record whether an individually tracked tool is usable."""
+    with transaction.atomic(), audit_action("tool.condition") as a:
+        a.require_write()
+        item = _tool_row(item)
+        tool = item.part_type
+        if not tool.tracked_individually:
+            raise StockError(
+                f"{tool.name}: condition is only for individually tracked tools"
+            )
+        if condition not in StockItem.Condition.values:
+            raise StockError("condition must be ok, needs_repair or broken")
+        if condition == item.condition:
+            return
+        a.track(item)
+        item.condition = condition
+        item.save(update_fields=["condition", "updated_at"])
+        label = StockItem.Condition(condition).label
+        a.summary = f"Condition of {tool.name}: {label}"
+
+
+def write_off(
+    item: StockItem,
+    quantity: int,
+    reason: str,
+    *,
+    checkout: Checkout | None = None,
+    seen: int | None = None,
+) -> None:
+    """Remove lost or discarded units from stock, in one event with one undo.
+
+    An individual tool's take-out is closed. For a counted tool the units come from the
+    open take-out `checkout`, or from those in place. `seen` is the part's `on_hand` as
+    the caller saw it; a different one refuses the write-off.
+    """
+    with transaction.atomic(), audit_action("tool.write_off") as a:
+        a.require_write()
+        item = _tool_row(item)
+        tool = item.part_type
+        if seen is not None and seen != tool.on_hand:
+            raise StockError(
+                f"The stock of {tool.name} changed since this page was opened."
+            )
+        reason = reason.strip()
+        if not reason:
+            raise StockError("Give a reason.")
+        stock._require_int(quantity, "quantity", minimum=1)
+        if not item.quantity:
+            raise StockError(f"{tool.name} is written off")
+        if checkout is not None:
+            checkout = item.checkouts.filter(pk=checkout.pk, returned_at=None).first()
+            if checkout is None:
+                raise StockError(f"{tool.name}: that take-out is not open on this row")
+        if tool.tracked_individually:
+            checkout = item.checkouts.filter(returned_at=None).first()
+            free = item.quantity
+        elif checkout is not None:
+            free = checkout.quantity
+        else:
+            free = item.quantity - stock.out_quantity(item.pk)
+        if quantity > free:
+            raise StockError(f"{tool.name}: only {free} can be written off from there")
+        if checkout is not None:
+            _close(a, checkout, quantity)
+        stock.adjust(item, -quantity, reason=reason)
+        amount = format_amount(quantity, tool.unit)
+        # last: `adjust` sets its own
+        a.summary = f"Wrote off {amount} of {tool.name}: {reason}"

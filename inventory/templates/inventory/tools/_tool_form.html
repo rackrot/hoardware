@@ -1,0 +1,8 @@
+{# A take-out, return, condition or write-off form. Pass `form`, `action`, `testid`, `label` and optionally `tone`. #}
+<form method="post" action="{{ action }}" novalidate class="hw-form{% if not bare %} hw-panel-body{% endif %}" data-testid="{{ testid }}">
+  {% csrf_token %}
+  {% include "inventory/catalog/_form_errors.html" %}
+  {% for field in form.hidden_fields %}{{ field }}{% endfor %}
+  {% for field in form.visible_fields %}{% include "inventory/catalog/_field.html" %}{% endfor %}
+  <div><button type="submit" data-testid="{{ testid }}-submit" class="hw-btn hw-btn-wait{% if tone %} hw-btn-{{ tone }}{% endif %}"><span>{{ label }}</span>{% include "core/_saving.html" %}</button></div>
+</form>
