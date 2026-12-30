@@ -59,6 +59,8 @@ def add_part(
     min_stock: Quantity | None = None,
     initial_quantity: Quantity | None = None,
     location_id: Id | None = None,
+    is_tool: bool = False,
+    tracked_individually: bool = False,
 ) -> dict:
     """Create a new part type, optionally with its first stock. Writes data.
 
@@ -70,6 +72,9 @@ def add_part(
     `location_id` also receives that much stock into the location, which changes on-hand
     stock; both are given together or not at all. Quantities are decimal text such as
     "12.5". One audit event covers the part and its stock.
+
+    `is_tool` marks something kept, not used up (unit must be count). `tracked_individually`
+    gives each physical item its own stock row (a tool row then holds 1).
     """
     name = clean_name(name)
     cat = Category.objects.filter(name__iexact=category.strip()).first()
@@ -88,7 +93,13 @@ def add_part(
     with transaction.atomic(), audit_action("part.create", summary) as a:
         a.require_write()
         part = catalog.create_part_type(
-            cat, name, unit, attributes or {}, min_stock=minimum
+            cat,
+            name,
+            unit,
+            attributes or {},
+            min_stock=minimum,
+            is_tool=is_tool,
+            tracked_individually=tracked_individually,
         )
         if location is not None:
             stock.receive(part, location, amount)

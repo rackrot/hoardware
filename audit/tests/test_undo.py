@@ -17,7 +17,12 @@ from audit.undo import AlreadyUndone, UndoConflict, undo
 from inventory.models import Category, Location, PartPhoto, PartType, StockItem
 from inventory.services import catalog, locations, stock
 from inventory.services import photos as photo_service
-from inventory.tests.factories import make_category, make_location, make_part
+from inventory.tests.factories import (
+    make_category,
+    make_location,
+    make_part,
+    make_stock,
+)
 from inventory.tests.test_photo_processing import image_bytes
 from projects.models import Consumption, Project, ProjectLine
 from projects.services import projects as project_service
@@ -296,6 +301,35 @@ def test_undo_remove_line_is_refused_when_the_project_was_cancelled_meanwhile() 
 
     assert not ProjectLine.objects.exists()
     verify_clean()
+
+
+def test_undo_remove_line_is_refused_when_the_part_became_a_tool() -> None:
+    """The recreated line would put a tool on an open bill of materials."""
+    part = make_part()
+    project = planned((part, 1))
+    project_service.remove_line(project, part)
+    remove_event = last_event()
+    catalog.update_part_type(part, is_tool=True)
+
+    with pytest.raises(UndoConflict, match="open project"):
+        undo(remove_event)
+
+    assert not ProjectLine.objects.exists()
+
+
+def test_undo_cancel_is_refused_even_when_the_tool_already_breaks_another_rule() -> (
+    None
+):
+    part = make_part(tracked_individually=True)
+    project = planned((part, 1))
+    project_service.set_status(project, Project.Status.CANCELLED)
+    cancel_event = last_event()
+    catalog.update_part_type(part, is_tool=True)
+    make_stock(part, quantity=2, is_instance=True)  # one row, two tools
+    PartType.objects.filter(pk=part.pk).update(on_hand=2)
+
+    with pytest.raises(UndoConflict, match="open project"):
+        undo(cancel_event)
 
 
 def test_undo_set_line_after_a_later_edit_is_a_conflict_not_a_sum() -> None:

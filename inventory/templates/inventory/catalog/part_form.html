@@ -1,8 +1,8 @@
 {% extends "base.html" %}
 {% load amounts %}
-{% block title %}{% if part %}Edit {{ part.name }}{% else %}New part{% endif %}{% endblock %}
+{% block title %}{% if part %}Edit {{ part.name }}{% elif tool %}New tool{% else %}New part{% endif %}{% endblock %}
 {% block content %}
-<div class="hw-pagehead"><h1 class="hw-title">{% if part %}Edit {{ part.name|nbsp_units }}{% else %}New {{ category.name }} part{% endif %}</h1></div>
+<div class="hw-pagehead"><h1 class="hw-title">{% if part %}Edit {{ part.name|nbsp_units }}{% else %}New {{ category.name }} {% if tool %}tool{% else %}part{% endif %}{% endif %}</h1></div>
 <form method="post" data-testid="part-form" class="hw-form" novalidate>
   {% csrf_token %}
   {% include "inventory/catalog/_form_errors.html" %}
@@ -15,7 +15,7 @@
   {% endif %}
   <div class="hw-actions">
     {% include "inventory/catalog/_submit.html" with testid="part-save" label="Save part" primary=True %}
-    <a href="{% if part %}{% url 'inventory:part_detail' part.pk %}{% else %}{% url 'inventory:catalog_list' %}{% endif %}" class="hw-btn">Cancel</a>
+    <a href="{% if part %}{% url 'inventory:part_detail' part.pk %}{% elif tool %}{% url 'inventory:tool_list' %}{% else %}{% url 'inventory:catalog_list' %}{% endif %}" class="hw-btn">Cancel</a>
   </div>
 </form>
 {% endblock %}

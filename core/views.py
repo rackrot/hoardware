@@ -13,8 +13,11 @@ RECENT_EVENTS = 10
 
 
 def _low_parts() -> QuerySet[PartType]:
-    """Parts with on_hand - reserved < min_stock; no minimum, never flagged."""
-    return PartType.objects.filter(min_stock__gt=F("on_hand") - F("reserved"))
+    """Parts with on_hand - reserved < min_stock; no minimum, never flagged. Tools are
+    not listed here."""
+    return PartType.objects.filter(
+        min_stock__gt=F("on_hand") - F("reserved"), is_tool=False
+    )
 
 
 def low_stock_parts() -> list[dict]:
@@ -60,7 +63,7 @@ def projects_needing_attention() -> list[dict]:
 
 def home(request: HttpRequest) -> HttpResponse:
     attention = projects_needing_attention()
-    part_count = PartType.objects.count()
+    part_count = PartType.objects.filter(is_tool=False).count()
     return render(
         request,
         "core/home.html",
@@ -74,6 +77,8 @@ def home(request: HttpRequest) -> HttpResponse:
             ).count(),
             "events": list(AuditEvent.objects.order_by("-at", "-id")[:RECENT_EVENTS]),
             "part_count": part_count,
-            "workshop_empty": not (part_count or Project.objects.exists()),
+            "workshop_empty": not (
+                PartType.objects.exists() or Project.objects.exists()
+            ),
         },
     )

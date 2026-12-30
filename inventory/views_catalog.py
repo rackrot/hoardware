@@ -102,7 +102,9 @@ def part_list(request: HttpRequest) -> HttpResponse:
     stocked = StockItem.objects.filter(quantity__gt=0).select_related("location")
     parts = PartTypeFilter(
         request.GET,
-        queryset=PartType.objects.select_related("category").prefetch_related(
+        queryset=PartType.objects.filter(is_tool=False)
+        .select_related("category")
+        .prefetch_related(
             "photos",
             Prefetch("stock_items", stocked.order_by("-quantity", "id"), "stocked"),
         ),
@@ -292,6 +294,8 @@ def part_detail(request: HttpRequest, pk: int) -> HttpResponse:
     # "quick-item" is the row select asking for its bins.
     chosen = request.GET.get("quick-item") or request.GET.get("stock")
     context = _stock_context(part, scanned=chosen)
+    if part.is_tool:
+        context["section"] = "/tools/"
     return render(request, T + "part_detail.html", context)
 
 
@@ -306,7 +310,8 @@ def part_create(request: HttpRequest) -> HttpResponse:
     if category is None:
         context = {"categories": Category.objects.all()}
         return render(request, T + "part_category_pick.html", context)
-    form = PartTypeForm(category, request.POST or None)
+    tool = "tool" in request.GET  # the Tools page's "New tool" button
+    form = PartTypeForm(category, request.POST or None, initial={"is_tool": tool})
     if request.method == "POST" and form.is_valid():
         fields = form.service_fields()
         try:
@@ -325,7 +330,7 @@ def part_create(request: HttpRequest) -> HttpResponse:
     return render(
         request,
         T + "part_form.html",
-        {"form": form, "category": category, "part": None},
+        {"form": form, "category": category, "part": None, "tool": tool},
     )
 
 

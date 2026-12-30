@@ -4,6 +4,7 @@
 <div class="hw-pagehead"><h1 class="hw-title">New part</h1></div>
 {% if categories %}
 <form method="get" action="{% url 'inventory:part_create' %}" class="hw-form">
+  {% if request.GET.tool %}<input type="hidden" name="tool" value="1">{% endif %}
   <div class="hw-field">
     <label for="category-pick" class="hw-label">Category</label>
     <select id="category-pick" name="category" data-testid="category-pick">

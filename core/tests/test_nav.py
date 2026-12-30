@@ -9,6 +9,7 @@ DESTINATIONS = [
     "/catalog/",
     "/scan/",
     "/projects/",
+    "/tools/",
     "/locations/",
     "/shopping/",
     "/labels/",

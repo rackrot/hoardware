@@ -124,6 +124,7 @@ class PartType(TimeStampedModel):
     tracked_individually = models.BooleanField(
         default=False
     )  # locked once stock exists
+    is_tool = models.BooleanField(default=False)  # kept, not used up
     attributes = models.JSONField(default=dict, blank=True)
     min_stock = models.BigIntegerField(null=True, blank=True)
     notes = models.TextField(blank=True)
@@ -186,7 +187,9 @@ class PartType(TimeStampedModel):
     @property
     def icon(self) -> str:
         """Sprite symbol for a part without a photo."""
-        return f"part-{self.mark}" if self.mark else "package"
+        if self.mark:
+            return f"part-{self.mark}"
+        return "wrench" if self.is_tool else "package"
 
     @property
     def has_photo(self) -> bool:

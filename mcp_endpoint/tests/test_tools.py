@@ -29,7 +29,9 @@ from inventory.tests.factories import (
 from inventory.views_catalog import part_row
 from mcp_endpoint.server import server
 from projects.models import Project, ProjectLine
+from projects.services import projects as project_service
 from projects.services import reservations
+from projects.services.projects import ProjectError
 from projects.tests.helpers import planned, stocked, verify_clean
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -100,6 +102,21 @@ def test_search_parts_filters_and_reports_exact_quantities() -> None:
     assert [p["id"] for p in call("search_parts", low_stock_only=True)["parts"]] == [
         screws.pk
     ]
+
+
+def test_a_tool_is_searched_as_a_tool_and_refused_on_a_bom() -> None:
+    drill = make_part(name="Drill", is_tool=True)
+    stock.receive(drill, make_location("Wall rack"), 1)
+    refused = "is a tool"
+
+    assert call("search_parts")["parts"] == []
+    [found] = call("search_tools")["tools"]
+    assert found["stock"][0]["location"]["full_name"] == "Wall rack"
+    lines = [{"part_id": drill.pk, "quantity": 1}]
+    assert refused in tool_error("create_project", name="Shed", lines=lines)
+    assert not Project.objects.exists()
+    with pytest.raises(ProjectError, match=refused):
+        project_service.set_line(planned(), drill, 1)
 
 
 def test_search_parts_location_includes_sublocations() -> None:
@@ -866,7 +883,7 @@ def test_registry_imports_first_in_a_fresh_process() -> None:
         check=False,
     )
     assert done.returncode == 0, done.stderr
-    assert done.stdout.strip() == "16"
+    assert done.stdout.strip() == "17"
 
 
 def test_adjust_stock_ignores_emptied_rows_when_picking_the_target() -> None:

@@ -58,6 +58,7 @@ PARTS_COLUMNS = (
     "unit",
     "mark",
     "tracked_individually",
+    "is_tool",
     "min_stock",
     "supplier_url",
     "price",
@@ -223,6 +224,7 @@ def export_parts() -> Iterator[list[str]]:
             part.unit,
             part.mark,
             "true" if part.tracked_individually else "false",
+            "true" if part.is_tool else "false",
             ""
             if part.min_stock is None
             else format_quantity(part.min_stock, part.unit),
@@ -487,6 +489,7 @@ def _plan_part(
     stated: dict[str, object] = {"unit": unit}
     for column, parse in (
         ("tracked_individually", _flag),
+        ("is_tool", _flag),
         ("min_stock", lambda t: parse_quantity(t, unit) if t else None),
         ("supplier_url", lambda t: t or None),
         ("price", lambda t: parse_price(t) if t else None),
@@ -544,6 +547,17 @@ def _plan_part(
             part.pk in db.stocked_parts
         ):
             raise ValueError("unit and tracking cannot change once stock exists")
+    if stated.get("is_tool", part is not None and part.is_tool):
+        tracked = stated.get(
+            "tracked_individually", part is not None and part.tracked_individually
+        )
+        try:  # the service's rules, so the preview refuses what the import would
+            catalog.check_tool(
+                part or PartType(), unit=unit, tracked_individually=tracked
+            )
+        except catalog.CatalogError as exc:
+            raise ValueError(str(exc)) from None
+    if part is not None:
         set_attributes = bool(new_keys) or cleaned != _visible_attributes(part, defs)
         if not changes and not set_attributes:
             return "unchanged", f"{name} already matches"
@@ -657,6 +671,8 @@ def _plan_stock(
         if quantity == 0:
             return "skip", "Quantity 0 and no existing row: nothing to add"
         lot = (part.pk, tuple(_ci(n) for n in path))
+        if part.is_tool and part.tracked_individually and quantity > 1:
+            raise ValueError("each individually tracked tool is its own row of 1")
         if not part.tracked_individually:
             # A codeless row would be added onto the lot, and re-importing the file would
             # add it again, so only a brand new lot is allowed.
@@ -679,6 +695,8 @@ def _plan_stock(
         raise ValueError(f"code {code} is stored in a different location")
     if item.quantity == quantity:
         return "unchanged", f"{format_quantity(quantity, part.unit)} already recorded"
+    if part.is_tool and part.tracked_individually and quantity > 1:
+        raise ValueError("each individually tracked tool is its own row of 1")
     remaining = state.on_hand[part.pk] - item.quantity + quantity
     if quantity < item.quantity and remaining < part.reserved:
         raise ValueError(
@@ -760,6 +778,7 @@ def _apply_part(op: PartOp) -> None:
             op.fields["unit"],
             op.attributes,
             tracked_individually=op.fields.get("tracked_individually", False),
+            is_tool=op.fields.get("is_tool", False),
             min_stock=op.fields.get("min_stock"),
             supplier_url=op.fields.get("supplier_url"),
             price_micros=op.fields.get("price_micros"),

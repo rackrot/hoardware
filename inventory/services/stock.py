@@ -49,6 +49,12 @@ def recompute(part: PartType) -> tuple[int, int]:
     return on_hand or 0, reserved or 0
 
 
+def _check_tool_row(part: PartType, quantity: int) -> None:
+    """An individually tracked tool row is one physical item: it holds 0 or 1."""
+    if part.is_tool and part.tracked_individually and quantity > 1:
+        raise StockError(f"{part.name}: each tool is its own stock row of 1")
+
+
 def _require_int(value: int, name: str, *, minimum: int) -> None:
     if isinstance(value, bool) or not isinstance(value, int):
         raise StockError(f"{name} must be an integer in base units")
@@ -139,6 +145,7 @@ def receive(
         part = _fresh_part(a, part.pk)
         location = Location.objects.get(pk=location.pk)
         a.summary = f"Received {format_amount(quantity, part.unit)} of {part.name}"
+        _check_tool_row(part, quantity)
         if part.tracked_individually:
             item = StockItem.objects.create(
                 part_type=part,
@@ -182,6 +189,7 @@ def adjust(item: StockItem, delta: int, *, reason: str = "") -> StockItem:
             raise StockError(f"delta must not exceed {MAX_QUANTITY} in size")
         item = StockItem.objects.get(pk=item.pk)
         part = _fresh_part(a, item.part_type_id)
+        _check_tool_row(part, item.quantity + delta)
         a.track(item)
         verb = "Received" if delta > 0 else "Used"
         a.summary = f"{verb} {format_amount(abs(delta), part.unit)} of {part.name}" + (

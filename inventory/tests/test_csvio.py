@@ -154,6 +154,18 @@ def test_reimport_with_codes_is_idempotent(shop):
     call_command("verify_stock")
 
 
+def test_csv_round_trip_keeps_the_tool_flag(db):
+    """A tool must not come back from an export as a consumable part."""
+    category = catalog.create_category("Hand tools")
+    catalog.create_part_type(category, "Torque wrench", "count", {}, is_tool=True)
+    data = exported(csvio.export_parts())
+    wipe()
+
+    run("parts", data)
+
+    assert PartType.objects.get(name="Torque wrench").is_tool
+
+
 def test_known_code_sets_quantity_and_unknown_code_adds(shop):
     item = StockItem.objects.get(part_type=shop["bolt"])
     rows = parsed(csvio.export_stock())

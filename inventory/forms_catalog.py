@@ -105,6 +105,11 @@ class PartTypeForm(CatalogForm):
     tracked_individually = forms.BooleanField(
         required=False, label="Track each item individually"
     )
+    is_tool = forms.BooleanField(
+        required=False,
+        label="Tool",
+        help_text="Kept, not used up. Counted in pcs and listed under Tools.",
+    )
     min_stock = QuantityField(required=False, label="Minimum stock")
     price = forms.DecimalField(
         required=False,
@@ -154,6 +159,7 @@ class PartTypeForm(CatalogForm):
             "unit": part.unit,
             "mark": part.mark,
             "tracked_individually": part.tracked_individually,
+            "is_tool": part.is_tool,
             "min_stock": None
             if min_stock is None
             else format_quantity(min_stock, part.unit),
@@ -207,6 +213,7 @@ class PartTypeForm(CatalogForm):
             "unit": data["unit"],
             "mark": data["mark"],
             "tracked_individually": data["tracked_individually"],
+            "is_tool": data["is_tool"],
             "attributes": data["attributes"],
             "min_stock": data["min_stock"],
             "supplier_url": data["supplier_url"] or None,
@@ -267,7 +274,7 @@ class ReceiveForm(CatalogForm):
     def __init__(self, part: PartType, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
         self.fields["quantity"].unit = part.unit
-        if part.tracked_individually:
+        if part.tracked_individually and not part.is_tool:
             self.fields["initial_quantity"].unit = part.unit
         else:
             del self.fields["initial_quantity"]
@@ -312,7 +319,9 @@ class QuickStockForm(CatalogForm):
         do = data.get("do", "")
         step = do.endswith("-step")
         text = self.STEPS[self.part.unit] if step else data.get("amount", "")
-        if do.startswith("add") and self.part.tracked_individually:
+        if do.startswith("use") and self.part.is_tool:
+            self.add_error(None, "A tool is not used up.")
+        elif do.startswith("add") and self.part.tracked_individually:
             self.add_error(None, "Receive each tracked item on its own.")
         elif not text:
             self.add_error(None, "Enter an amount.")

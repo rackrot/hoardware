@@ -8,10 +8,12 @@ from typing import Any
 
 from django.core.exceptions import ValidationError
 from django.db import models, transaction
+from django.db.models import Q
 
 from audit.recorder import audit_action
 from inventory import attributes as attribute_rules
 from inventory.models import AttributeDefinition, Category, PartType
+from inventory.services.stock import HOLDING_STATUSES
 
 
 class CatalogError(Exception):
@@ -186,8 +188,35 @@ _PART_FIELDS = {
     "supplier_url",
     "price_micros",
     "notes",
+    "is_tool",
 }
 _STOCK_LOCKED = ("unit", "tracked_individually")
+
+
+def check_tool(part: PartType, *, unit: str, tracked_individually: bool) -> None:
+    """Raise the first of `tool_problems`."""
+    for problem in tool_problems(
+        part, unit=unit, tracked_individually=tracked_individually
+    ):
+        raise CatalogError(problem)
+
+
+def tool_problems(
+    part: PartType, *, unit: str, tracked_individually: bool
+) -> list[str]:
+    """The tool rules `part` (which may be unsaved) breaks with these field values."""
+    problems = []
+    if unit != PartType.Unit.COUNT:
+        problems.append("A tool is counted in pcs.")
+    if part.pk is None:
+        return problems
+    if part.project_lines.filter(project__status__in=HOLDING_STATUSES).exists():
+        problems.append(f"{part.name!r} is on an open project, so it is not a tool.")
+    # A lot row would let a move merge two tools into one row.
+    not_single = Q(quantity__gt=1) | Q(is_instance=False)
+    if tracked_individually and part.stock_items.filter(not_single).exists():
+        problems.append("Each individually tracked tool is its own stock row of 1.")
+    return problems
 
 
 @transaction.atomic
@@ -203,6 +232,7 @@ def create_part_type(
     price_micros: int | None = None,
     notes: str = "",
     mark: str = "",
+    is_tool: bool = False,
 ) -> PartType:
     with audit_action("part.create", name) as a:
         a.require_write()
@@ -218,7 +248,10 @@ def create_part_type(
             price_micros=price_micros,
             notes=notes,
             mark=mark,
+            is_tool=is_tool,
         )
+        if is_tool:
+            check_tool(part, unit=unit, tracked_individually=tracked_individually)
         _save(part)
         a.created(part)
         return part
@@ -249,6 +282,10 @@ def update_part_type(part: PartType, **fields: Any) -> PartType:
             fields["supplier_url"] = fields["supplier_url"] or None
         for name, value in fields.items():
             setattr(part, name, value)
+        if part.is_tool:
+            check_tool(
+                part, unit=part.unit, tracked_individually=part.tracked_individually
+            )
         _save(part)
         return part
 
