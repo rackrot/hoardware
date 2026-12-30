@@ -385,7 +385,7 @@ def test_add_part_without_stock_and_with_fractional_unit() -> None:
         ({"category": "Nope"}, "No category named"),
         ({"initial_quantity": "5"}, "must be given together"),
         ({"attributes": {"bogus": 1}}, "unknown attribute"),
-        ({"unit": "kg"}, "unit"),
+        ({"unit": "parsec"}, "unit"),
         ({"min_stock": 1.5}, "min_stock"),
         ({"min_stock": "0.0001"}, "decimal places"),
         ({"name": ""}, "name"),

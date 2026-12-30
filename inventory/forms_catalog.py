@@ -18,7 +18,7 @@ from inventory.models import (
 )
 from inventory.services.catalog import CatalogError
 from inventory.services.stock import StockError
-from inventory.units import format_quantity, parse_quantity
+from inventory.units import UNIT_CHOICES, UNITS, format_quantity, parse_quantity
 
 ATTR_PREFIX = "attr_"
 MICROS = Decimal(1_000_000)
@@ -95,7 +95,7 @@ class CatalogForm(forms.Form):
 
 class PartTypeForm(CatalogForm):
     name = forms.CharField(max_length=200)
-    unit = forms.ChoiceField(choices=PartType.Unit.choices)
+    unit = forms.ChoiceField(choices=UNIT_CHOICES)
     mark = forms.ChoiceField(
         required=False,
         choices=[("", "Package (no mark)"), *PartType.Mark.choices],
@@ -300,9 +300,6 @@ class _ItemForm(CatalogForm):
 class QuickStockForm(CatalogForm):
     """One tap on the part page: a step button, or the typed amount, on one stock row."""
 
-    # One tap, in display units.
-    STEPS = {"count": "1", "g": "10", "m": "1"}
-
     item = forms.ModelChoiceField(queryset=StockItem.objects.none(), label="Stock row")
     do = forms.ChoiceField(
         choices=[(c, c) for c in ("use", "use-step", "add", "add-step")]
@@ -318,7 +315,7 @@ class QuickStockForm(CatalogForm):
         data = super().clean()
         do = data.get("do", "")
         step = do.endswith("-step")
-        text = self.STEPS[self.part.unit] if step else data.get("amount", "")
+        text = UNITS[self.part.unit].step if step else data.get("amount", "")
         if do.startswith("use") and self.part.is_tool:
             self.add_error(None, "A tool is not used up.")
         elif do.startswith("add") and self.part.tracked_individually:

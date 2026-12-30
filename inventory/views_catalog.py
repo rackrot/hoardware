@@ -45,7 +45,7 @@ from inventory.models import (
 )
 from inventory.services import catalog, stock
 from inventory.tool_page import tool_context
-from inventory.units import format_amount
+from inventory.units import UNITS, format_amount
 from inventory.views_locations import breadcrumb
 from projects.models import ProjectLine
 
@@ -194,7 +194,7 @@ def _stock_context(
         "items": items,
         "has_rows": bool(rows),  # emptied rows can still be adjusted or recounted
         "moved": moved,
-        "step": QuickStockForm.STEPS[part.unit],
+        "step": UNITS[part.unit].step,
         "selected": selected,
         "can_take": can_take,
         "crumbs": breadcrumb(selected.location) if selected else [],
