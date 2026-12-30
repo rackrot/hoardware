@@ -11,11 +11,15 @@ A Django web app that uses htmx for partial page updates and Tailwind CSS for st
 
 ## What exists
 
-- Django 6.1 project (`config/`) with a `core` app: a home view and an htmx-powered partial.
-- htmx 2.0.11, vendored under `core/static/core/` (no CDN), plus `django-htmx` for `request.htmx`.
-- Tailwind CSS 4 via `django-tailwind`, in the `theme` app.
-- SQLite database with models in the `inventory`, `projects` and `audit` apps; the MCP endpoint (`/mcp`, `mcp_endpoint/`) authenticates with API tokens (`accounts.ApiToken`).
-- Tests: pytest unit tests in `core/tests/`, Playwright end-to-end tests in `tests/e2e/`.
+- **Parts**: categories with their own attributes, photos, stock per location, and a minimum that marks a part as low.
+- **Tools**: things you keep rather than use up. Where each lives, who has it, its condition, maintenance jobs with the supplies they use, and contents checklists for kits.
+- **Projects**: parts lists that reserve stock and consume it when the project is done.
+- **Shopping list**: what projects, minimums and maintenance jobs need and you do not have.
+- **Locations, labels and scanning**: nested storage places and printable QR labels.
+- **Data**: CSV import and export, and an audit trail of changes with undo.
+- **MCP endpoint** (`/mcp`, `mcp_endpoint/`) for AI assistants, authenticated with the API tokens you create in the app.
+
+Built with Django 6.1 (`config/`; apps `core`, `accounts`, `inventory`, `projects`, `shopping`, `audit`), htmx 2.0.11 vendored under `core/static/core/` (no CDN) with `django-htmx`, and Tailwind CSS 4 via `django-tailwind` (`theme`). SQLite by default, PostgreSQL in production. Tests are pytest tests in each app and Playwright end-to-end tests in `tests/e2e/`.
 
 ## Requirements
 
