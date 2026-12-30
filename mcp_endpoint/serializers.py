@@ -65,6 +65,7 @@ def part_dict(part: PartType, *, detail: bool = False) -> dict:
         "category": {"id": part.category_id, "name": part.category.name},
         "unit": unit,
         "tracked_individually": part.tracked_individually,
+        "is_tool": part.is_tool,
         "on_hand": qty(part.on_hand, unit),
         "reserved": qty(part.reserved, unit),
         "available": qty(part.on_hand - part.reserved, unit),

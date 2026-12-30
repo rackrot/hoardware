@@ -8,6 +8,7 @@ from inventory import (
     urls_labels,
     urls_locations,
     urls_photos,
+    urls_tools,
 )
 
 # One shared "inventory" namespace: including each urls_* module by name would register
@@ -16,6 +17,7 @@ inventory_urls = [
     path("catalog/", include(urls_catalog.urlpatterns)),
     path("locations/", include(urls_locations.urlpatterns)),
     path("data/", include(urls_data.urlpatterns)),
+    path("tools/", include(urls_tools.urlpatterns)),
     # Declares its own labels/, scan/ and s/ prefixes.
     path("", include(urls_labels.urlpatterns)),
     path("photos/", include(urls_photos.urlpatterns)),

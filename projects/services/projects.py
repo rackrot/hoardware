@@ -171,9 +171,12 @@ def update_project(
 
 def _existing_part(part: PartType) -> PartType:
     try:
-        return PartType.objects.get(pk=part.pk)
+        part = PartType.objects.get(pk=part.pk)
     except PartType.DoesNotExist:
         raise ProjectError("that part does not exist") from None
+    if part.is_tool:
+        raise ProjectError(f"{part.name} is a tool; a project cannot use it up")
+    return part
 
 
 def set_line(project: Project, part: PartType, quantity: int) -> ProjectLine:

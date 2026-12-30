@@ -222,7 +222,7 @@ def project_detail(request: HttpRequest, pk: int) -> HttpResponse:
 def part_search(request: HttpRequest) -> HttpResponse:
     """Option fragments for the BOM part picker."""
     query = request.GET.get("q", "").strip()
-    parts = PartType.objects.order_by("name", "id")
+    parts = PartType.objects.filter(is_tool=False).order_by("name", "id")
     if query:
         parts = parts.filter(name__icontains=query)
     return render(request, "projects/_part_options.html", {"parts": parts[:25]})

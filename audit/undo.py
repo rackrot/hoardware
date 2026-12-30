@@ -29,6 +29,7 @@ from inventory.models import (
     PartType,
     StockItem,
 )
+from inventory.services.catalog import tool_problems
 from inventory.services.stock import HOLDING_STATUSES, recompute
 from projects.models import Project, ProjectLine
 from shopping.models import ShoppingTick
@@ -330,6 +331,18 @@ def _stock_drift(steps: list[_Step]) -> list[str]:
     return problems
 
 
+def _part_ids(obj: models.Model) -> list[int]:
+    """The parts a row belongs to."""
+    match obj:
+        case PartType():
+            return [obj.pk]
+        case Project():
+            lines = ProjectLine.objects.filter(project_id=obj.pk)
+            return list(lines.values_list("part_type_id", flat=True))
+        case _:
+            return [obj.part_type_id]
+
+
 def _broken_rules(steps: list[_Step]) -> dict[tuple, str]:
     """Service rules currently broken around the rows in `steps`, keyed by the offence.
 
@@ -338,7 +351,11 @@ def _broken_rules(steps: list[_Step]) -> dict[tuple, str]:
     part_ids: set[int] = set()
     category_ids: set[int] = set()
     photo_part_ids: set[int] = set()
+    tool_part_ids: set[int] = set()  # whose tool rules the undo could break
     for step in steps:
+        match step.obj:
+            case PartType() | StockItem() | ProjectLine() | Project():
+                tool_part_ids.update(_part_ids(step.obj))
         match step.obj:
             case PartType() if step.kind != "delete":
                 part_ids.add(step.obj.pk)
@@ -357,6 +374,11 @@ def _broken_rules(steps: list[_Step]) -> dict[tuple, str]:
                 broken["attribute", part.pk, defn.key, repr(value)] = (
                     f"{part.name}: {value!r} would not be a valid {defn.label}"
                 )
+    for part in PartType.objects.filter(pk__in=tool_part_ids, is_tool=True):
+        for problem in tool_problems(
+            part, unit=part.unit, tracked_individually=part.tracked_individually
+        ):
+            broken["tool", part.pk, problem] = f"{part.name}: {problem}"
     for part in PartType.objects.filter(pk__in=photo_part_ids):
         live = part.photos.filter(removed_at__isnull=True).count()
         for n in range(settings.HOARDWARE_PHOTO_MAX_PER_PART, live):

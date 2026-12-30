@@ -8,6 +8,7 @@ DESTINATIONS = [
     ("/catalog/", "catalog", "Parts", "package"),
     ("/scan/", "scan", "Scan", "scan-line"),
     ("/projects/", "projects", "Projects", "folder-kanban"),
+    ("/tools/", "tools", "Tools", "wrench"),
     ("/locations/", "locations", "Locations", "map-pin"),
     ("/shopping/", "shopping", "Shopping", "shopping-cart"),
     ("/labels/", "labels", "Labels", "tag"),
@@ -19,7 +20,8 @@ DESTINATIONS = [
 
 @register.simple_tag(takes_context=True)
 def destinations(context) -> list[dict]:
-    path = context["request"].path_info
+    # A tool's page is under /catalog/, so its view names the section instead.
+    path = context.get("section") or context["request"].path_info
     return [
         {
             "url": url,

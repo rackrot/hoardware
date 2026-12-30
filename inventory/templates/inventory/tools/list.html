@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% load static amounts %}
+{% block title %}Tools{% endblock %}
+{% block content %}
+<div class="hw-pagehead">
+  <h1 class="hw-title">Tools</h1>
+  <div class="hw-actions">
+    <a href="{% url 'inventory:part_create' %}?tool=1" data-testid="tool-create-link" class="hw-btn hw-btn-primary"><svg class="hw-icon" aria-hidden="true"><use href="#i-plus"/></svg>New tool</a>
+  </div>
+</div>
+
+{% if rows %}
+<p class="hw-muted hw-small my-3">{{ page.paginator.count }} tool{{ page.paginator.count|pluralize }}</p>
+<div class="hw-panel">
+  <table role="table" class="hw-table hw-table-cards" data-testid="tool-table">
+    <thead role="rowgroup">
+      <tr role="row">
+        <th role="columnheader" scope="col"><span class="hw-sr">Photo</span></th>
+        <th role="columnheader" scope="col">Tool</th>
+        <th role="columnheader" scope="col">Category</th>
+        <th role="columnheader" scope="col" class="hw-num">Count</th>
+        <th role="columnheader" scope="col">Home</th>
+        <th role="columnheader" scope="col">Status</th>
+      </tr>
+    </thead>
+    <tbody role="rowgroup">
+      {% for row in rows %}
+      <tr role="row" data-testid="tool-row">
+        <td class="hw-cell-thumb">{% include "inventory/catalog/_part_thumb.html" with part=row.part only %}</td>
+        <th role="rowheader" scope="row"><a href="{% url 'inventory:part_detail' row.part.pk %}" class="hw-rowlink">{{ row.part.name|nbsp_units }}</a></th>
+        <td class="hw-muted">{{ row.part.category.name }}</td>
+        <td class="hw-num" data-label="Count"><span class="hw-qty">{{ row.on_hand }}</span></td>
+        <td data-label="Home"{% if not row.place %} class="hw-cell-empty"{% endif %}>{{ row.place }}</td>
+        <td{% if not row.low %} class="hw-cell-empty"{% endif %}>{% if row.low %}{% include "inventory/catalog/_low_stock.html" %}{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% if page.has_other_pages %}
+<nav aria-label="Pages" class="hw-pager mt-4" data-testid="pager">
+  {% if page.has_previous %}<a class="hw-btn" rel="prev" href="?page={{ page.previous_page_number }}">Previous</a>{% endif %}
+  <span>Page {{ page.number }} of {{ page.paginator.num_pages }}</span>
+  {% if page.has_next %}<a class="hw-btn" rel="next" href="?page={{ page.next_page_number }}">Next</a>{% endif %}
+</nav>
+{% endif %}
+{% else %}
+<div class="hw-panel hw-empty mt-4" data-testid="no-tools">
+  <img src="{% static 'img/empty-drawer.svg' %}" alt="" width="112" height="72">
+  <h2 class="hw-heading">No tools yet</h2>
+  <p>Add a tool with New tool, or tick Tool when you edit a part.</p>
+</div>
+{% endif %}
+{% endblock %}

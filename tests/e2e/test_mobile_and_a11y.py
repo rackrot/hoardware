@@ -12,6 +12,7 @@ PAGES = [
     "/catalog/categories/",
     "/locations/",
     "/projects/",
+    "/tools/",
     "/shopping/",
     "/labels/",
     "/scan/",

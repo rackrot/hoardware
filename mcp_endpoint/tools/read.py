@@ -2,10 +2,11 @@
 
 from typing import Literal
 
-from django.db.models import F, Q
+from django.db.models import F, Q, QuerySet
 from django.db.models.functions import Lower
 
 from audit.models import AuditChange, AuditEvent
+from inventory.labels import location_paths
 from inventory.models import Category, Location, PartType, StockItem
 from mcp_endpoint.serializers import (
     event_dict,
@@ -25,6 +26,29 @@ MAX_CHANGES_PER_EVENT = 50
 _PART_LIST = PartType.objects.select_related("category")
 
 
+def _matching(
+    query: str | None, category: str | None, location_id: int | None
+) -> QuerySet[PartType]:
+    """The text, category and location filters of the part and tool searches."""
+    parts = _PART_LIST.all()
+    for word in (query or "").split():
+        parts = parts.filter(
+            Q(name__icontains=word)
+            | Q(notes__icontains=word)
+            | Q(code__iexact=word)
+            | Q(category__name__icontains=word)
+        )
+    if category:
+        parts = parts.filter(category__name__iexact=category.strip())
+    if location_id is not None:
+        location = get_row(Location, location_id, "location")
+        parts = parts.filter(
+            stock_items__location__path__startswith=location.path,
+            stock_items__quantity__gt=0,
+        ).distinct()
+    return parts
+
+
 @tool(write=False)
 def search_parts(
     query: str | None = None,
@@ -42,28 +66,48 @@ def search_parts(
     location under it. `low_stock_only` keeps parts whose available quantity (on hand minus
     reserved) is below their minimum. Results are sorted by name; `truncated` is true when
     more matched than `limit`
-    (default 25, max 100). Read only: changes nothing.
+    (default 25, max 100). Tools are not included (see search_tools). Read only:
+    changes nothing.
     """
-    parts = _PART_LIST.all()
-    for word in (query or "").split():
-        parts = parts.filter(
-            Q(name__icontains=word)
-            | Q(notes__icontains=word)
-            | Q(code__iexact=word)
-            | Q(category__name__icontains=word)
-        )
-    if category:
-        parts = parts.filter(category__name__iexact=category.strip())
-    if location_id is not None:
-        location = get_row(Location, location_id, "location")
-        parts = parts.filter(
-            stock_items__location__path__startswith=location.path,
-            stock_items__quantity__gt=0,
-        ).distinct()
+    parts = _matching(query, category, location_id).filter(is_tool=False)
     if low_stock_only:
         parts = parts.filter(min_stock__gt=F("on_hand") - F("reserved"))
     found, truncated = page(parts, limit)
     return {"parts": [part_dict(p) for p in found], "truncated": truncated}
+
+
+@tool(write=False)
+def search_tools(
+    query: str | None = None,
+    category: str | None = None,
+    location_id: Id | None = None,
+    limit: Limit = DEFAULT_LIMIT,
+) -> dict:
+    """Find tools (things kept, not used up: hand and power tools, instruments, machines)
+    with their stock rows; each row's location is where the tool lives.
+
+    The filters work as in search_parts, which does not list tools. A tool's part_id
+    works with get_part and adjust_stock. Read only.
+    """
+    tools = _matching(query, category, location_id).filter(is_tool=True)
+    found, truncated = page(tools, limit)
+    rows: dict[int, list[StockItem]] = {}
+    for item in (
+        StockItem.objects.filter(part_type__in=found)
+        .exclude(quantity=0, is_instance=False)
+        .select_related("location", "part_type")
+    ):
+        rows.setdefault(item.part_type_id, []).append(item)
+    paths = location_paths([i.location for items in rows.values() for i in items])
+    out = []
+    for part in found:
+        stock = []
+        for item in rows.get(part.pk, []):
+            row = stock_item_dict(item)
+            row["location"]["full_name"] = paths[item.location_id]
+            stock.append(row)
+        out.append({**part_dict(part), "stock": stock})
+    return {"tools": out, "truncated": truncated}
 
 
 @tool(write=False)
@@ -186,13 +230,14 @@ def low_stock(limit: Limit = DEFAULT_LIMIT) -> dict:
     """List parts whose available quantity (on hand minus reserved) is below their minimum
     stock, largest gap first.
 
-    Use to answer "what is running low?". A part with no minimum is never listed. `gap`
-    is how much more available stock is needed to reach the minimum. Read only.
+    Use to answer "what is running low?". A part with no minimum is never listed, nor is
+    a tool. `gap` is how much more available stock is needed to reach the minimum. Read
+    only.
     """
     parts, truncated = page(
-        _PART_LIST.filter(min_stock__gt=F("on_hand") - F("reserved")).order_by(
-            F("on_hand") - F("reserved") - F("min_stock"), Lower("name"), "id"
-        ),
+        _PART_LIST.filter(
+            min_stock__gt=F("on_hand") - F("reserved"), is_tool=False
+        ).order_by(F("on_hand") - F("reserved") - F("min_stock"), Lower("name"), "id"),
         limit,
     )
     return {
