@@ -61,7 +61,7 @@ def test_valid_token_lists_all_tools_and_runs_a_read_end_to_end(http, raw) -> No
     stock.receive(part, make_location(), 40)
 
     listed = rpc(http, "tools/list", bearer=raw).json()["result"]["tools"]
-    assert len(listed) == 25
+    assert len(listed) == 31
     result = call(http, "search_parts", raw, query="screw")
 
     assert result["isError"] is False

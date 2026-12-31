@@ -70,6 +70,7 @@ def part_dict(part: PartType, *, detail: bool = False) -> dict:
         "name": part.name,
         "category": {"id": part.category_id, "name": part.category.name},
         "unit": unit,
+        "mark": part.mark,
         "tracked_individually": part.tracked_individually,
         "is_tool": part.is_tool,
         "container": part.container,

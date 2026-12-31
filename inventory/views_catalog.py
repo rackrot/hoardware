@@ -389,7 +389,7 @@ def part_create(request: HttpRequest) -> HttpResponse:
     )
 
 
-def _unit_change_rows(
+def unit_change_rows(
     part: PartType, change: catalog.UnitChange, container: str
 ) -> list[tuple[str, str, str]]:
     """`(what, now, after)` for every figure a unit change rewrites."""
@@ -487,7 +487,7 @@ def part_edit(request: HttpRequest, pk: int) -> HttpResponse:
                         "old": UNIT_LABELS[change.old],
                         "new": UNIT_LABELS[change.new],
                         "decimals": len(str(SCALE[change.new])) - 1,
-                        "rows": _unit_change_rows(part, change, fields["container"]),
+                        "rows": unit_change_rows(part, change, fields["container"]),
                         "posted": [
                             (name, values)
                             for name, values in request.POST.lists()
