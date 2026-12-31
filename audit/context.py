@@ -16,6 +16,8 @@ class ActorContext:
     token_name: str
     source: str
     read_only: bool
+    request_id: str = ""
+    request_hash: str = ""
 
 
 SYSTEM_ACTOR = ActorContext(None, "system", None, "", "system", False)

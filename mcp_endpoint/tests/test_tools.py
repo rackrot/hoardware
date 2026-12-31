@@ -15,7 +15,7 @@ from datetime import timedelta
 import pytest
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.db import OperationalError
+from django.db import OperationalError, connection
 from django.test import Client
 from django.utils import timezone
 from mcp.server.mcpserver.exceptions import ToolError
@@ -26,12 +26,14 @@ from audit.context import SYSTEM_ACTOR, use_actor
 from audit.models import AuditChange, AuditEvent
 from audit.undo import undo
 from core.views import low_stock_parts
+from inventory import csvio
 from inventory.filters import PartTypeFilter
 from inventory.models import (
     AttributeDefinition,
     Category,
     Checkout,
     Location,
+    MaintenanceLog,
     MaintenanceTask,
     PartPhoto,
     PartType,
@@ -923,7 +925,7 @@ def test_every_write_tool_records_token_and_user(name, user, token, web) -> None
     assert AuditEvent.objects.count() == before + 1
     event = last_event()
     assert (event.source, event.user_id, event.username) == (
-        "import" if name == "import_csv" else "mcp",  # as the web importer records it
+        "mcp",
         user.pk,
         user.username,
     )
@@ -1031,6 +1033,20 @@ def test_import_csv_without_a_hash_previews_and_writes_nothing() -> None:
     assert (db_state(), AuditEvent.objects.count()) == before
 
 
+def test_an_import_csv_preview_does_not_hold_the_write_lock(monkeypatch) -> None:
+    locked, plan = [], csvio.plan_import
+
+    def recording(data, kind):
+        locked.append(connection.in_atomic_block)
+        return plan(data, kind)
+
+    monkeypatch.setattr(csvio, "plan_import", recording)
+
+    call("import_csv", kind="parts", csv_text="category,name,unit\nBolts,M3,count\n")
+
+    assert locked == [False]
+
+
 def test_import_csv_applies_only_the_previewed_text() -> None:
     text = "category,name,unit\nBolts,M3,count\n"
     sha256 = call("import_csv", kind="parts", csv_text=text)["sha256"]
@@ -1048,6 +1064,136 @@ def test_import_csv_applies_only_the_previewed_text() -> None:
     assert result["applied"] is True
     assert list(PartType.objects.values_list("name", flat=True)) == ["M3"]
     assert last_event().action == "import"
+
+
+def repeatable_call(name: str) -> tuple[str, dict]:
+    """A call that changes stock or logs work each time it is applied."""
+    category = make_category("Cat")
+    bulk = make_part(category, "Bulk")
+    place = make_location("Shelf")
+    lot = stock.receive(bulk, place, 9)
+    saw = make_part(category, "Saw", is_tool=True)
+    saws = stock.receive(saw, place, 9)
+    match name:
+        case "adjust":
+            return "adjust_stock", {"part_id": bulk.pk, "delta": "1"}
+        case "receive":
+            bin_ = make_location("Bin")
+            return "adjust_stock", {
+                "part_id": make_part(category).pk,
+                "delta": "2",
+                "location_id": bin_.pk,
+            }
+        case "containers":
+            bottle = make_part(
+                category,
+                unit="ml",
+                tracked_individually=True,
+                container="bottle",
+                container_size=500,
+            )
+            return "adjust_stock", {
+                "part_id": bottle.pk,
+                "containers": 2,
+                "location_id": place.pk,
+            }
+        case "move":
+            return "move_stock", {
+                "stock_item_id": lot.pk,
+                "location_id": make_location("Box").pk,
+                "quantity": "2",
+            }
+        case "job":  # more than there is, so the run is also cut short
+            printer = make_part(name="Printer", is_tool=True, tracked_individually=True)
+            job = tools.save_job(
+                stock.receive(printer, place, 1), name="Oil", supplies=[(bulk, 20)]
+            )
+            return "complete_job", {"job_id": job.pk}
+        case "write_off":
+            return "write_off", {"reason": "lost", "stock_item_id": saws.pk}
+        case "take_out":
+            StockItem.objects.filter(pk=saws.pk).update(condition="broken")
+            return "take_out", {"stock_item_id": saws.pk, "holder": "Sam"}
+        case "return":
+            lent = tools.take_out(saws, 3, holder="Alex")
+            return "return_tool", {"checkout_id": lent.pk, "quantity": "1"}
+        case _:  # a tracked part, so that each import adds another row
+            make_part(category, "Drill", is_tool=True, tracked_individually=True)
+            text = "category,part,location_path,quantity\nCat,Drill,Shelf,1\n"
+            return "import_csv", {
+                "kind": "stock",
+                "csv_text": text,
+                "expected_sha256": hashlib.sha256(text.encode()).hexdigest(),
+            }
+
+
+REPEATABLE = [
+    "adjust",
+    "receive",
+    "containers",
+    "move",
+    "job",
+    "write_off",
+    "take_out",
+    "return",
+    "import",
+]
+
+
+@pytest.mark.parametrize("case", REPEATABLE)
+def test_a_repeat_with_the_same_request_id_applies_once(case) -> None:
+    name, arguments = repeatable_call(case)
+
+    def state() -> tuple:
+        return db_state(), MaintenanceLog.objects.count()
+
+    first = call(name, **arguments, request_id="one")
+    applied = state()
+    again = call(name, **arguments, request_id="one")
+
+    assert state() == applied
+    assert (again["already_applied"], again["undone"]) == (True, False)
+    assert again["applied_at"] == last_event().at.isoformat()
+    assert "already_applied" not in first
+    for key in ("stock_item_id", "used", "warning"):
+        assert again.get(key) == first.get(key)
+    if case == "take_out":
+        assert again["warning"]
+    if case == "move":  # once undone and redone, the replay must not name a row
+        undo(last_event())
+        undo(last_event())
+        assert "stock_item_id" not in call(name, **arguments, request_id="one")
+
+
+def test_every_tool_that_takes_a_request_id_is_covered() -> None:
+    taking = {
+        t.name for t in tool_infos() if "request_id" in t.input_schema["properties"]
+    }
+
+    assert taking == {
+        "adjust_stock",
+        "move_stock",
+        "complete_job",
+        "write_off",
+        "take_out",
+        "return_tool",
+        "import_csv",
+    }
+
+
+def test_a_request_id_is_refused_for_another_call_and_kept_after_an_undo() -> None:
+    name, arguments = repeatable_call("take_out")
+    call(name, **arguments, request_id="one")
+    before = db_state()
+
+    message = tool_error(name, **arguments | {"holder": "Kim"}, request_id="one")
+
+    assert "already used" in message and db_state() == before
+    undo(last_event())
+    undone = db_state()
+    again = call(name, **arguments, request_id="one")
+    assert (again["already_applied"], again["undone"]) == (True, True)
+    assert db_state() == undone
 
 
 def test_there_is_no_undo_and_no_tool_takes_file_data() -> None:

@@ -22,6 +22,9 @@ class AuditEvent(models.Model):
     token_name = models.CharField(max_length=200, blank=True)
     source = models.CharField(max_length=10, choices=Source)
     action = models.CharField(max_length=100)
+    # Set by an MCP write that may be retried; blank otherwise (mcp_endpoint.tools.common).
+    request_id = models.CharField(max_length=64, blank=True)
+    request_hash = models.CharField(max_length=64, blank=True)
     summary = models.TextField(blank=True)
     undoes = models.ForeignKey(
         "self", null=True, on_delete=models.SET_NULL, related_name="undo_events"
@@ -33,6 +36,13 @@ class AuditEvent(models.Model):
 
     class Meta:
         ordering = ["-at", "-id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["token_id", "request_id"],
+                condition=~models.Q(request_id=""),
+                name="audit_event_token_request_uniq",
+            )
+        ]
 
     def __str__(self) -> str:
         return f"{self.action} by {self.username or 'system'}"
