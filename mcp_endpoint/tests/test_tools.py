@@ -53,6 +53,7 @@ from projects.services import projects as project_service
 from projects.services import reservations
 from projects.services.projects import ProjectError
 from projects.tests.helpers import planned, stocked, verify_clean
+from shopping.models import ShoppingTick
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -768,6 +769,8 @@ def db_state() -> tuple:
         list(Project.objects.values_list("id", "status")),
         list(ProjectLine.objects.values_list("id", "quantity", "reserved")),
         list(PartType.objects.values_list("name", "notes")),
+        list(Project.objects.values_list("name", "description")),
+        list(ShoppingTick.objects.values_list("part_id", "amount")),
         list(Category.objects.values_list("id", "name")),
         list(AttributeDefinition.objects.values_list("id", "label")),
         list(Location.objects.values_list("id", "name", "path")),
@@ -786,6 +789,7 @@ def write_tool_names() -> set[str]:
 def write_calls() -> dict[str, dict]:
     """One valid call per write tool. Every write tool must have an entry."""
     part = stocked(5, category=Category.objects.get_or_create(name="Cat")[0])
+    wanted = make_part(name="Wanted", min_stock=1)
     open_ = planned((part, 2), name="Open")
     held = planned((part, 2), name="Held")
     reservations.reserve(held)
@@ -829,6 +833,10 @@ def write_calls() -> dict[str, dict]:
         "add_part": {"category": "Cat", "name": "New", "unit": "count"},
         "adjust_stock": {"part_id": part.pk, "delta": "1", "location_id": place.pk},
         "create_project": {"name": "New", "lines": []},
+        "update_project": {"project_id": open_.pk, "name": "Renamed"},
+        "set_project_lines": {"project_id": open_.pk, "remove_part_ids": [part.pk]},
+        # Reserved by "Held", so more is needed and it is on the shopping list.
+        "set_shopping_tick": {"part_id": wanted.pk, "ticked": True},
         "reserve_for_project": {"project_id": open_.pk},
         "release_reservations": {"project_id": held.pk},
         "set_project_status": {"project_id": open_.pk, "status": "cancelled"},
@@ -861,6 +869,9 @@ def test_every_write_tool_has_a_guard_case() -> None:
         "photo_upload_link",
         "update_photo",
         "reorder_photos",
+        "update_project",
+        "set_project_lines",
+        "set_shopping_tick",
     }
 
 
@@ -889,8 +900,12 @@ def test_read_tools_work_for_a_read_only_token(readonly_token) -> None:
         assert call("low_stock")["parts"] == []
 
 
-# photo_upload_link writes nothing; the upload it allows is audited (see below).
-@pytest.mark.parametrize("name", sorted(write_tool_names() - {"photo_upload_link"}))
+# Ticks are shared marks, not activity; photo_upload_link writes nothing, and the upload it
+# allows is audited (see below).
+UNAUDITED = {"set_shopping_tick", "photo_upload_link"}
+
+
+@pytest.mark.parametrize("name", sorted(write_tool_names() - UNAUDITED))
 def test_every_write_tool_records_token_and_user(name, user, token, web) -> None:
     arguments = write_calls()[name]
     before = AuditEvent.objects.count()
@@ -1070,7 +1085,7 @@ def test_registry_imports_first_in_a_fresh_process() -> None:
         check=False,
     )
     assert done.returncode == 0, done.stderr
-    assert done.stdout.strip() == "36"
+    assert done.stdout.strip() == "40"
 
 
 def test_update_part_changes_only_what_is_sent() -> None:
@@ -1320,3 +1335,94 @@ def test_grease_for_a_job_is_on_the_shopping_list_until_bought_and_done() -> Non
     assert counters(grease)[0] == 13_000
     assert call("list_jobs")["jobs"][0]["due_on"] is None
     verify_clean()
+
+
+# --- projects, shopping ticks, label codes -------------------------------------------
+
+
+def test_update_project_changes_only_what_is_sent() -> None:
+    project_id = call("create_project", name="Arm", lines=[], description=" Six axes ")[
+        "id"
+    ]
+
+    renamed = call("update_project", project_id=project_id, name="Arm v2")
+
+    assert (renamed["name"], renamed["description"]) == ("Arm v2", "Six axes")
+    cleared = call("update_project", project_id=project_id, description="")
+    assert (cleared["name"], cleared["description"]) == ("Arm v2", "")
+
+
+def test_set_project_lines_is_one_event_and_releases_the_excess_hold() -> None:
+    lowered, removed, kept, added = [stocked(10, name=n) for n in "ABCD"]
+    project = planned((lowered, 8), (removed, 4), (kept, 1))
+    reservations.reserve(project)
+    events = AuditEvent.objects.count()
+
+    call(
+        "set_project_lines",
+        project_id=project.pk,
+        lines=[
+            {"part_id": lowered.pk, "quantity": "3"},
+            {"part_id": added.pk, "quantity": "2"},
+        ],
+        remove_part_ids=[removed.pk],
+    )
+
+    assert AuditEvent.objects.count() == events + 1
+    assert dict(project.lines.values_list("part_type_id", "quantity")) == {
+        lowered.pk: 3,
+        kept.pk: 1,
+        added.pk: 2,
+    }
+    assert [counters(p)[1] for p in (lowered, removed, kept, added)] == [3, 0, 1, 0]
+    verify_clean()
+
+
+def test_set_project_lines_with_a_refused_line_changes_nothing() -> None:
+    part, other = stocked(5), stocked(5, name="Other")
+    wrench = make_part(name="Wrench", is_tool=True)
+    project = planned((part, 2), (other, 2))
+    reservations.reserve(project)
+    before = db_state()
+
+    message = tool_error(
+        "set_project_lines",
+        project_id=project.pk,
+        lines=[
+            {"part_id": part.pk, "quantity": "1"},
+            {"part_id": wrench.pk, "quantity": "1"},
+        ],
+        remove_part_ids=[other.pk],
+    )
+
+    assert "is a tool" in message
+    assert db_state() == before
+
+
+def test_set_shopping_tick_ticks_the_amount_to_buy_and_unticks() -> None:
+    part = make_part(name="Screw", min_stock=4)
+
+    call("set_shopping_tick", part_id=part.pk, ticked=True)
+
+    assert ShoppingTick.objects.get(part=part).amount == 4
+    assert call("shopping_list")["items"][0]["ticked"] is True
+    call("set_shopping_tick", part_id=part.pk, ticked=False)
+    assert call("shopping_list")["items"][0]["ticked"] is False
+    assert not ShoppingTick.objects.exists()
+    unlisted = stocked(5, name="Plenty")
+    assert "not on the shopping list" in tool_error(
+        "set_shopping_tick", part_id=unlisted.pk, ticked=True
+    )
+
+
+def test_find_by_code_says_what_each_kind_of_label_points_to() -> None:
+    part = stocked(3, name="PLA")
+    item = part.stock_items.get()
+
+    found = call("find_by_code", code=f" {part.code.lower()} ")
+    assert (found["kind"], found["part"]["id"]) == ("part", part.pk)
+    found = call("find_by_code", code=item.location.code)
+    assert (found["kind"], found["location"]["id"]) == ("location", item.location_id)
+    found = call("find_by_code", code=item.code)
+    assert (found["stock_item"]["id"], found["part"]["id"]) == (item.pk, part.pk)
+    assert "Nothing here" in tool_error("find_by_code", code="PAAAAAAAA")

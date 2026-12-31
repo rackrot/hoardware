@@ -8,7 +8,7 @@ import segno
 from django.conf import settings
 from django.http import HttpRequest
 
-from inventory.models import Location, StockItem
+from inventory.models import Location, PartType, StockItem
 
 # Prefix letter plus 8 base32 characters; the only shape the resolver and scanner accept.
 CODE_RE = re.compile(r"[PLI][A-Z2-7]{8}")
@@ -17,6 +17,12 @@ SEPARATOR = " > "
 
 def is_valid_code(code: str) -> bool:
     return CODE_RE.fullmatch(code) is not None
+
+
+def find_by_code(code: str) -> PartType | Location | StockItem | None:
+    """The row a valid label code points to; the prefix letter says which kind."""
+    model = {"P": PartType, "L": Location}.get(code[0], StockItem)
+    return model.objects.filter(code=code).first()
 
 
 def qr_svg(url: str, code: str) -> str:

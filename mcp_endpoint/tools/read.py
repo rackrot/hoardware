@@ -440,6 +440,7 @@ def shopping_list(limit: Limit = DEFAULT_LIMIT, offset: Offset = 0) -> dict:
     each part's minimum stock, and to have enough for the largest maintenance job that
     uses the part, with supplier URL and estimated cost. For a part bought in containers
     (bottles, say), `containers` is how many to buy and the cost is for that many.
+    `ticked` marks a line someone already got (see set_shopping_tick).
 
     Nothing is stored; it reflects current stock and projects. `estimated_cost` totals the
     whole list, not just the `limit` rows returned. Read only.
@@ -447,7 +448,7 @@ def shopping_list(limit: Limit = DEFAULT_LIMIT, offset: Offset = 0) -> dict:
     rows = shopping.build()
     found, truncated = page(rows, limit, offset)
     return {
-        "items": [_to_buy(r) for r in found],
+        "items": [{**_to_buy(r), "ticked": r.ticked} for r in found],
         "truncated": truncated,
         "estimated_cost": shopping.format_micros(shopping.total_cost_micros(rows)),
     }

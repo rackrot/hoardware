@@ -7,6 +7,7 @@ from django.views.decorators.http import require_GET
 
 from inventory.labels import (
     SEPARATOR,
+    find_by_code,
     is_valid_code,
     location_paths,
     qr_svg,
@@ -28,24 +29,17 @@ def _scan_page(
 @require_GET
 def resolve(request: HttpRequest, code: str) -> HttpResponse:
     """Redirect a label code to its page. Targets come from reverse(), never from input."""
-    if code[0] == "P":
-        part = PartType.objects.filter(code=code).first()
-        if part:
-            return HttpResponseRedirect(
-                reverse("inventory:part_detail", args=[part.pk])
-            )
-    elif code[0] == "L":
-        loc = Location.objects.filter(code=code).first()
-        if loc:
-            return HttpResponseRedirect(
-                reverse("inventory:location_detail", args=[loc.pk])
-            )
-    else:
-        item = StockItem.objects.filter(code=code).first()
-        if item:
-            url = reverse("inventory:part_detail", args=[item.part_type_id])
-            # `stock` shows the row even when emptied; the fragment never reaches us.
-            return HttpResponseRedirect(f"{url}?stock={item.pk}#stock-{item.pk}")
+    found = find_by_code(code)
+    if isinstance(found, PartType):
+        return HttpResponseRedirect(reverse("inventory:part_detail", args=[found.pk]))
+    if isinstance(found, Location):
+        return HttpResponseRedirect(
+            reverse("inventory:location_detail", args=[found.pk])
+        )
+    if found:
+        url = reverse("inventory:part_detail", args=[found.part_type_id])
+        # `stock` shows the row even when emptied; the fragment never reaches us.
+        return HttpResponseRedirect(f"{url}?stock={found.pk}#stock-{found.pk}")
     error = f"Nothing here has the code {code}. Check it against the label."
     return _scan_page(request, error, code, status=404)
 
