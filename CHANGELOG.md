@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.9.0] - 2026-12-31
+
+### Features
+
+- Edit parts, categories and locations over MCP
+- Add part photos over MCP
+- Add a part photo from a web address
+- Manage projects and the shopping list over MCP
+- Import CSV over MCP
+
+### Refactor
+
+- *(mcp)* Tighten the new edit tools
+- *(mcp)* Tighten the new photo tools
+- *(mcp)* Say why the ticket upload is safe without CSRF
+- *(mcp)* Size the request limit from the CSV cap
 ## [0.8.0] - 2026-12-31
 
 ### Features
