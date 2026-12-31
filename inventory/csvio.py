@@ -933,7 +933,7 @@ _ROW_ERRORS = (
 
 
 def apply_import(data: bytes, kind: str, *, expected_sha256: str) -> ImportPlan:
-    """Apply `data` in one transaction and one audit action (source "import").
+    """Apply `data` in one transaction and one audit action (source "import", or "mcp").
 
     The file must be the one that was previewed (`expected_sha256`). It is planned again
     inside the transaction, so a preview that went stale because the data changed is
@@ -949,8 +949,12 @@ def apply_import(data: bytes, kind: str, *, expected_sha256: str) -> ImportPlan:
             raise ImportConflict(plan.errors)
         counts = plan.counts
         summary = f"CSV import of {kind}: {counts['create']} created, {counts['update']} updated"
+        # An MCP caller stays "mcp", so its imports are listed with its other writes.
+        importer = actor()
+        if importer.source != "mcp":
+            importer = replace(importer, source="import")
         with (
-            use_actor(replace(actor(), source="import")),
+            use_actor(importer),
             audit_action("import", summary) as a,
         ):
             a.require_write()

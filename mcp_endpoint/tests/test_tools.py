@@ -923,7 +923,7 @@ def test_every_write_tool_records_token_and_user(name, user, token, web) -> None
     assert AuditEvent.objects.count() == before + 1
     event = last_event()
     assert (event.source, event.user_id, event.username) == (
-        "import" if name == "import_csv" else "mcp",  # as the web importer records it
+        "mcp",
         user.pk,
         user.username,
     )
