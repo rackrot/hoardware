@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.8.0] - 2026-12-31
+
+### Features
+
+- Add length, weight, volume, pair and pack units
+- Accept amounts typed in another unit
+- Change a part's unit and convert its amounts
+- Track containers such as bottles
+- List containers to buy on the shopping list
+
+### Bug fixes
+
+- Keep a part's unit while a project lists it
+- Keep the page usable when the database is busy
+
+### Refactor
+
+- Close gaps in the container limits
 ## [0.7.0] - 2026-12-30
 
 ### Features
