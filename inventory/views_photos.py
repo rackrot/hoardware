@@ -249,7 +249,7 @@ def _json_error(status: int, message: str) -> JsonResponse:
 # and its token row are checked before the body is parsed.
 @transaction.non_atomic_requests  # as `upload`
 @login_not_required
-@csrf_exempt  # no cookie is read, so there is nothing to forge
+@csrf_exempt  # NOSONAR python:S4502 - no cookie or session is read, only a signed header
 @require_POST
 def ticket_upload(request):
     try:
