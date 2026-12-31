@@ -33,7 +33,7 @@
             <input type="hidden" name="part" value="{{ row.part.pk }}">
             <label class="hw-sr" for="qty-{{ row.part.pk }}">Quantity of {{ row.part.name }}</label>
             <input id="qty-{{ row.part.pk }}" name="quantity" value="{{ row.quantity }}" inputmode="decimal" class="hw-input">
-            <span class="hw-unit whitespace-nowrap">{{ row.part.unit_label }}</span>
+            {% with pk=row.part.pk|stringformat:"s" %}{% include "inventory/_unit_select.html" with unit=row.part.unit name="quantity_unit" id="qty-unit-"|add:pk fallback=row.part.unit_label label="Unit for "|add:row.part.name %}{% endwith %}
             <button type="submit" id="line-save-{{ row.part.pk }}" class="hw-btn hw-btn-small hw-btn-wait max-md:min-h-11" data-testid="line-save"><span><span>Save<span class="hw-sr"> {{ row.part.name }}</span></span></span>{% include "core/_saving.html" %}</button>
           </form>
           {% else %}<span class="hw-qty">{{ row.quantity }} <span class="hw-unit">{{ row.part.unit_label }}</span></span>{% endif %}

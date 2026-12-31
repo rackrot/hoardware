@@ -3,7 +3,13 @@
 from django import forms
 from django.utils import timezone
 
-from inventory.forms_catalog import CatalogForm, QuantityField
+from inventory.forms_catalog import (
+    AmountField,
+    CatalogForm,
+    QuantityField,
+    chosen_row,
+    unit_swap,
+)
 from inventory.models import (
     MAX_QUANTITY,
     MaintenanceTask,
@@ -12,7 +18,12 @@ from inventory.models import (
     TaskSupply,
 )
 from inventory.services import stock
-from inventory.units import format_amount, format_quantity, parse_quantity
+from inventory.units import (
+    format_amount,
+    format_quantity,
+    parse_quantity,
+    unit_options,
+)
 from projects.models import Project
 
 
@@ -82,7 +93,17 @@ class SupplyForm(CatalogForm):
         label="Supply",
         empty_label="None",
     )
-    quantity = forms.CharField(required=False, label="Amount each time")
+    quantity = AmountField(required=False, label="Amount each time")
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        part = chosen_row(PartType.objects, self["part"].value())
+        amount = self.fields["quantity"]
+        amount.unit = part.unit if part else None
+        amount.widget.swappable = True
+        self.fields["part"].widget.attrs |= unit_swap(
+            self.add_prefix("quantity"), f"{self['quantity'].auto_id}_unit_slot"
+        )
 
     def clean(self) -> dict:
         data = super().clean()
@@ -93,7 +114,9 @@ class SupplyForm(CatalogForm):
             self.add_error("part", "Choose the supply.")
         elif part:
             try:
-                data["quantity"] = parse_quantity(text, part.unit)
+                data["quantity"] = parse_quantity(
+                    text, part.unit, typed_unit=self.fields["quantity"].typed_unit
+                )
             except ValueError as exc:
                 self.add_error("quantity", str(exc))
         return data
@@ -135,8 +158,10 @@ class DoneForm(CatalogForm):
             part = supply.part
             free = part.on_hand - part.reserved
             field = QuantityField(unit=part.unit, label=f"{part.name} used")
-            field.label += f" ({part.unit_label})"
+            if not unit_options(part.unit):  # else the dropdown says it
+                field.label += f" ({part.unit_label})"
             field.initial = format_quantity(min(supply.quantity, free), part.unit)
+            field.current = free  # typing all of it in another unit takes all of it
             if free < supply.quantity:
                 held = stock.holders(part)
                 field.help_text = f"Only {format_amount(free, part.unit)} " + (

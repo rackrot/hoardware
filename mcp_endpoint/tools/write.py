@@ -58,7 +58,7 @@ class BomLine(BaseModel):
 
 
 class Supply(BaseModel):
-    """What a job uses of one part, in the part's unit."""
+    """What a job uses of one part, in the part's unit or with its own ("6 in")."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -76,7 +76,9 @@ class KitLine(BaseModel):
     missing: Annotated[int, Field(strict=True, ge=0)] = 0
 
 
-def _amounts(supplies: list[Supply]) -> list[tuple[PartType, int]]:
+def _amounts(supplies: list[Supply], *, taking: bool = False) -> list:
+    """(part, base units) for each line; `taking` them from stock, "all of it" typed in
+    another unit means exactly what is available."""
     parts = PartType.objects.in_bulk([s.part_id for s in supplies])
     out = []
     for supply in supplies:
@@ -84,7 +86,9 @@ def _amounts(supplies: list[Supply]) -> list[tuple[PartType, int]]:
         if part is None:
             raise ToolError(f"No part with id {supply.part_id}.")
         name = f"quantity of part {part.pk}"
-        out.append((part, parse_qty(supply.quantity, part.unit, name)))
+        current = stock.available(part) if taking else None
+        amount = parse_qty(supply.quantity, part.unit, name, current=current)
+        out.append((part, amount))
     return out
 
 
@@ -164,7 +168,11 @@ def complete_job(
     audit event, which a person can undo in the web audit log.
     """
     job = get_row(MaintenanceTask, job_id, "job")
-    used = None if amounts is None else {p.pk: q for p, q in _amounts(amounts)}
+    used = (
+        None
+        if amounts is None
+        else {p.pk: q for p, q in _amounts(amounts, taking=True)}
+    )
     log, short = tools.done(
         job, done_on or timezone.localdate(), note=note, amounts=used
     )
@@ -302,7 +310,8 @@ def add_part(
     minus reserved is below it). Giving `initial_quantity` AND
     `location_id` also receives that much stock into the location, which changes on-hand
     stock; both are given together or not at all. Quantities are decimal text such as
-    "12.5". One audit event covers the part and its stock.
+    "12.5", or carry another unit of the same kind ("6 in"), which is converted. One
+    audit event covers the part and its stock.
 
     `is_tool` marks something kept, not used up (unit must be count). `tracked_individually`
     gives each physical item its own stock row (a tool row then holds 1).
@@ -379,7 +388,8 @@ def adjust_stock(
     """Change on-hand stock of a part: receive, remove or recount. Writes data.
 
     Give exactly one of `delta` (signed amount: "5" receives, "-2" removes) or `set_to`
-    (recount the row to this total). Quantities are decimal text in the part's unit.
+    (recount the row to this total). Quantities are decimal text in the part's unit, or
+    with another unit of the same kind ("6 in"), which is converted.
     Say where with `location_id` (the lot there; created when receiving) or
     `stock_item_id` (one row, needed for tracked items such as spools); either may be
     omitted when the part has stock in only one place. Removal is refused when the row
@@ -393,12 +403,13 @@ def adjust_stock(
     location = (
         None if location_id is None else get_row(Location, location_id, "location")
     )
-    amount = (
-        parse_qty(delta, part.unit, "delta", allow_negative=True)
-        if set_to is None
-        else parse_qty(set_to, part.unit, "set_to")
-    )
     item = _stock_target(part, location, stock_item_id)
+    current = None if item is None else item.quantity
+    amount = (
+        parse_qty(delta, part.unit, "delta", allow_negative=True, current=current)
+        if set_to is None
+        else parse_qty(set_to, part.unit, "set_to", current=current)
+    )
     if item is not None:
         if set_to is None:
             stock.adjust(item, amount, reason=reason)
@@ -433,7 +444,7 @@ def create_project(
     """Create a project with its bill of materials. Writes data but changes no stock.
 
     `lines` is a list of {part_id, quantity}: one line per part, quantity in the part's
-    unit as decimal text. Nothing is reserved; call reserve_for_project afterwards to hold
+    unit as decimal text (or with another unit of the same kind, such as "6 in"). Nothing is reserved; call reserve_for_project afterwards to hold
     stock. `status` is planned (default) or active.
     """
     name = clean_name(name)

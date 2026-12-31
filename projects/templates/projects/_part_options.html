@@ -1,1 +1,1 @@
-{% load amounts %}{% for part in parts %}<option value="{{ part.pk }}">{{ part.name|nbsp_units }} ({{ part.unit_label }})</option>{% empty %}<option value="" disabled>No matching parts</option>{% endfor %}
+{% load amounts %}{% for part in parts %}<option value="{{ part.pk }}">{{ part.name|nbsp_units }} ({{ part.unit_label }})</option>{% empty %}<option value="" disabled>No matching parts</option>{% endfor %}<span id="add-qty-unit" hx-swap-oob="innerHTML">{% include "inventory/_unit_select.html" with name="quantity_unit" %}</span>

@@ -3,6 +3,7 @@
 import datetime
 
 import pytest
+from django.test import Client
 from django.urls import reverse
 from django.utils import timezone
 
@@ -181,3 +182,30 @@ def test_a_job_supplys_unit_is_locked_also_for_undo(user):
         catalog.update_part_type(part, unit="m")
     with pytest.raises(UndoConflict, match="unit is locked"):
         undo(changed)
+
+
+@pytest.mark.django_db
+def test_done_amount_typed_as_the_rest_empties_the_stock(
+    client_logged_in: Client,
+) -> None:
+    oil = make_part(unit="fl_oz")
+    stock.receive(oil, make_location(), 10_000_000)
+    press = make_part(is_tool=True, tracked_individually=True)
+    stock.receive(press, make_location(), 1)
+    job = tools.save_job(
+        press.stock_items.get(), name="Oil", supplies=[(oil, 1_000_000)]
+    )
+
+    # 10 fl oz reads as 0.295735 L, which alone converts to 9.99999 fl oz.
+    data = {
+        "seen": "0",
+        "done_on": timezone.localdate().isoformat(),
+        f"amount_{oil.pk}": "0.295735",
+        f"amount_{oil.pk}_unit": "l",
+    }
+    client_logged_in.post(
+        reverse("inventory:job_done", args=[job.pk]),
+        {f"done-{job.pk}-{key}": value for key, value in data.items()},
+    )
+
+    assert oil.stock_items.get().quantity == 0

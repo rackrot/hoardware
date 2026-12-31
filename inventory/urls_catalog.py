@@ -6,6 +6,7 @@ app_name = "inventory"
 
 urlpatterns = [
     path("", views.part_list, name="catalog_list"),
+    path("units/", views.unit_select, name="unit_select"),
     path("parts/new/", views.part_create, name="part_create"),
     path("parts/<int:pk>/", views.part_detail, name="part_detail"),
     path("parts/<int:pk>/edit/", views.part_edit, name="part_edit"),

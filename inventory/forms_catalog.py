@@ -5,6 +5,9 @@ from decimal import Decimal
 from django import forms
 from django.core.exceptions import ValidationError
 from django.forms.models import ModelChoiceIterator
+from django.template.loader import render_to_string
+from django.urls import reverse
+from django.utils.html import format_html
 
 from inventory import attributes as attribute_rules
 from inventory.csvio import MAX_CELL_CHARS, format_price
@@ -18,7 +21,14 @@ from inventory.models import (
 )
 from inventory.services.catalog import CatalogError
 from inventory.services.stock import StockError
-from inventory.units import UNIT_CHOICES, UNITS, format_quantity, parse_quantity
+from inventory.units import (
+    UNIT_CHOICES,
+    UNITS,
+    format_quantity,
+    parse_quantity,
+    unit_choices,
+    unit_options,
+)
 
 ATTR_PREFIX = "attr_"
 MICROS = Decimal(1_000_000)
@@ -54,8 +64,90 @@ class LocationChoiceField(forms.ModelChoiceField):
         return self.labels.get(obj.pk, obj.name)
 
 
-class QuantityField(forms.CharField):
-    """Display-unit text ("1.5") cleaned to integer base units with the part's unit."""
+class AmountInput(forms.TextInput):
+    """A text input with a dropdown beside it for the unit the amount is typed in,
+    posted as `<name>_unit`. The value is the text, or (text, unit) once a unit is posted.
+    """
+
+    unit: str | None = None  # the part's; the dropdown offers others of its kind
+    # The part is chosen in the same form: always keep a place to swap the dropdown into.
+    swappable = False
+
+    def value_from_datadict(self, data, files, name):
+        text, unit = data.get(name), data.get(f"{name}_unit")
+        return text if unit is None else (text, unit)
+
+    def render(self, name, value, attrs=None, renderer=None):
+        text, selected = value if isinstance(value, tuple) else (value, None)
+        attrs = {**(attrs or {}), "class": "min-w-0 flex-1"}
+        field = super().render(name, text, attrs, renderer)
+        context = {"unit": self.unit, "selected": selected, "name": f"{name}_unit"}
+        select = render_to_string(
+            "inventory/_unit_select.html", {**context, "id": f"{attrs['id']}_unit"}
+        )
+        if not self.swappable and not unit_choices(self.unit, selected):
+            return field
+        return format_html(
+            '<span class="hw-input-unit">{}<span class="contents" id="{}_unit_slot">{}</span></span>',
+            field,
+            attrs["id"],
+            select,
+        )
+
+
+def chosen_row(queryset, value):
+    """The row whose id was submitted, or None for anything that is not an id."""
+    text = str(value or "")
+    if text.isdecimal() and len(text) <= 18:  # what the database can hold
+        return queryset.filter(pk=text).first()
+    return None
+
+
+def kept_unit(data, name: str, unit: str | None) -> str | None:
+    """The unit to keep selected, from the field `name`, when its part changes: the one
+    already chosen if an amount is typed or the new part's `unit` has it too."""
+    chosen = data.get(name)
+    typed = data.get(name.removesuffix("_unit"), "").strip()
+    return chosen if typed or chosen in dict(unit_options(unit)) else None
+
+
+def unit_swap(name: str, slot: str) -> dict[str, str]:
+    """htmx attributes for the select that picks the part (or unit) of an amount field
+    named `name`: fetch that field's unit dropdown into `#<slot>`."""
+    return {
+        "hx-get": f"{reverse('inventory:unit_select')}?name={name}_unit",
+        "hx-trigger": "change",
+        "hx-target": f"#{slot}",
+        "hx-include": f"[name='{name}'], [name='{name}_unit']",
+        "hx-swap": "innerHTML",
+        "hx-sync": "this:replace",
+    }
+
+
+class AmountField(forms.CharField):
+    """Amount text with its unit dropdown; cleans to the text and notes the unit."""
+
+    widget = AmountInput
+    typed_unit: str | None = None
+
+    @property
+    def unit(self) -> str | None:
+        return self.widget.unit
+
+    @unit.setter
+    def unit(self, unit: str | None) -> None:
+        self.widget.unit = unit
+
+    def clean(self, value) -> str:
+        if isinstance(value, tuple):
+            value, self.typed_unit = value
+        return super().clean(value)
+
+
+class QuantityField(AmountField):
+    """An amount cleaned to integer base units with the part's unit."""
+
+    current: int | None = None  # the stored amount the value may be restating
 
     def __init__(
         self, *, unit: str | None = None, allow_negative: bool = False, **kwargs
@@ -64,14 +156,20 @@ class QuantityField(forms.CharField):
         self.unit = unit
         self.allow_negative = allow_negative
 
-    def clean(self, value: str) -> int | None:
+    def clean(self, value) -> int | None:
         text = super().clean(value)
         if text in self.empty_values:
             return None
         if self.unit is None:
             raise ValidationError("Choose a valid unit first.")
         try:
-            return parse_quantity(text, self.unit, allow_negative=self.allow_negative)
+            return parse_quantity(
+                text,
+                self.unit,
+                allow_negative=self.allow_negative,
+                typed_unit=self.typed_unit,
+                current=self.current,
+            )
         except ValueError as exc:
             raise ValidationError(str(exc)) from None
 
@@ -149,6 +247,13 @@ class PartTypeForm(CatalogForm):
         if lock_unit:  # the service refuses a change once stock exists
             self.fields["unit"].disabled = True
             self.fields["tracked_individually"].disabled = True
+        minimum = self.fields["min_stock"]
+        minimum.unit = self["unit"].value()
+        minimum.current = None if part is None else part.min_stock
+        minimum.widget.swappable = True
+        self.fields["unit"].widget.attrs |= unit_swap(
+            "min_stock", "id_min_stock_unit_slot"
+        )
 
     @staticmethod
     def _initial(part: PartType) -> dict:
@@ -281,11 +386,16 @@ class ReceiveForm(CatalogForm):
 
 
 class _ItemForm(CatalogForm):
+    """A stock write on one chosen row; `amount` names the field holding its quantity."""
+
+    amount: str
+
     item = forms.ModelChoiceField(queryset=Location.objects.none(), label="Stock row")
     reason = forms.CharField(required=False, max_length=200)
 
     def __init__(self, part: PartType, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
+        self.fields[self.amount].unit = part.unit
         items = part.stock_items.select_related("location")
         paths = location_paths([item.location for item in items])
         self.fields["item"].queryset = items
@@ -296,6 +406,11 @@ class _ItemForm(CatalogForm):
             + f": {format_quantity(item.quantity, part.unit)}"
         )
 
+    def clean_item(self) -> StockItem:
+        item = self.cleaned_data["item"]  # declared first, so before the amount
+        self.fields[self.amount].current = item.quantity
+        return item
+
 
 class QuickStockForm(CatalogForm):
     """One tap on the part page: a step button, or the typed amount, on one stock row."""
@@ -305,6 +420,7 @@ class QuickStockForm(CatalogForm):
         choices=[(c, c) for c in ("use", "use-step", "add", "add-step")]
     )
     amount = forms.CharField(required=False)
+    amount_unit = forms.CharField(required=False)
 
     def __init__(self, part: PartType, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
@@ -316,6 +432,8 @@ class QuickStockForm(CatalogForm):
         do = data.get("do", "")
         step = do.endswith("-step")
         text = UNITS[self.part.unit].step if step else data.get("amount", "")
+        # The step buttons are labelled in the part's unit, whatever the dropdown says.
+        typed = None if step else data.get("amount_unit")
         if do.startswith("use") and self.part.is_tool:
             self.add_error(None, "A tool is not used up.")
         elif do.startswith("add") and self.part.tracked_individually:
@@ -324,23 +442,24 @@ class QuickStockForm(CatalogForm):
             self.add_error(None, "Enter an amount.")
         else:
             try:
-                data["quantity"] = parse_quantity(text, self.part.unit)
+                item = data.get("item")
+                taking = data.get("do", "").startswith("use")
+                data["quantity"] = parse_quantity(
+                    text,
+                    self.part.unit,
+                    typed_unit=typed,
+                    current=item.quantity if item and taking else None,
+                )
             except ValueError as exc:
                 self.add_error(None, str(exc))
         return data
 
 
 class AdjustForm(_ItemForm):
+    amount = "delta"
     delta = QuantityField(allow_negative=True, label="Change (negative removes)")
-
-    def __init__(self, part: PartType, *args, **kwargs) -> None:
-        super().__init__(part, *args, **kwargs)
-        self.fields["delta"].unit = part.unit
 
 
 class SetQuantityForm(_ItemForm):
+    amount = "quantity"
     quantity = QuantityField(label="Counted quantity")
-
-    def __init__(self, part: PartType, *args, **kwargs) -> None:
-        super().__init__(part, *args, **kwargs)
-        self.fields["quantity"].unit = part.unit

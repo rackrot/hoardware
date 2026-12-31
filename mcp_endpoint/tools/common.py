@@ -43,7 +43,10 @@ _BUSY = "The database is busy; nothing was changed. Try again."
 _INTERNAL = "Internal error; the details are in the server log."
 
 
-_QUANTITY_TEXT = re.compile(r"[+-]?\d+(\.\d+)?", re.ASCII)
+# A plain decimal, optionally followed by its unit ("6 in").
+_QUANTITY_TEXT = re.compile(
+    r"[+-]?\d+(\.\d+)?( ?[a-z_][a-z_ ]*)?", re.ASCII | re.IGNORECASE
+)
 
 
 def clean_name(name: str) -> str:
@@ -61,7 +64,8 @@ def parse_qty(value: str | int, unit: str, name: str, **kwargs) -> int:
     """Display quantity to integer base units for `unit`, or a `ToolError` naming `name`.
 
     Text must be plain ASCII decimal ("12", "-0.5", "+3"): no exponent, separators,
-    trailing or leading point, or non-ASCII digits.
+    trailing or leading point, or non-ASCII digits. A unit of the same kind may follow
+    ("6 in"); it is converted.
     """
     if len(str(value)) > _MAX_QUANTITY_TEXT:
         raise ToolError(f"{name} is too long to be a quantity")

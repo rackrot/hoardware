@@ -55,7 +55,7 @@ def test_nothing_can_cut_a_row_below_what_is_out(client_logged_in):
     )
     assert (moved.status_code, "3 of these are out" in moved.text) == (400, True)
     row = [part.category.name, part.name, lot.location.name, "2", "", lot.code]
-    csv = f"{','.join(STOCK_COLUMNS)}\n{','.join(row)}\n".encode()
+    csv = f"{','.join(STOCK_COLUMNS[:6])}\n{','.join(row)}\n".encode()
     assert "3 of these are out" in plan_import(csv, "stock").errors[0].text
     with pytest.raises(catalog.CatalogError, match="taken out"):
         catalog.update_part_type(part, is_tool=False)

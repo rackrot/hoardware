@@ -219,7 +219,7 @@ def test_known_code_sets_quantity_and_unknown_code_adds(shop):
 def test_codeless_rows_may_only_create_new_lots(shop):
     merge = to_bytes(
         [
-            csvio.STOCK_COLUMNS,
+            csvio.STOCK_COLUMNS[:6],
             ["Fasteners", "bolt m3", "Shop > Shelf 2 > Bin A3", "5", "", ""],
         ]
     )
@@ -232,17 +232,19 @@ def test_codeless_rows_may_only_create_new_lots(shop):
 
     # A new location is fine, but a second codeless row for the same new lot is not.
     fresh = ["Fasteners", "Bolt M3", "Shop > Shelf 9", "5", "", ""]
-    assert csvio.plan_import(to_bytes([csvio.STOCK_COLUMNS, fresh]), "stock").ok
-    twice = csvio.plan_import(to_bytes([csvio.STOCK_COLUMNS, fresh, fresh]), "stock")
+    assert csvio.plan_import(to_bytes([csvio.STOCK_COLUMNS[:6], fresh]), "stock").ok
+    twice = csvio.plan_import(
+        to_bytes([csvio.STOCK_COLUMNS[:6], fresh, fresh]), "stock"
+    )
     assert [e.line for e in twice.errors] == [3]
-    run("stock", to_bytes([csvio.STOCK_COLUMNS, fresh]))
+    run("stock", to_bytes([csvio.STOCK_COLUMNS[:6], fresh]))
     assert StockItem.objects.get(location__name="Shelf 9").quantity == 5
     assert (
         StockItem.objects.get(part_type=shop["bolt"], location=shop["bin"]).quantity
         == 40
     )
     # Running the same codeless file again would double it, so it is refused now.
-    assert csvio.plan_import(to_bytes([csvio.STOCK_COLUMNS, fresh]), "stock").errors
+    assert csvio.plan_import(to_bytes([csvio.STOCK_COLUMNS[:6], fresh]), "stock").errors
     call_command("verify_stock")
 
 
@@ -250,13 +252,13 @@ def test_code_of_another_part_or_location_is_an_error(shop):
     item = StockItem.objects.get(part_type=shop["bolt"])
     other_part = to_bytes(
         [
-            csvio.STOCK_COLUMNS,
+            csvio.STOCK_COLUMNS[:6],
             ["Fasteners", "Wire", "Shop > Shelf 1", "1", "", item.code],
         ]
     )
     other_place = to_bytes(
         [
-            csvio.STOCK_COLUMNS,
+            csvio.STOCK_COLUMNS[:6],
             ["Fasteners", "Bolt M3", "Shop > Shelf 1", "1", "", item.code],
         ]
     )
@@ -484,7 +486,7 @@ def test_supplier_url_scheme_is_checked(db):
 
 
 def test_stock_rows_need_known_parts_and_sane_paths(shop):
-    header = list(csvio.STOCK_COLUMNS)
+    header = list(csvio.STOCK_COLUMNS[:6])
     rows = [
         header,
         ["Fasteners", "Ghost", "Shop", "1", "", ""],
@@ -510,7 +512,7 @@ def test_stock_rows_need_known_parts_and_sane_paths(shop):
 
 def test_tracked_parts_get_one_instance_per_row(shop):
     rows = [
-        csvio.STOCK_COLUMNS,
+        csvio.STOCK_COLUMNS[:6],
         ["Filament", "PLA", "Shop > Shelf 1", "500", "a", ""],
         ["Filament", "PLA", "Shop > Shelf 1", "500", "b", ""],
     ]
@@ -565,7 +567,10 @@ def test_reserved_check_counts_the_parts_other_lots(shop):
 
 def test_stale_preview_is_refused_at_apply_time(shop):
     data = to_bytes(
-        [csvio.STOCK_COLUMNS, ["Fasteners", "Wire", "Shop > New Shelf", "1", "", ""]]
+        [
+            csvio.STOCK_COLUMNS[:6],
+            ["Fasteners", "Wire", "Shop > New Shelf", "1", "", ""],
+        ]
     )
     plan = csvio.plan_import(data, "stock")
     assert plan.ok
@@ -761,3 +766,20 @@ def test_stock_import_summary_describes_the_whole_file() -> None:
     )
     event = AuditEvent.objects.latest("id")
     assert event.summary == "CSV import of stock: 2 created, 0 updated"
+
+
+def test_stock_file_amounts_in_another_unit_are_converted(shop):
+    wire = shop["wire"]  # 12.5 m at Shop > Shelf 1
+    item = wire.stock_items.get()
+    header = list(csvio.STOCK_COLUMNS)
+
+    def line(quantity, unit):
+        row = ["Fasteners", "Wire", "Shop > Shelf 1", quantity, "", item.code, unit]
+        return to_bytes([header, row])
+
+    # A file written when the part was kept in another unit still means what it said.
+    assert csvio.plan_import(line("1250", "cm"), "stock").rows[0].status == "unchanged"
+    run("stock", line("1000 mm", "cm"))  # the suffix wins over the column
+
+    item.refresh_from_db()
+    assert item.quantity == 1000

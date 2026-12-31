@@ -102,3 +102,21 @@ def test_format_quantity(base, unit, text):
 @pytest.mark.parametrize("base", [0, 1, 7, 999, 1000, 1001, 123456789, MAX_QUANTITY])
 def test_round_trip(unit, base):
     assert parse_quantity(format_quantity(base, unit), unit) == base
+
+
+@pytest.mark.parametrize(
+    "value, unit, message",
+    [
+        ("0.001 mm", "m", "rounds to 0"),  # not a silent zero
+        ("1 g", "ft", "cannot be converted"),
+        ("1 pair", "count", "cannot be converted"),
+    ],
+)
+def test_parse_quantity_refuses_a_conversion(value, unit, message):
+    with pytest.raises(ValueError, match=message):
+        parse_quantity(value, unit)
+
+
+def test_zero_in_another_kind_of_unit_is_refused():
+    with pytest.raises(ValueError, match="cannot be converted"):
+        parse_quantity("0 g", "ft")

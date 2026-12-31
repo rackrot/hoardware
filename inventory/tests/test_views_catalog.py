@@ -951,3 +951,92 @@ def test_use_buttons_are_disabled_when_everything_is_reserved(
     project = project_service.create_project("Holder", [(part, 5)])
     reservations.reserve(project)
     assert disabled() == {"quick-use", "quick-use-amount"}
+
+
+@pytest.mark.django_db
+def test_amounts_in_another_unit_are_converted(client_logged_in: Client) -> None:
+    tube = make_part(unit="ft")
+    stock.receive(tube, make_location(), 10_000_000)
+    item = tube.stock_items.get()
+    quick = {"quick-item": item.pk, "quick-amount": "6", "quick-amount_unit": "in"}
+
+    response = post_stock(client_logged_in, "quick", tube, quick | {"quick-do": "use"})
+    item.refresh_from_db()
+    assert item.quantity == 9_500_000
+    assert 'value="in" selected' in response.text  # the next amount reads the same
+
+    post_stock(client_logged_in, "quick", tube, quick | {"quick-do": "use-step"})
+    item.refresh_from_db()
+    assert item.quantity == 8_500_000  # the step button is in the part's unit
+
+    del quick["quick-amount_unit"]  # a form sent before the dropdown existed
+    post_stock(client_logged_in, "quick", tube, quick | {"quick-do": "use"})
+    item.refresh_from_db()
+    assert item.quantity == 2_500_000
+
+
+@pytest.mark.django_db
+def test_the_rest_in_a_coarser_unit_empties_the_row(client_logged_in: Client) -> None:
+    oil = make_part(unit="fl_oz")
+    stock.receive(oil, make_location(), 10_000_000)
+    item = oil.stock_items.get()
+
+    # 10 fl oz reads as 0.295735 L, which alone converts to 9.99999 fl oz.
+    data = {"set-item": item.pk, "set-quantity": "10", "set-quantity_unit": "fl_oz"}
+    post_stock(client_logged_in, "set", oil, data)
+    data = {
+        "adjust-item": item.pk,
+        "adjust-delta": "-0.295735",
+        "adjust-delta_unit": "l",
+    }
+    post_stock(client_logged_in, "adjust", oil, data)
+
+    item.refresh_from_db()
+    assert item.quantity == 0
+
+
+@pytest.mark.django_db
+def test_part_form_keeps_and_converts_the_minimums_unit(
+    client_logged_in: Client,
+) -> None:
+    cat = make_category()
+    data = {"name": "", "unit": "ft", "min_stock": "6", "min_stock_unit": "in"}
+
+    refused = client_logged_in.post(create_url(cat), data)
+    assert 'value="in" selected' in refused.text
+    client_logged_in.post(create_url(cat), data | {"name": "Tube"})
+
+    part = PartType.objects.get(name="Tube")
+    assert part.min_stock == 500_000
+    # A form that chooses the part fetches its units.
+    url = reverse("inventory:unit_select")
+    options = client_logged_in.get(url, {"name": "quantity_unit", "part": part.pk})
+    assert 'value="in"' in options.text
+
+
+@pytest.mark.django_db
+def test_changing_the_part_never_rereads_a_typed_amount(
+    client_logged_in: Client,
+) -> None:
+    feet = make_part(name="Tube", unit="ft")
+    metres = make_part(name="Wire", unit="m")
+    screws = make_part(name="Screw", unit="count")
+    typed = {"quantity": "6", "quantity_unit": "in"}
+
+    def fetched(url: str, **params) -> str:
+        return client_logged_in.get(reverse(url), typed | params).text
+
+    for part in (metres, screws):  # a unit it lacks stays, so saving is refused
+        options = fetched(
+            "inventory:unit_select", name="quantity_unit", part=str(part.pk)
+        )
+        assert 'value="in" selected' in options
+    assert 'value="in" selected' in fetched("projects:part_search", q="Wire")
+    empty = fetched(
+        "inventory:unit_select", name="quantity_unit", part=screws.pk, quantity=""
+    )
+    assert 'value="in"' not in empty  # nothing typed: the new part's own unit
+    # A part with one unit still says which unit the number was typed in.
+    typed = {"quantity": "6", "quantity_unit": "count"}
+    options = fetched("inventory:unit_select", name="quantity_unit", part=str(feet.pk))
+    assert 'value="count" selected' in options

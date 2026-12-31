@@ -49,19 +49,24 @@
       <div class="hw-field">
         <label for="part-search" class="hw-label">Find a part</label>
         <input id="part-search" type="search" autocomplete="off" name="q" class="hw-input"
-               hx-get="{% url 'projects:part_search' %}" hx-trigger="input changed delay:300ms" hx-target="#part-select" hx-swap="innerHTML" hx-indicator="#part-wait">
+               hx-get="{% url 'projects:part_search' %}" hx-trigger="input changed delay:300ms" hx-target="#part-select" hx-swap="innerHTML" hx-indicator="#part-wait" hx-include="#add-qty, #add-qty-unit [name=quantity_unit]">
       </div>
       <div class="hw-field">
         <label for="part-select" class="hw-label">Part</label>
         <div id="part-wait" class="hw-wait">
           <select id="part-select" name="part" required class="hw-input"
-                  hx-get="{% url 'projects:part_search' %}" hx-trigger="load" hx-target="this" hx-swap="innerHTML" hx-indicator="#part-wait"></select>
+                  hx-get="{% url 'projects:part_search' %}" hx-trigger="load" hx-target="this" hx-swap="innerHTML" hx-indicator="#part-wait" hx-include="#add-qty, #add-qty-unit [name=quantity_unit]"></select>
           <div class="hw-loading hw-panel grid-cols-1" aria-hidden="true"><div class="hw-skeleton m-3"></div></div>
         </div>
       </div>
       <div class="hw-field">
         <label for="add-qty" class="hw-label">Quantity</label>
-        <input id="add-qty" name="quantity" required inputmode="decimal" class="hw-input">
+        <div class="hw-input-unit">
+          <input id="add-qty" name="quantity" required inputmode="decimal" class="hw-input min-w-0 flex-1">
+          {# The part is chosen in this form. The search fills this in for its first match. #}
+          <span class="contents" id="add-qty-unit" hx-get="{% url 'inventory:unit_select' %}?name=quantity_unit" hx-include="#part-select, #add-qty, #add-qty-unit [name=quantity_unit]"
+                hx-trigger="change from:#part-select" hx-target="this" hx-swap="innerHTML" hx-sync="this:replace"></span>
+        </div>
       </div>
       <button type="submit" class="hw-btn hw-btn-wait" data-testid="line-add"><span>Add or update line</span>{% include "core/_saving.html" %}</button>
     </form>
