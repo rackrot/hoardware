@@ -78,7 +78,7 @@ def photo_upload_link(part_id: Id) -> dict:
     return {
         "url": url,
         "headers": {"X-Upload-Ticket": ticket},
-        "command": shlex.join(["curl", "-H", header, "-F", "image=@FILE", url]),
+        "command": shlex.join(["curl", "-H", header, "-F", 'image=@"FILE"', url]),
         "expires_at": expires.isoformat(),
         "max_bytes": settings.HOARDWARE_PHOTO_MAX_BYTES,
         "formats": ["JPEG", "PNG", "WebP"],
@@ -110,10 +110,11 @@ def update_photo(
         a.require_write()
         if remove:
             photos.remove_photo(photo)
-        if caption is not None:
-            photos.set_caption(photo, caption)
+        # Primary first: undo replays in reverse, and must demote before promoting.
         if make_primary:
             photos.set_primary(photo)
+        if caption is not None:
+            photos.set_caption(photo, caption)
     return _gallery(photo.part_type_id)
 
 

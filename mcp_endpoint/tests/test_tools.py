@@ -2,6 +2,7 @@
 and a real database. Tools run in a worker thread, so these use a transactional test DB."""
 
 import asyncio
+import io
 import json
 import logging
 import os
@@ -975,9 +976,30 @@ def test_upload_refuses_a_bad_ticket_or_token(
     assert not PartPhoto.objects.exists()
 
 
+def test_a_caption_and_primary_change_can_be_undone() -> None:
+    part = make_part()
+    first, second = (
+        photo_service.add_photo(part, io.BytesIO(image_bytes(color=color)))
+        for color in ((1, 2, 3), (4, 5, 6))
+    )
+    call("update_photo", photo_id=second.pk, caption="Front", make_primary=True)
+
+    undo(last_event())
+
+    first.refresh_from_db()
+    second.refresh_from_db()
+    assert (first.is_primary, second.is_primary, second.caption) == (True, False, "")
+
+
 def test_there_is_no_undo_and_no_tool_takes_file_data() -> None:
     names = {t.name for t in tool_infos()}
     assert not [n for n in names if "undo" in n]
+    assert {n for n in names if "upload" in n or "photo" in n} == {
+        "get_photo",
+        "photo_upload_link",
+        "update_photo",
+        "reorder_photos",
+    }
     for info in tool_infos():
         arguments = set(info.input_schema.get("properties", {}))
         assert not arguments & {"file", "data", "bytes", "image", "upload"}
