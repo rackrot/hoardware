@@ -272,16 +272,19 @@ class UnitChange:
     new: str
     rows: list[tuple[models.Model, dict[str, int | None]]]  # as it is, new amounts
     part: dict[str, int | None]  # the part's new amounts and price
+    was: tuple[int | None, ...]  # its pk, then its current amounts and price
 
     @property
     def token(self) -> str:
-        """Differs as soon as any figure, now or after, does."""
+        """Differs as soon as the part or any figure, now or after, does."""
         figures = [
             (row._meta.label, row.pk, [(f, getattr(row, f), v) for f, v in new.items()])
             for row, new in self.rows
         ]
         return hashlib.sha256(
-            repr((self.old, self.new, figures, sorted(self.part.items()))).encode()
+            repr(
+                (self.old, self.new, self.was, figures, sorted(self.part.items()))
+            ).encode()
         ).hexdigest()
 
 
@@ -346,7 +349,8 @@ def plan_unit_change(part: PartType, unit: str, **given: int | None) -> UnitChan
     single += [v or 0 for k, v in amounts.items() if k not in ("on_hand", "reserved")]
     if on_hand > MAX_TOTAL or max(single) > MAX_QUANTITY:
         raise CatalogError(f"The amounts are too large to hold in {UNIT_LABELS[unit]}.")
-    return UnitChange(part.unit, unit, rows, amounts)
+    was = (part.pk, part.min_stock, part.container_size, part.price_micros)
+    return UnitChange(part.unit, unit, rows, amounts, was)
 
 
 def tool_problems(

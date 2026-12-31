@@ -27,7 +27,15 @@ from mcp_endpoint.serializers import (
     qty,
     stock_item_dict,
 )
-from mcp_endpoint.tools.common import DEFAULT_LIMIT, Id, Limit, get_row, page, tool
+from mcp_endpoint.tools.common import (
+    DEFAULT_LIMIT,
+    Id,
+    Limit,
+    Offset,
+    get_row,
+    page,
+    tool,
+)
 from projects.models import Project, ProjectLine
 from projects.services import availability
 from projects.services.projects import HOLDING_STATUSES
@@ -69,6 +77,7 @@ def search_parts(
     location_id: Id | None = None,
     low_stock_only: bool = False,
     limit: Limit = DEFAULT_LIMIT,
+    offset: Offset = 0,
 ) -> dict:
     """Find part types and see how much is on hand, reserved and available.
 
@@ -78,14 +87,14 @@ def search_parts(
     exact category name. `location_id` limits to parts with stock in that location or any
     location under it. `low_stock_only` keeps parts whose available quantity (on hand minus
     reserved) is below their minimum. Results are sorted by name; `truncated` is true when
-    more matched than `limit`
+    more matched beyond this page; `offset` skips that many results to read the next one. `limit`
     (default 25, max 100). Tools are not included (see search_tools). Read only:
     changes nothing.
     """
     parts = _matching(query, category, location_id).filter(is_tool=False)
     if low_stock_only:
         parts = parts.filter(min_stock__gt=F("on_hand") - F("reserved"))
-    found, truncated = page(parts, limit)
+    found, truncated = page(parts, limit, offset)
     return {"parts": [part_dict(p) for p in found], "truncated": truncated}
 
 
@@ -95,6 +104,7 @@ def search_tools(
     category: str | None = None,
     location_id: Id | None = None,
     limit: Limit = DEFAULT_LIMIT,
+    offset: Offset = 0,
 ) -> dict:
     """Find tools (things kept, not used up: hand and power tools, instruments, machines)
     with their stock rows; each row's location is where the tool lives, its `condition`
@@ -105,7 +115,7 @@ def search_tools(
     works with get_part and adjust_stock. Read only.
     """
     tools = _matching(query, category, location_id).filter(is_tool=True)
-    found, truncated = page(tools, limit)
+    found, truncated = page(tools, limit, offset)
     rows: dict[int, list[StockItem]] = {}
     for item in (
         StockItem.objects.filter(part_type__in=found)
@@ -146,6 +156,7 @@ def list_jobs(
     part_id: Id | None = None,
     due_only: bool = False,
     limit: Limit = DEFAULT_LIMIT,
+    offset: Offset = 0,
 ) -> dict:
     """List maintenance jobs on tools, earliest due date first (jobs with no date last),
     with each job's supplies and what is available of them.
@@ -162,7 +173,7 @@ def list_jobs(
             due_on__lte=timezone.localdate(),
             stock_item__quantity__gt=0,
         )
-    found, truncated = page(jobs, limit)
+    found, truncated = page(jobs, limit, offset)
     return {"jobs": [job_dict(j) for j in found], "truncated": truncated}
 
 
@@ -208,15 +219,15 @@ def get_part(part_id: Id) -> dict:
 
 
 @tool(write=False)
-def list_categories(limit: Limit = DEFAULT_LIMIT) -> dict:
-    """List part categories with their attribute schemas (key, label, type, choices,
+def list_categories(limit: Limit = DEFAULT_LIMIT, offset: Offset = 0) -> dict:
+    """List part categories with their attribute schemas (id, key, label, type, choices,
     required).
 
     Call this before add_part: add_part needs an existing category name and an
     `attributes` object whose keys come from that category's schema. Read only.
     """
     categories, truncated = page(
-        Category.objects.prefetch_related("attribute_definitions"), limit
+        Category.objects.prefetch_related("attribute_definitions"), limit, offset
     )
     return {
         "categories": [
@@ -226,6 +237,7 @@ def list_categories(limit: Limit = DEFAULT_LIMIT) -> dict:
                 "description": c.description,
                 "attributes": [
                     {
+                        "id": d.pk,
                         "key": d.key,
                         "label": d.label,
                         "type": d.type,
@@ -242,13 +254,24 @@ def list_categories(limit: Limit = DEFAULT_LIMIT) -> dict:
 
 
 @tool(write=False)
-def list_locations(parent_id: Id | None = None, limit: Limit = DEFAULT_LIMIT) -> dict:
+def list_locations(
+    parent_id: Id | None = None, limit: Limit = DEFAULT_LIMIT, offset: Offset = 0
+) -> dict:
     """List storage locations (shelves, bins, drawers) with their ids and full names.
 
     Use to find a location_id for add_part or adjust_stock. Without `parent_id` every
     location is listed (parents before children); with it, only that location's
     descendants. Read only.
     """
+    locations = Location.objects.all()
+    if parent_id is not None:
+        parent = get_row(Location, parent_id, "location")
+        locations = locations.filter(path__startswith=parent.path).exclude(pk=parent.pk)
+    found, truncated = page(locations, limit, offset)
+    return {"locations": location_dicts(found), "truncated": truncated}
+
+
+def location_dicts(locations: list[Location]) -> list[dict]:
     names = {
         pk: (name, parent)
         for pk, name, parent in Location.objects.values_list("id", "name", "parent_id")
@@ -261,28 +284,20 @@ def list_locations(parent_id: Id | None = None, limit: Limit = DEFAULT_LIMIT) ->
             parts.append(name)
         return " / ".join(reversed(parts))
 
-    locations = Location.objects.all()
-    if parent_id is not None:
-        parent = get_row(Location, parent_id, "location")
-        locations = locations.filter(path__startswith=parent.path).exclude(pk=parent.pk)
-    found, truncated = page(locations, limit)
-    return {
-        "locations": [
-            {
-                "id": loc.pk,
-                "name": loc.name,
-                "full_name": full_name(loc.pk),
-                "code": loc.code,
-                "parent_id": loc.parent_id,
-            }
-            for loc in found
-        ],
-        "truncated": truncated,
-    }
+    return [
+        {
+            "id": loc.pk,
+            "name": loc.name,
+            "full_name": full_name(loc.pk),
+            "code": loc.code,
+            "parent_id": loc.parent_id,
+        }
+        for loc in locations
+    ]
 
 
 @tool(write=False)
-def low_stock(limit: Limit = DEFAULT_LIMIT) -> dict:
+def low_stock(limit: Limit = DEFAULT_LIMIT, offset: Offset = 0) -> dict:
     """List parts whose available quantity (on hand minus reserved) is below their minimum
     stock, largest gap first.
 
@@ -295,6 +310,7 @@ def low_stock(limit: Limit = DEFAULT_LIMIT) -> dict:
             min_stock__gt=F("on_hand") - F("reserved"), is_tool=False
         ).order_by(F("on_hand") - F("reserved") - F("min_stock"), Lower("name"), "id"),
         limit,
+        offset,
     )
     return {
         "parts": [
@@ -316,6 +332,7 @@ def _short_lines(project: Project) -> int | None:
 def list_projects(
     status: Literal["planned", "active", "done", "cancelled"] | None = None,
     limit: Limit = DEFAULT_LIMIT,
+    offset: Offset = 0,
 ) -> dict:
     """List projects, newest first, with how many bill-of-materials lines are short.
 
@@ -326,7 +343,7 @@ def list_projects(
     projects = Project.objects.all()
     if status:
         projects = projects.filter(status=status)
-    found, truncated = page(projects, limit)
+    found, truncated = page(projects, limit, offset)
     return {
         "projects": [project_dict(p, _short_lines(p)) for p in found],
         "truncated": truncated,
@@ -418,7 +435,7 @@ def check_project_availability(project_id: Id) -> dict:
 
 
 @tool(write=False)
-def shopping_list(limit: Limit = DEFAULT_LIMIT) -> dict:
+def shopping_list(limit: Limit = DEFAULT_LIMIT, offset: Offset = 0) -> dict:
     """The computed shopping list: parts to buy to cover open projects' unheld needs plus
     each part's minimum stock, and to have enough for the largest maintenance job that
     uses the part, with supplier URL and estimated cost. For a part bought in containers
@@ -428,7 +445,7 @@ def shopping_list(limit: Limit = DEFAULT_LIMIT) -> dict:
     whole list, not just the `limit` rows returned. Read only.
     """
     rows = shopping.build()
-    found, truncated = page(rows, limit)
+    found, truncated = page(rows, limit, offset)
     return {
         "items": [_to_buy(r) for r in found],
         "truncated": truncated,
@@ -440,6 +457,7 @@ def shopping_list(limit: Limit = DEFAULT_LIMIT) -> dict:
 def recent_changes(
     limit: Limit = DEFAULT_LIMIT,
     source: Literal["web", "mcp", "import", "system"] | None = None,
+    offset: Offset = 0,
 ) -> dict:
     """Recent audit-log events, newest first, each with the before and after values of the
     rows it changed (at most 50 changes per event).
@@ -451,7 +469,7 @@ def recent_changes(
     events = AuditEvent.objects.all()
     if source:
         events = events.filter(source=source)
-    found, truncated = page(events, limit)
+    found, truncated = page(events, limit, offset)
     out = []
     for event in found:
         changes = AuditChange.objects.filter(event=event)

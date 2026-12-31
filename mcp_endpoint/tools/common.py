@@ -34,6 +34,7 @@ logger = logging.getLogger("mcp_endpoint.tools")
 # Strict: JSON integers only (no "5", 5.0 or true). Row ids are positive and fit SQLite.
 Id = Annotated[int, Field(strict=True, ge=1, le=2**63 - 1)]
 Limit = Annotated[int, Field(strict=True, ge=1, le=100)]
+Offset = Annotated[int, Field(strict=True, ge=0, le=2**63 - 1)]
 Reason = Annotated[str, Field(max_length=200)]
 # A decimal quantity as text ("12.5") or a whole number; floats and booleans are rejected.
 Quantity = StrictStr | StrictInt
@@ -88,9 +89,9 @@ def get_row(model, pk: int, label: str):
         raise ToolError(f"No {label} with id {pk}.") from None
 
 
-def page(queryset_or_list, limit: int) -> tuple[list, bool]:
-    """The first `limit` items and whether more exist."""
-    items = list(queryset_or_list[: limit + 1])
+def page(queryset_or_list, limit: int, offset: int = 0) -> tuple[list, bool]:
+    """`limit` items after the first `offset`, and whether more exist."""
+    items = list(queryset_or_list[offset : offset + limit + 1])
     return items[:limit], len(items) > limit
 
 

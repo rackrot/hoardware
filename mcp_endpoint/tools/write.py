@@ -8,13 +8,16 @@ not exposed here (it is a human action in the web audit log).
 import datetime
 from typing import Annotated, Any, Literal
 
+from django import forms
 from django.db import transaction
 from django.utils import timezone
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import BaseModel, ConfigDict, Field
 
 from audit.recorder import audit_action
+from inventory.csvio import MAX_CELL_CHARS, parse_price
 from inventory.models import (
+    AttributeDefinition,
     Category,
     Checkout,
     Location,
@@ -46,6 +49,44 @@ from projects.services import projects as project_service
 from projects.services import reservations
 
 PartName = Annotated[str, Field(max_length=200)]
+# The limits the part form sets and the models do not.
+Notes = Annotated[str, Field(max_length=MAX_CELL_CHARS)]
+ContainerName = Annotated[str, Field(max_length=50)]
+SupplierUrl = Annotated[str, Field(max_length=500)]
+Mark = Literal[("", *PartType.Mark.values)]
+_MAX_ATTRIBUTE_TEXT = 200
+
+
+def price_micros(value: str | int) -> int | None:
+    """A price per unit as stored; blank means none."""
+    text = str(value).strip()
+    if not text:
+        return None
+    try:
+        return parse_price(text)
+    except ValueError as exc:
+        raise ToolError(f"price_per_unit: {exc}") from None
+
+
+def supplier_link(value: str) -> str:
+    """As the part form reads it: a bare "example.com/x" is an https address."""
+    return forms.URLField(assume_scheme="https").to_python(value)
+
+
+def check_attribute_text(category: Category, attributes: dict[str, Any]) -> None:
+    """The part form's length cap on typed values; a choice is as long as defined."""
+    choices = {
+        d.key
+        for d in category.attribute_definitions.all()
+        if d.type == AttributeDefinition.Type.CHOICE
+    }
+    for key, value in attributes.items():
+        if key in choices or not isinstance(value, str):
+            continue
+        if len(value.strip()) > _MAX_ATTRIBUTE_TEXT:
+            raise ToolError(
+                f"attribute {key}: at most {_MAX_ATTRIBUTE_TEXT} characters."
+            )
 
 
 class BomLine(BaseModel):
@@ -279,12 +320,15 @@ def set_condition(
     return _part_result(item.part_type_id)
 
 
-def _part_result(part_id: int) -> dict:
+def _part_result(part_id: int, *, detail: bool = False) -> dict:
     part = PartType.objects.select_related("category").get(pk=part_id)
     items = StockItem.objects.filter(part_type=part).select_related(
         "location", "part_type"
     )
-    return {**part_dict(part), "stock": [stock_item_dict(i) for i in items[:100]]}
+    return {
+        **part_dict(part, detail=detail),
+        "stock": [stock_item_dict(i) for i in items[:100]],
+    }
 
 
 @tool(write=True)
@@ -300,6 +344,10 @@ def add_part(
     tracked_individually: bool = False,
     container: Annotated[str, Field(max_length=50)] = "",
     container_size: Quantity | None = None,
+    notes: Notes = "",
+    supplier_url: SupplierUrl = "",
+    price_per_unit: Quantity | None = None,
+    mark: Mark = "",
 ) -> dict:
     """Create a new part type, optionally with its first stock. Writes data.
 
@@ -322,6 +370,10 @@ def add_part(
     `container` its name ("bottle"); it needs `tracked_individually`, and each container
     is then one stock row. `initial_quantity` is then one container, at most
     `container_size`; receive several with adjust_stock's `containers`.
+
+
+    `price_per_unit` is decimal text per one `unit`. `mark` is the icon shown while the
+    part has no photo.
     """
     name = clean_name(name)
     cat = Category.objects.filter(name__iexact=category.strip()).first()
@@ -329,6 +381,8 @@ def add_part(
         raise ToolError(f"No category named {category!r}; call list_categories.")
     if (initial_quantity is None) != (location_id is None):
         raise ToolError("initial_quantity and location_id must be given together.")
+    check_attribute_text(cat, attributes or {})
+    price = None if price_per_unit is None else price_micros(price_per_unit)
     minimum = None if min_stock is None else parse_qty(min_stock, unit, "min_stock")
     size = None
     if container_size is not None:
@@ -354,12 +408,16 @@ def add_part(
             tracked_individually=tracked_individually,
             container=container.strip(),
             container_size=size,
+            notes=notes.strip(),
+            supplier_url=supplier_link(supplier_url),
+            price_micros=price,
+            mark=mark,
         )
         if location is not None:
             stock.receive(part, location, amount)
             # The joined receive overwrote the summary; restore the whole story.
             a.summary = f"{summary} with {format_amount(amount, unit)}"
-    return _part_result(part.pk)
+    return _part_result(part.pk, detail=True)
 
 
 def _stock_target(
@@ -400,6 +458,8 @@ def adjust_stock(
     reason: Reason = "",
     containers: Annotated[int, Field(strict=True, ge=1, le=stock.MAX_CONTAINERS)]
     | None = None,
+    label: Annotated[str, Field(max_length=200)] = "",
+    initial_quantity: Quantity | None = None,
 ) -> dict:
     """Change on-hand stock of a part: receive, remove or recount. Writes data.
 
@@ -413,22 +473,33 @@ def adjust_stock(
     would go negative or when it would take stock that projects have reserved (the error
     names the holding projects). `reason` is recorded in the audit log. Use
     reserve_for_project instead to hold stock without changing on-hand.
+
+    Only when receiving: `label` is a serial or note kept with the stock, and
+    `initial_quantity` is the full amount of a new tracked item (a spool), not for tools.
     """
     part = get_row(PartType, part_id, "part")
     if sum(v is not None for v in (delta, set_to, containers)) != 1:
         raise ToolError("Give exactly one of delta, set_to or containers.")
+    label = label.strip()
     location = (
         None if location_id is None else get_row(Location, location_id, "location")
     )
     if containers is not None:
         if location is None or stock_item_id is not None:
             raise ToolError("containers needs location_id and no stock_item_id.")
+        if initial_quantity is not None:
+            raise ToolError("initial_quantity does not apply to containers.")
         with transaction.atomic(), audit_action("stock.receive") as a:
             a.require_write()
-            stock.receive_containers(part, location, containers)
+            stock.receive_containers(part, location, containers, label=label)
             if reason:
                 a.summary = f"{a.summary}: {reason}"
         return _part_result(part.pk)
+    full = None
+    if initial_quantity is not None:
+        if part.is_tool:
+            raise ToolError("A tool has no full amount; omit initial_quantity.")
+        full = parse_qty(initial_quantity, part.unit, "initial_quantity")
     item = _stock_target(part, location, stock_item_id)
     current = None if item is None else item.quantity
     amount = (
@@ -436,6 +507,16 @@ def adjust_stock(
         if set_to is None
         else parse_qty(set_to, part.unit, "set_to", current=current)
     )
+    if label or full is not None:
+        if amount <= 0 or (set_to is not None and item is not None):
+            raise ToolError("label and initial_quantity apply only when receiving.")
+        if item is not None:
+            if item.is_instance:
+                raise ToolError(
+                    "label and initial_quantity describe a new item; give location_id "
+                    "without stock_item_id."
+                )
+            location, item = item.location, None
     if item is not None:
         if set_to is None:
             stock.adjust(item, amount, reason=reason)
@@ -455,7 +536,7 @@ def adjust_stock(
     summary = f"Received {format_amount(amount, part.unit)} of {part.name}"
     with transaction.atomic(), audit_action("stock.receive") as a:
         a.require_write()
-        stock.receive(part, location, amount)
+        stock.receive(part, location, amount, label=label, initial_quantity=full)
         # The joined receive set the summary; add the caller's reason to it.
         a.summary = f"{summary}: {reason}" if reason else summary
     return _part_result(part.pk)

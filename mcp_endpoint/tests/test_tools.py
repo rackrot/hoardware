@@ -21,8 +21,10 @@ from audit.undo import undo
 from core.views import low_stock_parts
 from inventory.filters import PartTypeFilter
 from inventory.models import (
+    AttributeDefinition,
     Category,
     Checkout,
+    Location,
     MaintenanceTask,
     PartPhoto,
     PartType,
@@ -257,6 +259,7 @@ def test_list_categories_and_locations() -> None:
     attrs = next(c for c in categories if c["name"] == "Caps")["attributes"]
     assert attrs == [
         {
+            "id": AttributeDefinition.objects.get().pk,
             "key": "volts",
             "label": "Volts",
             "type": "integer",
@@ -755,6 +758,11 @@ def db_state() -> tuple:
         list(StockItem.objects.values_list("id", "quantity")),
         list(Project.objects.values_list("id", "status")),
         list(ProjectLine.objects.values_list("id", "quantity", "reserved")),
+        list(PartType.objects.values_list("name", "notes")),
+        list(Category.objects.values_list("id", "name")),
+        list(AttributeDefinition.objects.values_list("id", "label")),
+        list(Location.objects.values_list("id", "name", "path")),
+        list(MaintenanceTask.objects.values_list("id", "name")),
     )
 
 
@@ -786,6 +794,20 @@ def write_calls() -> dict[str, dict]:
         "write_off": {"reason": "lost", "stock_item_id": item.pk},
         "set_condition": {"condition": "broken", "stock_item_id": item.pk},
         "set_kit": {"items": [{"name": "Hex key"}], "stock_item_id": item.pk},
+        "update_part": {"part_id": part.pk, "notes": "Blue ones"},
+        "save_category": {"name": "Other"},
+        "save_attribute": {
+            "category_id": part.category_id,
+            "key": "volts",
+            "label": "Volts",
+            "type": "integer",
+        },
+        "save_location": {"name": "New shelf"},
+        "move_stock": {
+            "stock_item_id": part.stock_items.get().pk,
+            "location_id": make_location().pk,
+        },
+        "delete": {"kind": "job", "id": job.pk},
         "add_part": {"category": "Cat", "name": "New", "unit": "count"},
         "adjust_stock": {"part_id": part.pk, "delta": "1", "location_id": place.pk},
         "create_project": {"name": "New", "lines": []},
@@ -811,6 +833,12 @@ def test_every_write_tool_has_a_guard_case() -> None:
         "write_off",
         "set_condition",
         "set_kit",
+        "update_part",
+        "save_category",
+        "save_attribute",
+        "save_location",
+        "move_stock",
+        "delete",
     }
 
 
@@ -926,7 +954,180 @@ def test_registry_imports_first_in_a_fresh_process() -> None:
         check=False,
     )
     assert done.returncode == 0, done.stderr
-    assert done.stdout.strip() == "25"
+    assert done.stdout.strip() == "31"
+
+
+def test_update_part_changes_only_what_is_sent() -> None:
+    cat = catalog.create_category("Caps")
+    catalog.add_attribute(cat, "volts", "Volts", "integer")
+    catalog.add_attribute(cat, "case", "Case", "text")
+    part = catalog.create_part_type(
+        cat, "100n", "count", {"volts": 50, "case": "0805"}, notes="keep", min_stock=10
+    )
+
+    call("update_part", part_id=part.pk, name="100 nF", attributes={"case": None})
+    part.refresh_from_db()
+    assert (part.name, part.notes, part.min_stock) == ("100 nF", "keep", 10)
+    assert part.attributes == {"volts": 50}
+
+    call(
+        "update_part",
+        part_id=part.pk,
+        min_stock="",
+        price_per_unit="0.05",
+        supplier_url="example.com/x",
+    )
+    part.refresh_from_db()
+    assert (part.name, part.min_stock, part.price_micros) == ("100 nF", None, 50_000)
+    assert part.supplier_url == "https://example.com/x"
+    long = "y" * 201
+    catalog.add_attribute(cat, "film", "Film", "choice", [long])
+    call("update_part", part_id=part.pk, attributes={"film": long})
+
+    # The part form's limit, which the service does not set.
+    refused = tool_error("update_part", part_id=part.pk, attributes={"case": "x" * 201})
+    assert "at most 200" in refused
+    assert "notes" in tool_error("update_part", part_id=part.pk, notes="x" * 10_001)
+
+
+def test_a_converting_unit_change_needs_the_token_from_its_preview() -> None:
+    part = make_part(unit="m", min_stock=2000)  # 2 m
+    lot = stock.receive(part, make_location(), 3000)
+    before = db_state()
+
+    preview = call("update_part", part_id=part.pk, unit="cm")
+    assert preview["changed"] is False
+    assert {"what": "Minimum stock", "now": "2 m", "after": "200 cm"} in preview[
+        "converted"
+    ]
+    wrong = call("update_part", part_id=part.pk, unit="cm", confirm_unit_change="no")
+    assert wrong["changed"] is False
+    assert db_state() == before
+
+    token_ = preview["confirm_unit_change"]
+    call("update_part", part_id=part.pk, unit="cm", confirm_unit_change=token_)
+    part.refresh_from_db()
+    lot.refresh_from_db()
+    assert (part.unit, part.min_stock, lot.quantity) == ("cm", 200_000_000, 300_000_000)
+    verify_clean()
+
+
+def test_a_confirm_token_fits_only_the_part_and_amounts_it_showed() -> None:
+    part, twin = (make_part(name=n, unit="m", min_stock=2000) for n in "AB")
+    ask = {"unit": "cm", "min_stock": "300"}
+    token_ = call("update_part", part_id=part.pk, **ask)["confirm_unit_change"]
+
+    other = call("update_part", part_id=twin.pk, **ask, confirm_unit_change=token_)
+    assert other["changed"] is False
+    call("update_part", part_id=part.pk, min_stock="9")  # edited since the preview
+    stale = call("update_part", part_id=part.pk, **ask, confirm_unit_change=token_)
+    assert stale["changed"] is False
+
+
+def test_a_confirmed_unit_change_cannot_be_replayed() -> None:
+    part = make_part(unit="m", min_stock=2000)
+    ask = {"part_id": part.pk, "unit": "cm", "min_stock": "300"}
+    ask["confirm_unit_change"] = call("update_part", **ask)["confirm_unit_change"]
+    call("update_part", **ask)
+    call("update_part", part_id=part.pk, min_stock="500")
+    before = db_state()
+
+    assert "No unit change" in tool_error("update_part", **ask)
+    part.refresh_from_db()
+    assert db_state() == before and part.min_stock == 500_000_000
+
+
+def test_a_unit_change_of_kind_keeps_the_number_as_it_reads() -> None:
+    part = make_part(min_stock=5)
+
+    call("update_part", part_id=part.pk, unit="g")
+
+    part.refresh_from_db()
+    assert (part.unit, part.min_stock) == ("g", 5000)
+
+
+def test_delete_refuses_a_row_in_use() -> None:
+    part = stocked(1)
+    place = part.stock_items.get().location
+    before = db_state()
+
+    for kind, pk in (
+        ("part", part.pk),
+        ("category", part.category_id),
+        ("location", place.pk),
+    ):
+        tool_error("delete", kind=kind, id=pk)
+    assert db_state() == before
+
+    unused = make_part()
+    call("delete", kind="part", id=unused.pk)
+    assert not PartType.objects.filter(pk=unused.pk).exists()
+
+
+def test_offset_reads_past_the_first_page() -> None:
+    ids = [make_part(name=f"Part {n}").pk for n in range(5)]
+    places = [make_location(f"Bin {n}").pk for n in range(3)]
+
+    second = call("search_parts", limit=2, offset=2)
+    last = call("search_parts", limit=2, offset=4)
+
+    assert [p["id"] for p in second["parts"]] == ids[2:4] and second["truncated"]
+    assert [p["id"] for p in last["parts"]] == ids[4:] and not last["truncated"]
+    rest = call("list_locations", offset=2)["locations"]
+    assert [x["id"] for x in rest] == places[2:]
+
+
+def test_save_location_renames_and_moves_as_one_event() -> None:
+    shelf = make_location("Shelf")
+    box = make_location("Box")
+    events = AuditEvent.objects.count()
+
+    result = call("save_location", location_id=box.pk, name="Tray", parent_id=shelf.pk)
+
+    assert result["full_name"] == "Shelf / Tray"
+    assert AuditEvent.objects.count() == events + 1
+    assert "Renamed Box to Tray" in last_event().summary
+    assert "Moved Tray" in last_event().summary
+    # "Tray" is taken under the old parent (the top level), not under the new one.
+    other = make_location("Crate")
+    make_location("Lid")
+    moved = call("save_location", location_id=other.pk, name="Lid", parent_id=shelf.pk)
+    assert moved["full_name"] == "Shelf / Lid"
+    assert (
+        call("save_location", location_id=box.pk, top_level=True)["parent_id"] is None
+    )
+
+
+def test_adjust_stock_keeps_a_label_and_full_amount_only_when_receiving() -> None:
+    part = make_part(tracked_individually=True, unit="g")
+    place = make_location()
+
+    call(
+        "adjust_stock",
+        part_id=part.pk,
+        delta="800",
+        location_id=place.pk,
+        label="SN 7",
+        initial_quantity="1000",
+    )
+    spool = StockItem.objects.get(part_type=part)
+    assert (spool.quantity, spool.initial_quantity, spool.label) == (
+        800_000,
+        1_000_000,
+        "SN 7",
+    )
+    before = db_state()
+    message = tool_error(
+        "adjust_stock", part_id=part.pk, delta="-1", stock_item_id=spool.pk, label="x"
+    )
+    assert "only when receiving" in message
+    assert db_state() == before
+
+    lot = make_part()
+    stock.receive(lot, place, 1)
+    call("adjust_stock", part_id=lot.pk, delta="2", label="batch B")
+    row = StockItem.objects.get(part_type=lot)
+    assert (row.quantity, row.label) == (3, "batch B")
 
 
 def test_adjust_stock_ignores_emptied_rows_when_picking_the_target() -> None:
