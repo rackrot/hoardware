@@ -56,6 +56,12 @@ def verify(raw: str) -> ActorContext | None:
     token = ApiToken.objects.select_related("user").filter(prefix=prefix).first()
     if token is None or not hmac.compare_digest(token.key_hash, _hash(raw)):
         return None
+    return actor_for(token)
+
+
+def actor_for(token: ApiToken) -> ActorContext | None:
+    """The actor for a token row (`select_related("user")`), else None if the token is
+    revoked or expired or its user inactive. Counts as a use of the token."""
     now = timezone.now()
     if token.revoked_at is not None or not token.user.is_active:
         return None

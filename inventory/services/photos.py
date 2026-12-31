@@ -3,6 +3,7 @@
 import logging
 
 from django.conf import settings
+from django.core import signing
 from django.core.exceptions import PermissionDenied
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
@@ -16,6 +17,8 @@ from inventory.models import PartPhoto, PartType
 from inventory.photos import PhotoRejected, new_names, process
 
 CAPTION_MAX = 200
+UPLOAD_TICKET_MAX_AGE = 600
+_TICKET_SALT = "hoardware.photo-upload"
 logger = logging.getLogger(__name__)
 
 
@@ -29,6 +32,19 @@ class DuplicatePhoto(PhotoRejected):
 
 def _live(part_id: int):
     return PartPhoto.objects.filter(part_type_id=part_id, removed_at__isnull=True)
+
+
+def upload_ticket(part_id: int, token_id: int) -> str:
+    """A signed, expiring permission for `token_id` to upload photos to one part."""
+    return signing.dumps([part_id, token_id], salt=_TICKET_SALT)
+
+
+def read_upload_ticket(ticket: str) -> tuple[int, int]:
+    """(part id, token id), or `signing.BadSignature` if tampered with or expired."""
+    part_id, token_id = signing.loads(
+        ticket, salt=_TICKET_SALT, max_age=UPLOAD_TICKET_MAX_AGE
+    )
+    return part_id, token_id
 
 
 def add_photo(part: PartType, upload, caption: str = "") -> PartPhoto:

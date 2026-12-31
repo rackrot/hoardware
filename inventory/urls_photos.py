@@ -6,6 +6,7 @@ app_name = "inventory"
 urlpatterns = [
     path("<int:pk>/", v.serve, name="photo"),
     path("<int:pk>/thumb/", v.serve, {"variant": "thumb"}, name="photo_thumb"),
+    path("upload/", v.ticket_upload, name="photo_ticket_upload"),
     path("part/<int:part_id>/thumb/", v.part_thumb, name="part_thumb"),
     path("part/<int:part_id>/gallery/", v.gallery, name="part_gallery"),
     path("part/<int:part_id>/upload/", v.upload, name="photo_upload"),

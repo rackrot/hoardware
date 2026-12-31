@@ -6,22 +6,28 @@ Files are only ever read through `default_storage`; there is no MEDIA_URL route.
 import io
 
 from django.conf import settings
+from django.contrib.auth.decorators import login_not_required
 from django.contrib.staticfiles import finders
+from django.core import signing
 from django.core.exceptions import ObjectDoesNotExist, PermissionDenied
 from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import InMemoryUploadedFile
 from django.core.files.uploadhandler import FileUploadHandler, StopUpload
 from django.db import IntegrityError, OperationalError, transaction
-from django.http import FileResponse, Http404, HttpResponse
+from django.http import FileResponse, Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, render
 from django.utils.cache import patch_vary_headers
 from django.views.decorators.csrf import csrf_exempt, csrf_protect
 from django.views.decorators.http import condition, require_POST, require_safe
 
+from accounts.models import ApiToken
+from accounts.tokens import actor_for
+from audit.context import use_actor
 from inventory.forms_photos import CaptionForm, PhotoUploadForm
 from inventory.models import PartPhoto, PartType
 from inventory.photos import PhotoRejected
 from inventory.services import photos as service
+from mcp_endpoint.serializers import photo_dict
 
 VARIANT_FIELD = {"full": "file", "thumb": "thumb"}
 # Multipart framing and the caption field on top of the file itself.
@@ -159,26 +165,41 @@ def gallery(request, part_id: int):
     return _gallery(request, get_object_or_404(PartType, pk=part_id))
 
 
+_WRITE_ERRORS = (
+    PermissionDenied,
+    PhotoRejected,  # PhotoLimit and DuplicatePhoto included
+    ValueError,
+    ObjectDoesNotExist,
+    IntegrityError,
+    OSError,
+    OperationalError,
+)
+
+
+def _failure(exc: Exception) -> tuple[int, str]:
+    """Status and message for one of `_WRITE_ERRORS`."""
+    match exc:
+        case PermissionDenied():
+            return 403, "This session is read-only."
+        case PhotoRejected() | ValueError():
+            return 422, str(exc)
+        case ObjectDoesNotExist():  # photo removed in another tab mid-request
+            return 422, "That photo no longer exists."
+        case IntegrityError():
+            return 422, "The photo could not be saved. Reload and try again."
+        case OSError():  # storage write failed
+            return 503, "The photo could not be stored. Try again in a moment."
+        case _:
+            return 503, "The database is busy. Try again in a moment."
+
+
 def _apply(request, part: PartType, action, done: str):
     """Run a service call and return the refreshed gallery, mapping failures to messages."""
-
-    def fail(status, message):
-        return _gallery(request, part, status=status, message=message)
-
     try:
         action()
-    except PermissionDenied:
-        return fail(403, "This session is read-only.")
-    except (PhotoRejected, ValueError) as exc:  # PhotoLimit and DuplicatePhoto included
-        return fail(422, str(exc))
-    except ObjectDoesNotExist:  # photo removed in another tab mid-request
-        return fail(422, "That photo no longer exists.")
-    except IntegrityError:
-        return fail(422, "The photo could not be saved. Reload and try again.")
-    except OSError:  # storage write failed
-        return fail(503, "The photo could not be stored. Try again in a moment.")
-    except OperationalError:
-        return fail(503, "The database is busy. Try again in a moment.")
+    except _WRITE_ERRORS as exc:
+        status, message = _failure(exc)
+        return _gallery(request, part, status=status, message=message)
     return _gallery(request, part, message=done, ok=True, trigger=True)
 
 
@@ -218,6 +239,49 @@ class _CappedMemoryHandler(FileUploadHandler):
             self.charset,
             self.content_type_extra,
         )
+
+
+def _json_error(status: int, message: str) -> JsonResponse:
+    return JsonResponse({"error": message}, status=status)
+
+
+# For MCP clients, which have no session: the signed ticket is the only credential, so it
+# and its token row are checked before the body is parsed.
+@transaction.non_atomic_requests  # as `upload`
+@login_not_required
+@csrf_exempt  # no cookie is read, so there is nothing to forge
+@require_POST
+def ticket_upload(request):
+    try:
+        part_id, token_id = service.read_upload_ticket(
+            request.headers.get("X-Upload-Ticket", "")
+        )
+    except signing.BadSignature:  # SignatureExpired included
+        return _json_error(401, "The upload ticket is missing, invalid or expired.")
+    try:
+        token = ApiToken.objects.select_related("user").filter(pk=token_id).first()
+        actor = token and actor_for(token)
+        if actor is None:
+            return _json_error(401, "The token behind this ticket is no longer valid.")
+        if actor.read_only:
+            return _json_error(403, "This token is read-only.")
+        part = PartType.objects.filter(pk=part_id).first()
+        if part is None:
+            return _json_error(404, "That part no longer exists.")
+        handler = _CappedMemoryHandler(request)
+        request.upload_handlers = [handler]
+        form = PhotoUploadForm(request.POST, request.FILES)
+        if handler.exceeded:
+            return _json_error(422, TOO_LARGE)
+        if not form.is_valid():
+            return _json_error(422, _errors(form))
+        with use_actor(actor):
+            photo = service.add_photo(
+                part, form.cleaned_data["image"], form.cleaned_data["caption"]
+            )
+    except _WRITE_ERRORS as exc:
+        return _json_error(*_failure(exc))
+    return JsonResponse(photo_dict(photo), status=201)
 
 
 # CsrfViewMiddleware would read request.POST (parsing the whole body) before the view can

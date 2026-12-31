@@ -55,7 +55,7 @@ Settings read these environment variables; `.env.example` lists them. Django doe
 | `DJANGO_DB_PORT`, `DJANGO_DB_USER`, `DJANGO_DB_PASSWORD` | empty | PostgreSQL connection (CloudNativePG app secret keys `port`, `user`, `password`; `host` and `dbname` feed `DJANGO_DB_HOST` and `DJANGO_DB_NAME`). |
 | `DJANGO_DB_NAME` | `db.sqlite3` | SQLite file, relative to the repo root; with `DJANGO_DB_HOST`, the database name (required). |
 | `DJANGO_MEDIA_ROOT` | `media` | Uploaded photos, relative to the repo root (absolute overrides). |
-| `HOARDWARE_BASE_URL` | empty | Public base URL printed into QR labels. Set it for real use: when empty, labels use the request host, and with a wildcard `ALLOWED_HOSTS` a forged Host header would end up in printed codes. Phone cameras open the label URL directly (`/s/<code>/`), so the phone must reach this address. |
+| `HOARDWARE_BASE_URL` | empty | Public base URL printed into QR labels and into the MCP photo upload link (which does not work without it). Set it for real use: when empty, labels use the request host, and with a wildcard `ALLOWED_HOSTS` a forged Host header would end up in printed codes. Phone cameras open the label URL directly (`/s/<code>/`), so the phone must reach this address. |
 | `HOARDWARE_CURRENCY` | `USD` | Currency for part prices. |
 | `HOARDWARE_PHOTO_*` | see `.env.example` | Photo size, count and purge limits. |
 | `SENTRY_DSN` | empty | Sentry error monitoring; empty disables it. |
