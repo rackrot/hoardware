@@ -4,8 +4,9 @@ server = MCPServer(
     "hoardware",
     instructions=(
         "Workshop inventory: search stock, check project availability, adjust and move "
-        "stock, edit or delete parts, categories and locations, and view and manage "
-        "part photos. To add a photo from a public image URL call add_photo_from_url; "
-        "for a file, call photo_upload_link and send it over HTTP."
+        "stock, edit or delete parts, categories and locations, edit projects and their "
+        "bills of materials, tick the shopping list, look up label codes, and view and "
+        "manage part photos. To add a photo from a public image URL call "
+        "add_photo_from_url; for a file, call photo_upload_link and send it over HTTP."
     ),
 )

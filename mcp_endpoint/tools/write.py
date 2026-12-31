@@ -547,12 +547,13 @@ def create_project(
     name: PartName,
     lines: Annotated[list[BomLine], Field(max_length=200)],
     status: Literal["planned", "active"] = "planned",
+    description: str = "",
 ) -> dict:
     """Create a project with its bill of materials. Writes data but changes no stock.
 
     `lines` is a list of {part_id, quantity}: one line per part, quantity in the part's
     unit as decimal text (or with another unit of the same kind, such as "6 in"). Nothing is reserved; call reserve_for_project afterwards to hold
-    stock. `status` is planned (default) or active.
+    stock. `status` is planned (default) or active. `description` is free text.
     """
     name = clean_name(name)
     parts = PartType.objects.in_bulk([line.part_id for line in lines])
@@ -564,7 +565,9 @@ def create_project(
         bom.append(
             (part, parse_qty(line.quantity, part.unit, f"quantity of part {part.pk}"))
         )
-    project = project_service.create_project(name, bom, status=status)
+    project = project_service.create_project(
+        name, bom, description=description.strip(), status=status
+    )
     return project_detail(project)
 
 
