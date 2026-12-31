@@ -114,6 +114,34 @@ def stored(part: PartType) -> tuple:
     return part.unit, part.min_stock, part.price_micros, part.on_hand
 
 
+def test_a_container_part_converts_its_size_with_its_rows(
+    client_logged_in: Client,
+) -> None:
+    part = make_part(
+        unit="fl_oz",
+        tracked_individually=True,
+        container="bottle",
+        container_size=24 * FT,  # also one fl oz in base units
+    )
+    for quantity in (24 * FT, 7 * FT):
+        stock.receive(part, make_location(), quantity)
+    url = reverse("inventory:part_edit", args=[part.pk])
+    form = {"name": part.name, "unit": "ml", "container": "bottle"}
+    form |= {"container_size": "24", "container_size_unit": "fl_oz"}  # the prefill
+
+    shown = client_logged_in.post(url, form)
+    text = shown.content.decode().replace("\xa0", " ")
+    assert re.search(r"Full bottle.*?24 fl oz.*?709\.76471 mL", text, re.S)
+    client_logged_in.post(url, form | confirmation(shown))
+
+    part.refresh_from_db()
+    full = 709_764_710
+    assert (part.unit, part.container_size) == ("ml", full)
+    rows = StockItem.objects.values_list("quantity", "initial_quantity")
+    assert sorted(rows) == [(207_014_707, full), (full, full)]
+    call_command("verify_stock")
+
+
 def test_web_change_waits_for_confirmation_and_converts_the_prefill_once(
     client_logged_in: Client,
 ) -> None:

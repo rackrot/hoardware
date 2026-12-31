@@ -35,7 +35,9 @@ from inventory.forms_catalog import (
     ReceiveForm,
     SetQuantityForm,
     chosen_row,
+    container_text,
     kept_unit,
+    row_amount,
 )
 from inventory.jobs_page import maintenance
 from inventory.labels import location_paths, unit_names
@@ -103,6 +105,14 @@ def _place(part: PartType, paths: dict[int, str]) -> str:
     return f"{place} +{others}" if others else place
 
 
+def _containers(part: PartType) -> str:
+    """ "2 bottles": how many containers still hold something."""
+    if part.container_size is None:
+        return ""
+    count = len(part.stocked)
+    return f"{count} {part.container_word(count)}"
+
+
 @vary_on_headers("HX-Request")
 @busy_503
 def part_list(request: HttpRequest) -> HttpResponse:
@@ -126,7 +136,10 @@ def part_list(request: HttpRequest) -> HttpResponse:
         "filter": parts,
         "filtered": any(request.GET.get(name) for name in parts.filters),
         "page": page,
-        "rows": [part_row(p) | {"place": _place(p, paths)} for p in page.object_list],
+        "rows": [
+            part_row(p) | {"place": _place(p, paths), "containers": _containers(p)}
+            for p in page.object_list
+        ],
         "query": query.urlencode(),
     }
     fragment = bool(request.htmx) and not request.htmx.history_restore_request
@@ -162,20 +175,26 @@ def _stock_context(
     part = PartType.objects.select_related("category").get(pk=part.pk)
     rows = part.stock_items.select_related("location")
     paths = location_paths([item.location for item in rows])
-    chosen = chosen or (posted or {}).get("quick-item")
-    selected = _selected_row(rows, chosen, scanned)
+    refused = (posted or {}).get("quick-item")  # sent by a quick form that failed
+    chosen = chosen or refused
+    container = part.container_size is not None
+    # An emptied container is done with: the one-tap buttons move to the next.
+    if (
+        container
+        and not refused
+        and any(str(i.pk) == chosen and not i.quantity for i in rows)
+    ):
+        chosen = None
+    # A refused row that is gone selects no other: the next tap would use that one.
+    gone = bool(refused) and refused not in {str(i.pk) for i in rows}
+    selected = None if gone else _selected_row(rows, chosen, scanned)
     moved = _moved(before, part) if before else {}
     items = [
         {
             "item": item,
             "where": paths[item.location_id],
-            "quantity": _qty(item.quantity, part),
+            "quantity": row_amount(item, part),
             "moved": moved.get(item.pk, ""),
-            "initial": (
-                None
-                if item.initial_quantity is None
-                else _qty(item.initial_quantity, part)
-            ),
         }
         for item in rows
         if item.quantity or str(item.pk) == scanned
@@ -193,9 +212,45 @@ def _stock_context(
         ).select_related("project")
     ]
     names = unit_names(rows, paths)
+    texts = {
+        item.pk: container_text(item, part, paths[item.location_id])
+        if container
+        else f"{names[item.pk]}: {_qty(item.quantity, part)}"
+        for item in rows
+    }
+    # Emptied instances are history, not somewhere to take from.
+    choices = [
+        (item.pk, texts[item.pk])
+        for item in rows
+        if item.quantity or not item.is_instance or item == selected
+    ]
+    bound = {
+        key: forms.get(key) or cls(part, prefix=kind, initial=_posted(kind, posted))
+        for kind, (key, cls) in STOCK_FORMS.items()
+    }
+    if container:
+        for key in ("adjust_form", "set_form"):
+            field = bound[key].fields["item"]
+            field.initial = selected.pk if selected else None
+            # Display only: a row the form already holds stays listed even if emptied.
+            held = str(bound[key]["item"].value())
+            listed = [
+                (item.pk, texts[item.pk])
+                for item in rows
+                if item.quantity or item == selected or str(item.pk) == held
+            ]
+            # Holding a row that is gone: blank, or the browser takes the first one.
+            if held not in {str(pk) for pk, _ in listed}:
+                listed.insert(0, ("", field.empty_label))
+            field.widget.choices = listed
+    holding = sum(1 for item in rows if item.quantity)
     return {
         "row": part_row(part),
         "part": part,
+        "container": part.container_word(1) if container else "",
+        "containers": part.container_word(2) if container else "",
+        "container_count": holding,
+        "container_full": _qty(part.container_size, part) if container else "",
         "attributes": [
             (defn.label, part.attributes[defn.key])
             for defn in part.category.attribute_definitions.all()
@@ -206,24 +261,17 @@ def _stock_context(
         "moved": moved,
         "step": UNITS[part.unit].step,
         "selected": selected,
+        "gone": gone,
         "can_take": can_take,
         "crumbs": breadcrumb(selected.location) if selected else [],
         "where": paths[selected.location_id] if selected else "",
         "bins": _bins(part, selected) if selected else [],
-        # Emptied instances are history, not somewhere to take from.
-        "choices": [
-            (item.pk, f"{names[item.pk]}: {_qty(item.quantity, part)}")
-            for item in rows
-            if item.quantity or not item.is_instance or item == selected
-        ],
+        "choices": choices,
         "holders": holders,
         "maintenance": maintenance(part, forms),
         "tool": tool_context(part, forms.get("tool_form")),
         "section": "/tools/" if part.is_tool else None,
-        **{
-            key: forms.get(key) or cls(part, prefix=kind, initial=_posted(kind, posted))
-            for kind, (key, cls) in STOCK_FORMS.items()
-        },
+        **bound,
         "notice": forms.get("notice"),
         "event_id": forms.get("event_id"),
         "error": forms.get("error"),
@@ -372,6 +420,9 @@ def _unit_change_rows(
         ]
     if part.min_stock is not None or after["min_stock"] is not None:
         rows.append(row("Minimum stock", part.min_stock, after["min_stock"]))
+    if part.container_size is not None:
+        what = f"Full {part.container_word(1)}"
+        rows.append(row(what, part.container_size, after["container_size"]))
     for old, new in change.rows:
         match old:
             case Consumption():  # shown as its project's "used"
@@ -427,9 +478,8 @@ def part_edit(request: HttpRequest, pk: int) -> HttpResponse:
         fields = form.service_fields()
         try:
             if form.converting():
-                given = {
-                    k: fields[k] for k in ("min_stock", "price_micros") if k in fields
-                }
+                stated = ("min_stock", "container_size", "price_micros")
+                given = {k: fields[k] for k in stated if k in fields}
                 change = catalog.plan_unit_change(part, fields["unit"], **given)
                 if confirmed != change.token:
                     context = {
@@ -537,6 +587,15 @@ def _stock_write(
 
 
 def _receive(part: PartType, data: dict) -> str:
+    if "count" in data:
+        count, size = data["count"], data["size"]
+        stock.receive_containers(
+            part, data["location"], count, size=size, label=data["label"]
+        )
+        return (
+            f"Received {count} {part.container_word(count)} of {_qty(size, part)} "
+            f"of {part.name} at {data['location'].name}."
+        )
     item = stock.receive(
         part,
         data["location"],

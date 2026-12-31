@@ -1061,3 +1061,92 @@ def test_changing_the_part_never_rereads_a_typed_amount(
     typed = {"quantity": "6", "quantity_unit": "count"}
     options = fetched("inventory:unit_select", name="quantity_unit", part=str(feet.pk))
     assert 'value="count" selected' in options
+
+
+def bottles(client: Client) -> PartType:
+    part = make_part(
+        tracked_individually=True,
+        unit="fl_oz",
+        container="bottle",
+        container_size=24_000_000,
+    )
+    data = {"receive-location": make_location().pk, "receive-count": "2"}
+    post_stock(client, "receive", part, data | {"receive-size": "24"})
+    return part
+
+
+@pytest.mark.django_db
+def test_a_size_typed_in_another_unit_makes_a_tracked_container_part(
+    client_logged_in: Client,
+) -> None:
+    data = {
+        "name": "Alcohol",
+        "unit": "fl_oz",
+        "container": "bottle",
+        "container_size": "1",  # and the tracking box left unticked
+        "container_size_unit": "qt",
+    }
+    client_logged_in.post(create_url(make_category()), data)
+
+    part = PartType.objects.get(name="Alcohol")
+    assert part.tracked_individually
+    assert part.container_size == 32_000_000
+
+
+@pytest.mark.django_db
+def test_an_emptied_bottle_gives_way_to_the_next(client_logged_in: Client) -> None:
+    part = bottles(client_logged_in)
+    first, second = part.stock_items.order_by("pk")
+    quick = {"quick-item": first.pk, "quick-amount": "24", "quick-do": "use"}
+
+    response = post_stock(client_logged_in, "quick", part, quick)
+
+    assert response.context["selected"] == second
+    assert [entry["quantity"] for entry in response.context["items"]] == [
+        "24 of 24 fl oz"
+    ]
+    assert response.context["container_count"] == 1
+    recount = response.context["set_form"]["item"]
+    assert [str(choice.data["value"]) for choice in recount] == [str(second.pk)]
+
+
+@pytest.mark.django_db
+def test_a_refused_recount_keeps_a_bottle_emptied_meanwhile(
+    client_logged_in: Client,
+) -> None:
+    part = bottles(client_logged_in)
+    first = part.stock_items.order_by("pk").first()
+    stock.set_quantity(first, 0)  # in another tab
+    data = {"set-item": first.pk, "set-quantity": "lots"}
+
+    response = post_stock(client_logged_in, "set", part, data)
+
+    # Dropping it from the list would have the browser recount another bottle.
+    assert f'value="{first.pk}" selected' in response.text
+
+
+@pytest.mark.django_db
+def test_a_form_for_an_undone_bottle_selects_no_other(client_logged_in: Client) -> None:
+    part = bottles(client_logged_in)
+    data = {"receive-location": make_location().pk, "receive-count": "1"}
+    received = post_stock(
+        client_logged_in, "receive", part, data | {"receive-size": "24"}
+    )
+    gone = part.stock_items.order_by("pk").last().pk
+    undo_url = reverse("audit:undo", args=[received.context["event_id"]])
+    client_logged_in.post(undo_url, headers=HX)
+
+    recount = post_stock(
+        client_logged_in, "set", part, {"set-item": gone, "set-quantity": "3"}
+    )
+    quick = {"quick-item": gone, "quick-amount": "3", "quick-do": "use"}
+    used = post_stock(client_logged_in, "quick", part, quick)
+
+    # A select with nothing selected shows its first option, so that must be blank.
+    for response, name in ((recount, "set-item"), (used, "quick-item")):
+        select = re.search(
+            rf'<select[^>]*name="{name}".*?</select>', response.text, re.S
+        )
+        options = re.findall(r'<option value="(\d*)"( selected)?', select[0])
+        assert options[0][0] == ""
+        assert not [value for value, selected in options if selected and value]

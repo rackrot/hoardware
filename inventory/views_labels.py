@@ -134,7 +134,7 @@ def _choices(kind: str, ids: list[int]) -> tuple[list[dict], bool]:
         return [{"pk": o.pk, "name": o.name} for o in objs], truncated
     paths = location_paths([o.location for o in objs])
     return [
-        {"pk": o.pk, "name": f"{o.part_type.name} ({paths[o.location_id]})"}
+        {"pk": o.pk, "name": f"{o.part_type.name} ({paths[o.location_id]}) {o.code}"}
         for o in objs
     ], truncated
 

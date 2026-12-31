@@ -206,6 +206,8 @@ _PART_FIELDS = {
     "tracked_individually",
     "attributes",
     "min_stock",
+    "container",
+    "container_size",
     "supplier_url",
     "price_micros",
     "notes",
@@ -333,10 +335,15 @@ def plan_unit_change(part: PartType, unit: str, **given: int | None) -> UnitChan
         price = convert_price(price, part.unit, unit)
         if part.price_micros and not price:
             raise CatalogError(f"The price per {UNIT_LABELS[unit]} would round to 0.")
-    amounts = {"min_stock": up(part.min_stock), "price_micros": price} | given
+    amounts = {
+        "min_stock": up(part.min_stock),
+        # Up, as the rows are, so a full container stays within the size.
+        "container_size": up(part.container_size),
+        "price_micros": price,
+    } | given
     amounts |= {"on_hand": on_hand, "reserved": reserved}
     single = [v or 0 for _, new in rows for v in new.values()]
-    single += [amounts["min_stock"] or 0, amounts["price_micros"] or 0]
+    single += [v or 0 for k, v in amounts.items() if k not in ("on_hand", "reserved")]
     if on_hand > MAX_TOTAL or max(single) > MAX_QUANTITY:
         raise CatalogError(f"The amounts are too large to hold in {UNIT_LABELS[unit]}.")
     return UnitChange(part.unit, unit, rows, amounts)
@@ -362,6 +369,25 @@ def tool_problems(
     return problems
 
 
+def container_problems(part: PartType) -> list[str]:
+    """The container rules `part` (which may be unsaved) breaks: each container is a
+    tracked stock row whose amount is used up."""
+    if part.container_size is None:
+        return []
+    problems = []
+    if not part.tracked_individually:
+        problems.append("A part with a container size is tracked individually.")
+    if part.is_tool:
+        problems.append("A tool has no container size.")
+    return problems
+
+
+def check_container(part: PartType) -> None:
+    """Raise the first of `container_problems`."""
+    for problem in container_problems(part):
+        raise CatalogError(problem)
+
+
 @transaction.atomic
 def create_part_type(
     category: Category,
@@ -376,6 +402,8 @@ def create_part_type(
     notes: str = "",
     mark: str = "",
     is_tool: bool = False,
+    container: str = "",
+    container_size: int | None = None,
 ) -> PartType:
     with audit_action("part.create", name) as a:
         a.require_write()
@@ -392,9 +420,12 @@ def create_part_type(
             notes=notes,
             mark=mark,
             is_tool=is_tool,
+            container=container,
+            container_size=container_size,
         )
         if is_tool:
             check_tool(part, unit=unit, tracked_individually=tracked_individually)
+        check_container(part)
         _save(part)
         a.created(part)
         return part
@@ -426,7 +457,8 @@ def update_part_type(part: PartType, **fields: Any) -> PartType:
         if unit != part.unit and not converting:
             check_unit_unused(part)
         if converting:
-            given = {k: fields[k] for k in ("min_stock", "price_micros") if k in fields}
+            stated = ("min_stock", "container_size", "price_micros")
+            given = {k: fields[k] for k in stated if k in fields}
             change = plan_unit_change(part, unit, **given)
             for row, new in change.rows:
                 a.track(row)
@@ -453,6 +485,7 @@ def update_part_type(part: PartType, **fields: Any) -> PartType:
             check_no_jobs(part)
             check_nothing_out(part)
             check_no_kit(part)
+        check_container(part)
         _save(part)
         return part
 

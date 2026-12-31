@@ -34,6 +34,7 @@ from inventory.models import (
     TaskSupply,
 )
 from inventory.services.catalog import (
+    container_problems,
     has_jobs,
     has_kit,
     has_tools_out,
@@ -408,6 +409,9 @@ def _broken_rules(steps: list[_Step]) -> dict[tuple, str]:
             part, unit=part.unit, tracked_individually=part.tracked_individually
         ):
             broken["tool", part.pk, problem] = f"{part.name}: {problem}"
+    for part in PartType.objects.filter(pk__in=part_ids):
+        for problem in container_problems(part):
+            broken["container", part.pk, problem] = f"{part.name}: {problem}"
     for part in PartType.objects.filter(pk__in=tool_part_ids, is_tool=False):
         if has_jobs(part):
             broken["job", part.pk] = (
@@ -426,6 +430,11 @@ def _broken_rules(steps: list[_Step]) -> dict[tuple, str]:
             broken["out", item.pk] = (
                 f"{item.part_type.name}: {out} would be out of a row that holds "
                 f"{item.quantity}"
+            )
+        full = item.initial_quantity
+        if item.part_type.container_size and full is not None and item.quantity > full:
+            broken["full", item.pk] = (
+                f"{item.part_type.name}: it would hold more than a full one"
             )
     for part in PartType.objects.filter(pk__in=photo_part_ids):
         live = part.photos.filter(removed_at__isnull=True).count()

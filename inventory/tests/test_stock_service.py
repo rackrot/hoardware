@@ -10,8 +10,9 @@ from django.db import transaction
 from audit.context import ActorContext, use_actor
 from audit.models import AuditEvent
 from audit.recorder import audit_action
+from audit.undo import UndoConflict, undo
 from inventory.models import Location, PartType, StockItem
-from inventory.services import stock
+from inventory.services import catalog, stock
 from inventory.services.stock import InsufficientStock, ReservedStock, StockError
 from inventory.tests.factories import make_location, make_part, make_stock
 from inventory.units import MAX_QUANTITY, MAX_TOTAL
@@ -106,6 +107,58 @@ def test_receive_over_max_quantity_into_one_lot_is_refused() -> None:
     assert lot.quantity == MAX_QUANTITY
     assert refreshed(part).on_hand == MAX_QUANTITY
     verify()
+
+
+def bottled() -> PartType:
+    return make_part(
+        tracked_individually=True, unit="ml", container="bottle", container_size=500
+    )
+
+
+def test_receiving_containers_is_one_event_that_undoes_them_all() -> None:
+    part = bottled()
+    items = stock.receive_containers(part, make_location(), 2)
+
+    assert [(i.quantity, i.initial_quantity) for i in items] == [(500, 500)] * 2
+    undo(only_event())
+    assert not StockItem.objects.exists()
+    assert refreshed(part).on_hand == 0
+
+
+def test_a_received_container_is_full_size_unless_opted_out() -> None:
+    part, here = bottled(), make_location()
+
+    assert stock.receive(part, here, 200).initial_quantity == 500
+    with pytest.raises(StockError):
+        stock.receive(part, here, 501)
+    loose = stock.receive(part, here, 501, use_container_size=False)
+    assert loose.initial_quantity is None
+
+
+def test_undo_cannot_untrack_a_part_that_has_a_container_size() -> None:
+    part = make_part()
+    catalog.update_part_type(part, tracked_individually=True)
+    tracked = AuditEvent.objects.get()
+    catalog.update_part_type(part, container_size=500)
+
+    with pytest.raises(UndoConflict):
+        undo(tracked)
+    assert refreshed(part).tracked_individually
+
+
+def test_a_container_never_holds_more_than_a_full_one_also_through_undo() -> None:
+    item = stock.receive(bottled(), make_location(), 500)
+    stock.adjust(item, -200)
+    used = AuditEvent.objects.latest("id")
+
+    with pytest.raises(StockError):
+        stock.adjust(item, 201)
+    with pytest.raises(StockError):
+        stock.set_quantity(item, 501)
+    stock.set_quantity(item, 500)
+    with pytest.raises(UndoConflict):
+        undo(used)  # would add the 200 again
+    assert refreshed(item).quantity == 500
 
 
 def test_receive_over_max_total_is_refused() -> None:

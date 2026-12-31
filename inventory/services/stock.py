@@ -19,6 +19,7 @@ from projects.models import Project, ProjectLine
 from shopping.models import ShoppingTick
 
 HOLDING_STATUSES = [Project.Status.PLANNED, Project.Status.ACTIVE]
+MAX_CONTAINERS = 100  # bounds one write
 
 
 class StockError(Exception):
@@ -54,6 +55,21 @@ def _check_tool_row(part: PartType, quantity: int) -> None:
     """An individually tracked tool row is one physical item: it holds 0 or 1."""
     if part.is_tool and part.tracked_individually and quantity > 1:
         raise StockError(f"{part.name}: each tool is its own stock row of 1")
+
+
+def _check_full(part: PartType, quantity: int, full: int) -> None:
+    if quantity > full:
+        raise StockError(
+            f"{part.name}: {format_amount(quantity, part.unit)} is more "
+            f"than a full one holds ({format_amount(full, part.unit)})"
+        )
+
+
+def check_not_overfull(part: PartType, item: StockItem, new: int) -> None:
+    """A container is never topped up past its full amount."""
+    full = item.initial_quantity
+    if part.container_size is not None and full is not None and new > item.quantity:
+        _check_full(part, new, full)
 
 
 def out_quantity(item_id: int) -> int:
@@ -151,10 +167,13 @@ def receive(
     *,
     label: str = "",
     initial_quantity: int | None = None,
+    use_container_size: bool = True,
 ) -> StockItem:
     """Add stock. Bulk parts merge into the one lot per location; tracked parts get a new
     instance row. `label` is added to the lot's existing notes; `initial_quantity` applies
-    only to tracked parts."""
+    only to tracked parts. Where it is None on a part with a container size, the row's
+    full amount is that size and `quantity` may not exceed it, unless
+    `use_container_size` is False (the row then has no full amount)."""
     with transaction.atomic(), audit_action("stock.receive") as a:
         a.require_write()
         _require_int(quantity, "quantity", minimum=1)
@@ -165,6 +184,10 @@ def receive(
         a.summary = f"Received {format_amount(quantity, part.unit)} of {part.name}"
         _check_tool_row(part, quantity)
         if part.tracked_individually:
+            size = part.container_size
+            if initial_quantity is None and use_container_size and size is not None:
+                _check_full(part, quantity, size)
+                initial_quantity = size
             item = StockItem.objects.create(
                 part_type=part,
                 location_id=location.pk,
@@ -195,6 +218,35 @@ def receive(
         return item
 
 
+def receive_containers(
+    part: PartType,
+    location: Location,
+    count: int,
+    *,
+    size: int | None = None,
+    label: str = "",
+) -> list[StockItem]:
+    """Add `count` full containers, each its own row, as one audited action. `size` is
+    what each holds (default: the part's container size)."""
+    with transaction.atomic(), audit_action("stock.receive") as a:
+        a.require_write()
+        if type(count) is not int or not 1 <= count <= MAX_CONTAINERS:
+            raise StockError(f"count must be between 1 and {MAX_CONTAINERS}")
+        part = PartType.objects.get(pk=part.pk)
+        if part.container_size is None:
+            raise StockError(f"{part.name}: it has no container size")
+        size = part.container_size if size is None else size
+        items = [
+            receive(part, location, size, label=label, initial_quantity=size)
+            for _ in range(count)
+        ]
+        # After the loop: each nested receive wrote its own summary on this action.
+        a.summary = (
+            f"Received {count} x {format_amount(size, part.unit)} of {part.name}"
+        )
+        return items
+
+
 def adjust(item: StockItem, delta: int, *, reason: str = "") -> StockItem:
     """Change a row's quantity by `delta` (nonzero). Refused if the row would go negative
     (`InsufficientStock`) or the part's stock would drop below what projects hold
@@ -208,6 +260,7 @@ def adjust(item: StockItem, delta: int, *, reason: str = "") -> StockItem:
         item = StockItem.objects.get(pk=item.pk)
         part = _fresh_part(a, item.part_type_id)
         _check_tool_row(part, item.quantity + delta)
+        check_not_overfull(part, item, item.quantity + delta)
         if delta < 0:
             check_not_out(item, item.quantity + delta)
         a.track(item)
