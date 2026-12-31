@@ -617,6 +617,27 @@ def test_busy_database_is_a_503(client_logged_in: Client, monkeypatch) -> None:
 
 
 @pytest.mark.django_db
+def test_busy_before_the_view_leaves_the_page_and_shows_a_toast(
+    client_logged_in: Client, monkeypatch
+) -> None:
+    """htmx swaps 503 bodies, so the refusal must not land in the form's own target."""
+
+    def locked(*args, **kwargs):
+        raise OperationalError("database is locked")
+
+    monkeypatch.setattr("core.middleware.transaction.atomic", locked)
+    part = make_part()
+
+    response = post_stock(client_logged_in, "receive", part, {})
+
+    assert response.status_code == 503
+    assert response["HX-Retarget"] == "#toast"
+    assert response["HX-Reswap"] == "innerHTML"
+    assert response["HX-Reselect"] == "#busy-toast"  # beats an inherited hx-select
+    assert b"database is busy" in response.content
+
+
+@pytest.mark.django_db
 def test_stock_form_error_without_htmx_is_a_422_page(client_logged_in: Client) -> None:
     part = make_part(unit="count")
 

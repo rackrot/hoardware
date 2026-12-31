@@ -1,11 +1,12 @@
 from django.conf import settings
 from django.contrib.auth import middleware
 from django.contrib.auth.views import redirect_to_login
-from django.db import OperationalError, transaction
+from django.db import DEFAULT_DB_ALIAS, OperationalError, transaction
 from django.http import HttpResponse
 from django.shortcuts import redirect
+from django.template.loader import render_to_string
 from django.utils.deprecation import MiddlewareMixin
-from django_htmx.http import HttpResponseClientRedirect
+from django_htmx.http import HttpResponseClientRedirect, reselect, reswap, retarget
 
 
 class WriteLockMiddleware(MiddlewareMixin):
@@ -13,7 +14,9 @@ class WriteLockMiddleware(MiddlewareMixin):
     before it reads: a typed amount is parsed in the unit it is then stored in."""
 
     def process_view(self, request, view_func, view_args, view_kwargs):
-        if request.method in ("GET", "HEAD", "OPTIONS", "TRACE"):
+        if request.method in ("GET", "HEAD", "OPTIONS", "TRACE") or (
+            DEFAULT_DB_ALIAS in getattr(view_func, "_non_atomic_requests", ())
+        ):
             return None
         try:
             with transaction.atomic():
@@ -21,10 +24,16 @@ class WriteLockMiddleware(MiddlewareMixin):
         except OperationalError as exc:
             if not any(words in str(exc) for words in ("locked", "lock timeout")):
                 raise
-            return HttpResponse(
-                "The database is busy. Try again in a moment.",
-                status=503,
-                content_type="text/plain",
+            if not request.htmx:
+                return HttpResponse(
+                    "The database is busy. Try again in a moment.",
+                    status=503,
+                    content_type="text/plain",
+                )
+            # htmx swaps a 503 body, so send it to the toast, whatever the form says.
+            response = HttpResponse(render_to_string("core/_busy.html"), status=503)
+            return reselect(
+                reswap(retarget(response, "#toast"), "innerHTML"), "#busy-toast"
             )
 
 
