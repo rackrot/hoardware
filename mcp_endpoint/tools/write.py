@@ -8,6 +8,7 @@ not exposed here (it is a human action in the web audit log).
 import datetime
 from typing import Annotated, Any, Literal
 
+from django import forms
 from django.db import transaction
 from django.utils import timezone
 from mcp.server.mcpserver.exceptions import ToolError
@@ -16,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from audit.recorder import audit_action
 from inventory.csvio import MAX_CELL_CHARS, parse_price
 from inventory.models import (
+    AttributeDefinition,
     Category,
     Checkout,
     Location,
@@ -66,9 +68,22 @@ def price_micros(value: str | int) -> int | None:
         raise ToolError(f"price_per_unit: {exc}") from None
 
 
-def check_attribute_text(attributes: dict[str, Any]) -> None:
+def supplier_link(value: str) -> str:
+    """As the part form reads it: a bare "example.com/x" is an https address."""
+    return forms.URLField(assume_scheme="https").to_python(value)
+
+
+def check_attribute_text(category: Category, attributes: dict[str, Any]) -> None:
+    """The part form's length cap on typed values; a choice is as long as defined."""
+    choices = {
+        d.key
+        for d in category.attribute_definitions.all()
+        if d.type == AttributeDefinition.Type.CHOICE
+    }
     for key, value in attributes.items():
-        if isinstance(value, str) and len(value.strip()) > _MAX_ATTRIBUTE_TEXT:
+        if key in choices or not isinstance(value, str):
+            continue
+        if len(value.strip()) > _MAX_ATTRIBUTE_TEXT:
             raise ToolError(
                 f"attribute {key}: at most {_MAX_ATTRIBUTE_TEXT} characters."
             )
@@ -366,7 +381,7 @@ def add_part(
         raise ToolError(f"No category named {category!r}; call list_categories.")
     if (initial_quantity is None) != (location_id is None):
         raise ToolError("initial_quantity and location_id must be given together.")
-    check_attribute_text(attributes or {})
+    check_attribute_text(cat, attributes or {})
     price = None if price_per_unit is None else price_micros(price_per_unit)
     minimum = None if min_stock is None else parse_qty(min_stock, unit, "min_stock")
     size = None
@@ -394,7 +409,7 @@ def add_part(
             container=container.strip(),
             container_size=size,
             notes=notes.strip(),
-            supplier_url=supplier_url.strip(),
+            supplier_url=supplier_link(supplier_url),
             price_micros=price,
             mark=mark,
         )

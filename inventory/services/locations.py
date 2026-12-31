@@ -101,7 +101,11 @@ def rename_location(loc: Location, name: str) -> Location:
 
 
 @transaction.atomic
-def move_location(loc: Location, new_parent: Location | None) -> Location:
+def move_location(
+    loc: Location, new_parent: Location | None, name: str | None = None
+) -> Location:
+    """Move `loc`, renaming it in the same step if `name` is given: a name only has to
+    be free where the location ends up."""
     with audit_action("location.move", loc.name) as a:
         a.require_write()
         loc = _fresh(loc)
@@ -116,8 +120,12 @@ def move_location(loc: Location, new_parent: Location | None) -> Location:
             raise InvalidMove("The move would nest locations too deeply.")
         for row in subtree:
             a.track(row)
+        renamed = ""
+        if name is not None:
+            renamed = f"Renamed {loc.name} to {name}; "
+            loc.name = name
         a.summary = (
-            f"Moved {loc.name} "
+            f"{renamed}Moved {loc.name} "
             f"from {loc.parent.name if loc.parent else 'the top level'} "
             f"to {new_parent.name if new_parent else 'the top level'}"
         )

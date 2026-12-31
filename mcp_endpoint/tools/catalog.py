@@ -3,11 +3,9 @@ services."""
 
 from typing import Annotated, Any, Literal
 
-from django.db import transaction
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field
 
-from audit.recorder import audit_action
 from inventory.models import (
     AttributeDefinition,
     Category,
@@ -31,6 +29,7 @@ from mcp_endpoint.tools.write import (
     _part_result,
     check_attribute_text,
     price_micros,
+    supplier_link,
 )
 
 CategoryName = Annotated[str, Field(max_length=100)]
@@ -71,6 +70,9 @@ def update_part(
     part = get_row(PartType, part_id, "part")
     new_unit = unit or part.unit
     converting = catalog.converts(part, new_unit)
+    if confirm_unit_change is not None and not converting:
+        # A replayed confirmation would overwrite what changed since it was applied.
+        raise ToolError("No unit change is waiting to be confirmed; nothing changed.")
     fields: dict[str, Any] = {
         key: value
         for key, value in (
@@ -83,13 +85,11 @@ def update_part(
     }
     if name is not None:
         fields["name"] = clean_name(name)
-    for key, value in (
-        ("notes", notes),
-        ("supplier_url", supplier_url),
-        ("container", container),
-    ):
+    for key, value in (("notes", notes), ("container", container)):
         if value is not None:
             fields[key] = value.strip()
+    if supplier_url is not None:
+        fields["supplier_url"] = supplier_link(supplier_url)
     if price_per_unit is not None:
         fields["price_micros"] = price_micros(price_per_unit)
     for key, value in (("min_stock", min_stock), ("container_size", container_size)):
@@ -107,7 +107,7 @@ def update_part(
             shown = format_quantity(old, part.unit)
             fields[key] = parse_qty(shown, new_unit, key)
     if attributes is not None:
-        check_attribute_text(attributes)
+        check_attribute_text(part.category, attributes)
         visible = {d.key for d in part.category.attribute_definitions.all()}
         kept = {k: v for k, v in part.attributes.items() if k in visible}
         fields["attributes"] = kept | attributes
@@ -239,21 +239,12 @@ def save_location(
         location = location_service.create_location(name, parent)
     else:
         location = get_row(Location, location_id, "location")
-        move = parent is not None or top_level
-        if name is None and not move:
+        if parent is not None or top_level:
+            location = location_service.move_location(location, parent, name)
+        elif name is not None:
+            location = location_service.rename_location(location, name)
+        else:
             raise ToolError("Give name, parent_id or top_level.")
-        action = "location.move" if move else "location.rename"
-        with transaction.atomic(), audit_action(action) as a:
-            a.require_write()
-            summaries = []
-            if name is not None:
-                location = location_service.rename_location(location, name)
-                summaries.append(a.summary)
-            if move:
-                location = location_service.move_location(location, parent)
-                summaries.append(a.summary)
-            # Each joined call summarised only itself.
-            a.summary = "; ".join(summaries)
     return location_dicts([location])[0]
 
 

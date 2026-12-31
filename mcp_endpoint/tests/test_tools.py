@@ -970,9 +970,19 @@ def test_update_part_changes_only_what_is_sent() -> None:
     assert (part.name, part.notes, part.min_stock) == ("100 nF", "keep", 10)
     assert part.attributes == {"volts": 50}
 
-    call("update_part", part_id=part.pk, min_stock="", price_per_unit="0.05")
+    call(
+        "update_part",
+        part_id=part.pk,
+        min_stock="",
+        price_per_unit="0.05",
+        supplier_url="example.com/x",
+    )
     part.refresh_from_db()
     assert (part.name, part.min_stock, part.price_micros) == ("100 nF", None, 50_000)
+    assert part.supplier_url == "https://example.com/x"
+    long = "y" * 201
+    catalog.add_attribute(cat, "film", "Film", "choice", [long])
+    call("update_part", part_id=part.pk, attributes={"film": long})
 
     # The part form's limit, which the service does not set.
     refused = tool_error("update_part", part_id=part.pk, attributes={"case": "x" * 201})
@@ -1000,6 +1010,31 @@ def test_a_converting_unit_change_needs_the_token_from_its_preview() -> None:
     lot.refresh_from_db()
     assert (part.unit, part.min_stock, lot.quantity) == ("cm", 200_000_000, 300_000_000)
     verify_clean()
+
+
+def test_a_confirm_token_fits_only_the_part_and_amounts_it_showed() -> None:
+    part, twin = (make_part(name=n, unit="m", min_stock=2000) for n in "AB")
+    ask = {"unit": "cm", "min_stock": "300"}
+    token_ = call("update_part", part_id=part.pk, **ask)["confirm_unit_change"]
+
+    other = call("update_part", part_id=twin.pk, **ask, confirm_unit_change=token_)
+    assert other["changed"] is False
+    call("update_part", part_id=part.pk, min_stock="9")  # edited since the preview
+    stale = call("update_part", part_id=part.pk, **ask, confirm_unit_change=token_)
+    assert stale["changed"] is False
+
+
+def test_a_confirmed_unit_change_cannot_be_replayed() -> None:
+    part = make_part(unit="m", min_stock=2000)
+    ask = {"part_id": part.pk, "unit": "cm", "min_stock": "300"}
+    ask["confirm_unit_change"] = call("update_part", **ask)["confirm_unit_change"]
+    call("update_part", **ask)
+    call("update_part", part_id=part.pk, min_stock="500")
+    before = db_state()
+
+    assert "No unit change" in tool_error("update_part", **ask)
+    part.refresh_from_db()
+    assert db_state() == before and part.min_stock == 500_000_000
 
 
 def test_a_unit_change_of_kind_keeps_the_number_as_it_reads() -> None:
@@ -1053,6 +1088,11 @@ def test_save_location_renames_and_moves_as_one_event() -> None:
     assert AuditEvent.objects.count() == events + 1
     assert "Renamed Box to Tray" in last_event().summary
     assert "Moved Tray" in last_event().summary
+    # "Tray" is taken under the old parent (the top level), not under the new one.
+    other = make_location("Crate")
+    make_location("Lid")
+    moved = call("save_location", location_id=other.pk, name="Lid", parent_id=shelf.pk)
+    assert moved["full_name"] == "Shelf / Lid"
     assert (
         call("save_location", location_id=box.pk, top_level=True)["parent_id"] is None
     )
