@@ -4,6 +4,9 @@ Every function runs in its own transaction, refuses a read-only actor first, re-
 rows it changes inside the transaction and tracks them before mutating.
 """
 
+import hashlib
+import math
+from dataclasses import dataclass
 from typing import Any
 
 from django.core.exceptions import ValidationError
@@ -19,8 +22,19 @@ from inventory.models import (
     KitItem,
     MaintenanceTask,
     PartType,
+    TaskSupply,
 )
 from inventory.services.stock import HOLDING_STATUSES
+from inventory.units import (
+    MAX_QUANTITY,
+    MAX_TOTAL,
+    UNIT_LABELS,
+    base_ratio,
+    convert_price,
+    unit_options,
+)
+from projects.models import Consumption, ProjectLine
+from shopping.models import ShoppingTick
 
 
 class CatalogError(Exception):
@@ -248,6 +262,86 @@ def check_unit_unused(part: PartType) -> None:
         raise LockedField(f"{part.name!r} is a job supply, so its unit is locked.")
 
 
+@dataclass(frozen=True)
+class UnitChange:
+    """What a change to another unit of the same kind writes."""
+
+    old: str
+    new: str
+    rows: list[tuple[models.Model, dict[str, int | None]]]  # as it is, new amounts
+    part: dict[str, int | None]  # the part's new amounts and price
+
+    @property
+    def token(self) -> str:
+        """Differs as soon as any figure, now or after, does."""
+        figures = [
+            (row._meta.label, row.pk, [(f, getattr(row, f), v) for f, v in new.items()])
+            for row, new in self.rows
+        ]
+        return hashlib.sha256(
+            repr((self.old, self.new, figures, sorted(self.part.items()))).encode()
+        ).hexdigest()
+
+
+def converts(part: PartType, unit: str) -> bool:
+    """Whether changing `part` to `unit` converts its amounts."""
+    return unit != part.unit and unit in dict(unit_options(part.unit))
+
+
+def plan_unit_change(part: PartType, unit: str, **given: int | None) -> UnitChange:
+    """The conversion of every amount stored in `part`'s unit; writes nothing. `given`
+    holds a `min_stock` or `price_micros` already stated in the new unit.
+
+    Claims (reserved, consumed) round down and supply rounds up, so what is held or used
+    never exceeds what is there."""
+    ratio = base_ratio(part.unit, unit)
+
+    def up(value: int | None) -> int | None:
+        return None if value is None else math.ceil(value * ratio)
+
+    def down(value: int) -> int:
+        return math.floor(value * ratio)
+
+    rows: list[tuple[models.Model, dict[str, int | None]]] = []
+    on_hand = reserved = 0
+    for item in part.stock_items.select_related("location"):
+        new = {
+            "quantity": up(item.quantity),
+            "initial_quantity": up(item.initial_quantity),
+        }
+        on_hand += new["quantity"]
+        rows.append((item, new))
+    for line in ProjectLine.objects.filter(part_type=part).select_related("project"):
+        held, used = down(line.reserved), down(line.consumed)
+        unheld = up(line.quantity - line.reserved - line.consumed)
+        new = {
+            "quantity": max(1, held + used + unheld),
+            "reserved": held,
+            "consumed": used,
+        }
+        if line.project.status in HOLDING_STATUSES:
+            reserved += held
+        rows.append((line, new))
+    for row in (
+        *Consumption.objects.filter(line__part_type=part),
+        *TaskSupply.objects.filter(part=part).select_related("task__stock_item"),
+    ):
+        rows.append((row, {"quantity": up(row.quantity)}))
+
+    price = part.price_micros
+    if "price_micros" not in given and price is not None:
+        price = convert_price(price, part.unit, unit)
+        if part.price_micros and not price:
+            raise CatalogError(f"The price per {UNIT_LABELS[unit]} would round to 0.")
+    amounts = {"min_stock": up(part.min_stock), "price_micros": price} | given
+    amounts |= {"on_hand": on_hand, "reserved": reserved}
+    single = [v or 0 for _, new in rows for v in new.values()]
+    single += [amounts["min_stock"] or 0, amounts["price_micros"] or 0]
+    if on_hand > MAX_TOTAL or max(single) > MAX_QUANTITY:
+        raise CatalogError(f"The amounts are too large to hold in {UNIT_LABELS[unit]}.")
+    return UnitChange(part.unit, unit, rows, amounts)
+
+
 def tool_problems(
     part: PartType, *, unit: str, tracked_individually: bool
 ) -> list[str]:
@@ -309,7 +403,10 @@ def create_part_type(
 @transaction.atomic
 def update_part_type(part: PartType, **fields: Any) -> PartType:
     """Update the given fields. `attributes` replaces the visible keys only: values stored
-    under a deleted definition are kept, and sending such a key is rejected as unknown."""
+    under a deleted definition are kept, and sending such a key is rejected as unknown.
+
+    Another unit of the same kind converts every stored amount (`plan_unit_change`); a
+    `min_stock` or `price_micros` sent with it is already in the new unit."""
     with audit_action("part.update", part.name) as a:
         a.require_write()
         unknown = fields.keys() - _PART_FIELDS
@@ -317,13 +414,28 @@ def update_part_type(part: PartType, **fields: Any) -> PartType:
             raise TypeError(f"unknown part fields: {sorted(unknown)}")
         part = _fresh(part)
         a.track(part)
+        unit = fields.get("unit", part.unit)
+        converting = converts(part, unit)
         changes_lock = any(
-            f in fields and fields[f] != getattr(part, f) for f in _STOCK_LOCKED
+            f in fields and fields[f] != getattr(part, f)
+            for f in _STOCK_LOCKED
+            if not (f == "unit" and converting)
         )
         if changes_lock and part.stock_items.exists():
             raise LockedField("Unit and tracking are locked once stock exists.")
-        if "unit" in fields and fields["unit"] != part.unit:
+        if unit != part.unit and not converting:
             check_unit_unused(part)
+        if converting:
+            given = {k: fields[k] for k in ("min_stock", "price_micros") if k in fields}
+            change = plan_unit_change(part, unit, **given)
+            for row, new in change.rows:
+                a.track(row)
+                for name, value in new.items():
+                    setattr(row, name, value)
+                row.save()
+            fields |= change.part
+        if unit != part.unit:  # a tick is an amount in the old unit
+            ShoppingTick.objects.filter(part=part).delete()
         if "attributes" in fields:
             visible = {d.key for d in part.category.attribute_definitions.all()}
             hidden = {k: v for k, v in part.attributes.items() if k not in visible}

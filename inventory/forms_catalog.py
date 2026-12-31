@@ -19,10 +19,11 @@ from inventory.models import (
     PartType,
     StockItem,
 )
-from inventory.services.catalog import CatalogError
+from inventory.services.catalog import CatalogError, converts
 from inventory.services.stock import StockError
 from inventory.units import (
     UNIT_CHOICES,
+    UNIT_GROUPS,
     UNITS,
     format_quantity,
     parse_quantity,
@@ -230,13 +231,13 @@ class PartTypeForm(CatalogForm):
         category: Category,
         *args,
         part: PartType | None = None,
-        lock_unit: bool = False,
         **kwargs,
     ) -> None:
         if part is not None:
             kwargs.setdefault("initial", self._initial(part))
         super().__init__(*args, **kwargs)
         self.category = category
+        self.part = part
         self.attribute_names: list[str] = []
         for defn in category.attribute_definitions.all():
             name = ATTR_PREFIX + defn.key
@@ -244,9 +245,8 @@ class PartTypeForm(CatalogForm):
             self.attribute_names.append(name)
             if part is not None and defn.key in part.attributes:
                 self.initial.setdefault(name, part.attributes[defn.key])
-        if lock_unit:  # the service refuses a change once stock exists
-            self.fields["unit"].disabled = True
-            self.fields["tracked_individually"].disabled = True
+        if part is not None:
+            self._lock(part)
         minimum = self.fields["min_stock"]
         minimum.unit = self["unit"].value()
         minimum.current = None if part is None else part.min_stock
@@ -254,6 +254,32 @@ class PartTypeForm(CatalogForm):
         self.fields["unit"].widget.attrs |= unit_swap(
             "min_stock", "id_min_stock_unit_slot"
         )
+
+    def _lock(self, part: PartType) -> None:
+        """What the service refuses to change on a part in use."""
+        stocked = part.stock_items.exists()
+        if stocked:
+            self.fields["tracked_individually"].disabled = True
+        if not (stocked or part.project_lines.exists() or part.job_supplies.exists()):
+            return
+        unit = self.fields["unit"]
+        if not unit_options(part.unit):
+            unit.disabled = True
+            return
+        kind = next(k for k, units in UNIT_GROUPS.items() if part.unit in units)
+        unit.choices = [group for group in UNIT_CHOICES if group[0] == kind]
+        unit.help_text = f"Only {kind.lower()} units: the numbers are converted."
+
+    def converting(self) -> bool:
+        """Whether saving converts the part's amounts (call after `is_valid()`)."""
+        return self.part is not None and converts(self.part, self.cleaned_data["unit"])
+
+    def _minimum_edited(self) -> bool:
+        value = self["min_stock"].value()
+        text, typed = value if isinstance(value, tuple) else (value, None)
+        return (text or "").strip() != (
+            self.initial["min_stock"] or ""
+        ) or typed not in (None, self.part.unit)
 
     @staticmethod
     def _initial(part: PartType) -> dict:
@@ -286,7 +312,18 @@ class PartTypeForm(CatalogForm):
 
     def clean_unit(self) -> str:
         unit = self.cleaned_data["unit"]
-        self.fields["min_stock"].unit = unit  # min_stock is declared after unit
+        minimum = self.fields["min_stock"]  # declared after unit
+        if (
+            self.part is not None
+            and converts(self.part, unit)
+            and not self._minimum_edited()
+        ):
+            # Left in the old unit: the service converts the stored amount itself.
+            minimum.unit = self.part.unit
+        else:
+            minimum.unit = unit
+            if self.part is not None and unit != self.part.unit:
+                minimum.current = None  # it is an amount of the old unit
         return unit
 
     def clean(self) -> dict:
@@ -313,7 +350,7 @@ class PartTypeForm(CatalogForm):
     def service_fields(self) -> dict:
         """The cleaned values the part services take (call after `is_valid()`)."""
         data = self.cleaned_data
-        return {
+        fields = {
             "name": data["name"],
             "unit": data["unit"],
             "mark": data["mark"],
@@ -325,6 +362,13 @@ class PartTypeForm(CatalogForm):
             "price_micros": data["price_micros"],
             "notes": data["notes"],
         }
+        if self.converting():
+            # Prefilled figures are in the old unit; only edited ones are in the new.
+            if not self._minimum_edited():
+                del fields["min_stock"]
+            if fields["price_micros"] == self.part.price_micros:
+                del fields["price_micros"]
+        return fields
 
 
 class CategoryForm(CatalogForm):

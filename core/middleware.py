@@ -1,8 +1,31 @@
 from django.conf import settings
 from django.contrib.auth import middleware
 from django.contrib.auth.views import redirect_to_login
+from django.db import OperationalError, transaction
+from django.http import HttpResponse
 from django.shortcuts import redirect
+from django.utils.deprecation import MiddlewareMixin
 from django_htmx.http import HttpResponseClientRedirect
+
+
+class WriteLockMiddleware(MiddlewareMixin):
+    """Run a view that may write in one transaction, so it holds the write lock from
+    before it reads: a typed amount is parsed in the unit it is then stored in."""
+
+    def process_view(self, request, view_func, view_args, view_kwargs):
+        if request.method in ("GET", "HEAD", "OPTIONS", "TRACE"):
+            return None
+        try:
+            with transaction.atomic():
+                return view_func(request, *view_args, **view_kwargs)
+        except OperationalError as exc:
+            if not any(words in str(exc) for words in ("locked", "lock timeout")):
+                raise
+            return HttpResponse(
+                "The database is busy. Try again in a moment.",
+                status=503,
+                content_type="text/plain",
+            )
 
 
 class LoginRequiredMiddleware(middleware.LoginRequiredMiddleware):

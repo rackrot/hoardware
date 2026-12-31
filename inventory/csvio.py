@@ -833,7 +833,13 @@ def _apply_part(op: PartOp) -> None:
     changes = dict(op.fields)
     if op.set_attributes:
         changes["attributes"] = op.attributes
-    catalog.update_part_type(PartType.objects.get(pk=op.part_id), **changes)
+    part = PartType.objects.get(pk=op.part_id)
+    if "unit" in changes:  # an import never converts: what it omits keeps its number
+        changes = {
+            "min_stock": part.min_stock,
+            "price_micros": part.price_micros,
+        } | changes
+    catalog.update_part_type(part, **changes)
 
 
 def _apply_stock(op: StockOp) -> None:

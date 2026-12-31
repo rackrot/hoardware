@@ -447,22 +447,38 @@ def _broken_rules(steps: list[_Step]) -> dict[tuple, str]:
 
 def _newly_locked(steps: list[_Step]) -> list[str]:
     """A rule about the change itself, not the resulting rows (catalog's locked fields)."""
-    units = [
-        f"{step.obj.name}: it is {why}, so its unit is locked"
-        for step in steps
-        if isinstance(step.obj, PartType) and "unit" in step.values
-        for used, why in (
-            (step.obj.project_lines, "on a project BOM"),
-            (step.obj.job_supplies, "a job supply"),
-        )
-        if used.exists()
-    ]
-    return units + [
+    return [
         f"{step.obj.name}: unit and tracking are locked once stock exists"
         for step in steps
         if isinstance(step.obj, PartType)
-        and step.values.keys() & {"unit", "tracked_individually"}
+        and "tracked_individually" in step.values
         and StockItem.objects.filter(part_type_id=step.obj.pk).exists()
+    ]
+
+
+def _unit_changes() -> models.QuerySet[AuditChange]:
+    return AuditChange.objects.filter(
+        model="inventory.PartType", op=Op.UPDATE, before__has_key="unit"
+    )
+
+
+def _converted_since(event: AuditEvent, steps: list[_Step]) -> list[str]:
+    """Parts in `steps` whose unit changed after `event`: the recorded amounts, and any row
+    this would bring back, are in the old unit and no other check would notice."""
+    part_ids = {
+        str(pk)
+        for step in steps
+        if isinstance(
+            step.obj, PartType | Project | ProjectLine | StockItem | TaskSupply
+        )
+        for pk in _part_ids(step.obj)
+    }
+    changed = _unit_changes().filter(event_id__gt=event.pk, object_id__in=part_ids)
+    # A list, not a subquery: PostgreSQL will not compare an id with the audit's text.
+    ids = list(changed.values_list("object_id", flat=True))
+    return [
+        f"{part.name}: its unit changed after this event, so it cannot be undone"
+        for part in PartType.objects.filter(pk__in=ids)
     ]
 
 
@@ -478,7 +494,13 @@ def undo(event: AuditEvent) -> AuditEvent:
             event = AuditEvent.objects.get(pk=event.pk)
             if event.undone_at is not None:
                 raise AlreadyUndone(f"event {event.pk} was already undone")
+            if _unit_changes().filter(event_id=event.pk).exists():
+                raise UndoConflict(
+                    ["a unit change cannot be undone; change the unit back instead"]
+                )
             steps = _plan(event)
+            if converted := _converted_since(event, steps):
+                raise UndoConflict(converted)
             a.summary = f"Undid {event.action}: {event.summary}".strip()[:500]
             broken_before = _broken_rules(steps)
             _apply(a, steps)
