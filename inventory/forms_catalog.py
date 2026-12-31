@@ -20,11 +20,12 @@ from inventory.models import (
     StockItem,
 )
 from inventory.services.catalog import CatalogError, converts
-from inventory.services.stock import StockError
+from inventory.services.stock import MAX_CONTAINERS, StockError
 from inventory.units import (
     UNIT_CHOICES,
     UNIT_GROUPS,
     UNITS,
+    format_amount,
     format_quantity,
     parse_quantity,
     unit_choices,
@@ -175,6 +176,20 @@ class QuantityField(AmountField):
             raise ValidationError(str(exc)) from None
 
 
+def row_amount(item: StockItem, part: PartType) -> str:
+    """What a stock row holds, "10 of 24 fl oz" where it has a full amount."""
+    if item.initial_quantity is None:
+        return format_amount(item.quantity, part.unit)
+    full = format_amount(item.initial_quantity, part.unit)
+    return f"{format_quantity(item.quantity, part.unit)} of {full}"
+
+
+def container_text(item: StockItem, part: PartType, where: str) -> str:
+    """One container in a dropdown, led by the code on its label."""
+    where += f" ({item.label})" if item.label else ""
+    return f"{item.code} · {row_amount(item, part)} · {where}"
+
+
 class CatalogForm(forms.Form):
     def add_service_error(self, exc: Exception) -> None:
         """Show a refused service write as form errors; nothing was persisted."""
@@ -203,6 +218,17 @@ class PartTypeForm(CatalogForm):
     )
     tracked_individually = forms.BooleanField(
         required=False, label="Track each item individually"
+    )
+    container = forms.CharField(
+        required=False,
+        max_length=50,
+        label="Container name",
+        help_text="Such as bottle, if it is bought by the container.",
+    )
+    container_size = QuantityField(
+        required=False,
+        label="Default size",
+        help_text="What a full one holds. Each is then tracked individually.",
     )
     is_tool = forms.BooleanField(
         required=False,
@@ -247,13 +273,22 @@ class PartTypeForm(CatalogForm):
                 self.initial.setdefault(name, part.attributes[defn.key])
         if part is not None:
             self._lock(part)
-        minimum = self.fields["min_stock"]
-        minimum.unit = self["unit"].value()
-        minimum.current = None if part is None else part.min_stock
-        minimum.widget.swappable = True
+        for name in ("min_stock", "container_size"):
+            field = self.fields[name]
+            field.unit = self["unit"].value()
+            field.current = None if part is None else getattr(part, name)
+            field.widget.swappable = True
         self.fields["unit"].widget.attrs |= unit_swap(
             "min_stock", "id_min_stock_unit_slot"
         )
+        # The select can drive only one swap itself: the size follows its change.
+        swap = unit_swap("container_size", "id_container_size_unit_slot")
+        self.fields["container_size"].widget.attrs |= swap | {
+            "hx-trigger": "change from:#id_unit",
+            "hx-include": f"#id_unit, {swap['hx-include']}",
+            "oninput": "const box = document.getElementById('id_tracked_individually');"
+            " if (this.value && !box.disabled) box.checked = true",
+        }
 
     def _lock(self, part: PartType) -> None:
         """What the service refuses to change on a part in use."""
@@ -274,22 +309,28 @@ class PartTypeForm(CatalogForm):
         """Whether saving converts the part's amounts (call after `is_valid()`)."""
         return self.part is not None and converts(self.part, self.cleaned_data["unit"])
 
-    def _minimum_edited(self) -> bool:
-        value = self["min_stock"].value()
+    def _edited(self, name: str) -> bool:
+        value = self[name].value()
         text, typed = value if isinstance(value, tuple) else (value, None)
-        return (text or "").strip() != (
-            self.initial["min_stock"] or ""
-        ) or typed not in (None, self.part.unit)
+        return (text or "").strip() != (self.initial[name] or "") or typed not in (
+            None,
+            self.part.unit,
+        )
 
     @staticmethod
     def _initial(part: PartType) -> dict:
         min_stock = part.min_stock
+        size = part.container_size
         price = part.price_micros
         return {
             "name": part.name,
             "unit": part.unit,
             "mark": part.mark,
             "tracked_individually": part.tracked_individually,
+            "container": part.container,
+            "container_size": None
+            if size is None
+            else format_quantity(size, part.unit),
             "is_tool": part.is_tool,
             "min_stock": None
             if min_stock is None
@@ -312,19 +353,26 @@ class PartTypeForm(CatalogForm):
 
     def clean_unit(self) -> str:
         unit = self.cleaned_data["unit"]
-        minimum = self.fields["min_stock"]  # declared after unit
-        if (
-            self.part is not None
-            and converts(self.part, unit)
-            and not self._minimum_edited()
-        ):
-            # Left in the old unit: the service converts the stored amount itself.
-            minimum.unit = self.part.unit
-        else:
-            minimum.unit = unit
-            if self.part is not None and unit != self.part.unit:
-                minimum.current = None  # it is an amount of the old unit
+        for name in ("min_stock", "container_size"):  # both declared after unit
+            field = self.fields[name]
+            if (
+                self.part is not None
+                and converts(self.part, unit)
+                and not self._edited(name)
+            ):
+                # Left in the old unit: the service converts the stored amount itself.
+                field.unit = self.part.unit
+            else:
+                field.unit = unit
+                if self.part is not None and unit != self.part.unit:
+                    field.current = None  # it is an amount of the old unit
         return unit
+
+    def clean_container_size(self) -> int | None:
+        size = self.cleaned_data["container_size"]
+        if size == 0:
+            raise ValidationError("Enter a size above zero.")
+        return size
 
     def clean(self) -> dict:
         cleaned = super().clean()
@@ -339,6 +387,9 @@ class PartTypeForm(CatalogForm):
             self.add_service_error(exc)
         price = cleaned.get("price")
         cleaned["price_micros"] = None if price is None else int(price * MICROS)
+        sized = cleaned.get("container_size") is not None
+        if sized and not self.fields["tracked_individually"].disabled:
+            cleaned["tracked_individually"] = True
         return cleaned
 
     def attribute_fields(self) -> list[forms.BoundField]:
@@ -355,6 +406,8 @@ class PartTypeForm(CatalogForm):
             "unit": data["unit"],
             "mark": data["mark"],
             "tracked_individually": data["tracked_individually"],
+            "container": data["container"],
+            "container_size": data["container_size"],
             "is_tool": data["is_tool"],
             "attributes": data["attributes"],
             "min_stock": data["min_stock"],
@@ -364,8 +417,9 @@ class PartTypeForm(CatalogForm):
         }
         if self.converting():
             # Prefilled figures are in the old unit; only edited ones are in the new.
-            if not self._minimum_edited():
-                del fields["min_stock"]
+            for name in ("min_stock", "container_size"):
+                if not self._edited(name):
+                    del fields[name]
             if fields["price_micros"] == self.part.price_micros:
                 del fields["price_micros"]
         return fields
@@ -416,12 +470,22 @@ class AttributeForm(CatalogForm):
 
 class ReceiveForm(CatalogForm):
     location = LocationChoiceField(queryset=Location.objects.all())
+    count = forms.IntegerField(min_value=1, max_value=MAX_CONTAINERS, initial=1)
+    size = QuantityField(label="Size of each")
     quantity = QuantityField()
     label = forms.CharField(required=False, max_length=200, help_text="Serial or note")
     initial_quantity = QuantityField(required=False, label="Full amount (new spool)")
 
     def __init__(self, part: PartType, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
+        if part.container_size is not None:
+            del self.fields["quantity"], self.fields["initial_quantity"]
+            self.fields["count"].label = f"How many {part.container_word(2)}"
+            size = self.fields["size"]
+            size.unit, size.current = part.unit, part.container_size
+            size.initial = format_quantity(part.container_size, part.unit)
+            return
+        del self.fields["count"], self.fields["size"]
         self.fields["quantity"].unit = part.unit
         if part.tracked_individually and not part.is_tool:
             self.fields["initial_quantity"].unit = part.unit
@@ -449,6 +513,11 @@ class _ItemForm(CatalogForm):
             (names.get(item.pk) or unit_names([item], paths)[item.pk])
             + f": {format_quantity(item.quantity, part.unit)}"
         )
+        if part.container_size is not None:
+            self.fields["item"].label = part.container_word(1).capitalize()
+            self.fields["item"].label_from_instance = lambda item: container_text(
+                item, part, paths.get(item.location_id, item.location.name)
+            )
 
     def clean_item(self) -> StockItem:
         item = self.cleaned_data["item"]  # declared first, so before the amount

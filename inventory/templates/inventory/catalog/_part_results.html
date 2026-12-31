@@ -21,7 +21,7 @@
         <th role="rowheader" scope="row"><a href="{% url 'inventory:part_detail' row.part.pk %}" data-testid="part-link" class="hw-rowlink">{{ row.part.name|nbsp_units }}</a></th>
         <td class="hw-muted">{{ row.part.category.name }}</td>
         <td data-label="Location" data-testid="part-location"{% if not row.place %} class="hw-cell-empty"{% endif %}>{{ row.place }}</td>
-        <td class="hw-num" data-label="On hand" data-testid="part-on-hand"><span class="hw-qty">{{ row.on_hand }}</span></td>
+        <td class="hw-num" data-label="On hand" data-testid="part-on-hand">{% if row.containers %}<span><span class="hw-qty">{{ row.on_hand }}</span> <span class="hw-muted hw-small" data-testid="part-containers">{{ row.containers }}</span></span>{% else %}<span class="hw-qty">{{ row.on_hand }}</span>{% endif %}</td>
         <td class="hw-num" data-label="Available" data-testid="part-available"><span class="hw-qty">{{ row.available }}</span></td>
         <td{% if not row.low %} class="hw-cell-empty"{% endif %}>{% if row.low %}{% include "inventory/catalog/_low_stock.html" %}{% endif %}</td>
       </tr>

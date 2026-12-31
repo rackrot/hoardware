@@ -130,6 +130,9 @@ class PartType(TimeStampedModel):
     is_tool = models.BooleanField(default=False)  # kept, not used up
     attributes = models.JSONField(default=dict, blank=True)
     min_stock = models.BigIntegerField(null=True, blank=True)
+    container = models.CharField(max_length=50, blank=True)  # its name, e.g. "bottle"
+    # What a full one holds, in base units. Set: each container is one tracked stock row.
+    container_size = models.BigIntegerField(null=True, blank=True)
     notes = models.TextField(blank=True)
     supplier_url = models.URLField(  # noqa: DJ001 (plan: null means no URL)
         max_length=500,
@@ -174,6 +177,11 @@ class PartType(TimeStampedModel):
                 name="parttype_min_stock_null_or_between_0_and_max",
             ),
             models.CheckConstraint(
+                condition=Q(container_size__isnull=True)
+                | Q(container_size__gte=1, container_size__lte=MAX_QUANTITY),
+                name="parttype_container_size_null_or_between_1_and_max",
+            ),
+            models.CheckConstraint(
                 condition=Q(price_micros__isnull=True)
                 | Q(price_micros__gte=0, price_micros__lte=MAX_QUANTITY),
                 name="parttype_price_micros_null_or_between_0_and_max",
@@ -186,6 +194,13 @@ class PartType(TimeStampedModel):
     @property
     def unit_label(self) -> str:
         return UNIT_LABELS[self.unit]
+
+    def container_word(self, count: int) -> str:
+        """What the part's containers are called, for `count` of them."""
+        name = self.container or "container"
+        if count == 1:
+            return name
+        return name + ("es" if name.endswith(("s", "x", "ch", "sh")) else "s")
 
     @property
     def icon(self) -> str:

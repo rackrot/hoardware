@@ -46,10 +46,11 @@
 </section>
 {% endif %}
 
-{% if attributes or part.supplier_url or part.notes %}
+{% if attributes or part.supplier_url or part.notes or container %}
 <section class="hw-panel" aria-labelledby="details-heading">
   <div class="hw-panel-head"><h2 class="hw-holder" id="details-heading">Details</h2></div>
   <dl class="hw-facts hw-panel-body" data-testid="part-attributes">
+    {% if container %}<dt>Container</dt><dd>{{ container|capfirst }} of {{ container_full|nbsp_units }}</dd>{% endif %}
     {% for label, value in attributes %}
     <dt>{{ label }}</dt>
     <dd>{{ value }}</dd>

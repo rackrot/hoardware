@@ -201,6 +201,73 @@ def test_csv_round_trip_keeps_every_unit(db):
     call_command("verify_stock")
 
 
+def test_csv_round_trip_keeps_a_partly_used_bottle(db):
+    """An export must not refill a bottle, nor give a full amount to one without."""
+    category = catalog.create_category("Supplies")
+    oil = catalog.create_part_type(
+        category,
+        "Oil",
+        "fl_oz",
+        {},
+        tracked_individually=True,
+        container="bottle",
+        container_size=24_000_000,
+    )
+    shelf = locations.ensure_path(["Shop"])
+    stock.receive(oil, shelf, 10_000_000)
+    stock.receive(oil, shelf, 24_000_000)
+    stock.receive(oil, shelf, 30_000_000, use_container_size=False)
+
+    def bottles():
+        part = PartType.objects.get(name="Oil")
+        rows = StockItem.objects.values_list("quantity", "initial_quantity")
+        return part.container, part.container_size, sorted(rows, key=str)
+
+    before = bottles()
+    parts_csv = exported(csvio.export_parts())
+    stock_csv = exported(csvio.export_stock())
+    for data, kind in ((parts_csv, "parts"), (stock_csv, "stock")):
+        plan = csvio.plan_import(data, kind)
+        assert plan.ok and plan.changes == 0, plan.errors
+
+    wipe()
+    run("parts", parts_csv)
+    run("stock", stock_csv)
+
+    assert bottles() == before
+
+
+def test_a_file_without_full_amount_receives_full_size_containers(db):
+    """Older files get the part's size, and the preview refuses more than it holds."""
+    category = catalog.create_category("Supplies")
+    catalog.create_part_type(
+        category, "Oil", "ml", {}, tracked_individually=True, container_size=500_000_000
+    )
+
+    def old(quantity):
+        row = ["Supplies", "Oil", "Shop", quantity, "", ""]
+        return to_bytes([csvio.STOCK_COLUMNS[:6], row])
+
+    assert csvio.plan_import(old("501"), "stock").errors
+    run("stock", old("200"))
+    assert StockItem.objects.get().initial_quantity == 500_000_000
+
+
+def test_a_new_row_cannot_hold_more_than_its_full_amount(db):
+    category = catalog.create_category("Supplies")
+    catalog.create_part_type(
+        category, "Oil", "ml", {}, tracked_individually=True, container_size=500_000_000
+    )
+    row = ["Supplies", "Oil", "Shop", "25", "", "", "", "24"]
+    data = to_bytes([csvio.STOCK_COLUMNS, row])
+
+    plan = csvio.plan_import(data, "stock")
+    assert plan.errors
+    with pytest.raises(csvio.ImportConflict):
+        csvio.apply_import(data, "stock", expected_sha256=plan.sha256)
+    assert not StockItem.objects.exists()
+
+
 def test_known_code_sets_quantity_and_unknown_code_adds(shop):
     item = StockItem.objects.get(part_type=shop["bolt"])
     rows = parsed(csvio.export_stock())
@@ -771,7 +838,7 @@ def test_stock_import_summary_describes_the_whole_file() -> None:
 def test_stock_file_amounts_in_another_unit_are_converted(shop):
     wire = shop["wire"]  # 12.5 m at Shop > Shelf 1
     item = wire.stock_items.get()
-    header = list(csvio.STOCK_COLUMNS)
+    header = list(csvio.STOCK_COLUMNS[:7])
 
     def line(quantity, unit):
         row = ["Fasteners", "Wire", "Shop > Shelf 1", quantity, "", item.code, unit]

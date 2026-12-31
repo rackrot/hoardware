@@ -5,6 +5,7 @@ as thousandths, fluid ounces as millionths), so SUM() and the CHECK constraints 
 exact on SQLite. Floats never enter this module.
 """
 
+import math
 import re
 from decimal import Decimal, InvalidOperation
 from fractions import Fraction
@@ -138,11 +139,13 @@ def _convert(number: Decimal, typed: str, unit: str, current: int | None) -> int
     if number.adjusted() > -_MAX_DIGITS:
         amount = Fraction(number.copy_abs())
         ratio = Fraction(UNITS[typed].factor) / Fraction(UNITS[unit].factor)
-        base = _half_up(amount * ratio * SCALE[unit])
+        exact = amount * ratio * SCALE[unit]
+        base = _half_up(exact)
         if current:
-            # The stored amount as it reads in the typed unit means exactly that amount.
+            # The stored amount as it reads in the typed unit means exactly that amount,
+            # and so does one a unit change rounded up to it.
             shown = _half_up(Fraction(current, SCALE[unit]) / ratio * SCALE[typed])
-            if amount == Fraction(shown, SCALE[typed]):
+            if amount == Fraction(shown, SCALE[typed]) or math.ceil(exact) == current:
                 base = current
     if not base:
         raise ValueError(f"too small: rounds to 0 {UNIT_LABELS[unit]}")

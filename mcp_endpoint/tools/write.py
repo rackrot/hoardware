@@ -298,6 +298,8 @@ def add_part(
     location_id: Id | None = None,
     is_tool: bool = False,
     tracked_individually: bool = False,
+    container: Annotated[str, Field(max_length=50)] = "",
+    container_size: Quantity | None = None,
 ) -> dict:
     """Create a new part type, optionally with its first stock. Writes data.
 
@@ -315,6 +317,11 @@ def add_part(
 
     `is_tool` marks something kept, not used up (unit must be count). `tracked_individually`
     gives each physical item its own stock row (a tool row then holds 1).
+
+    For bottles and the like, `container_size` is what a full one holds in `unit` and
+    `container` its name ("bottle"); it needs `tracked_individually`, and each container
+    is then one stock row. `initial_quantity` is then one container, at most
+    `container_size`; receive several with adjust_stock's `containers`.
     """
     name = clean_name(name)
     cat = Category.objects.filter(name__iexact=category.strip()).first()
@@ -323,6 +330,11 @@ def add_part(
     if (initial_quantity is None) != (location_id is None):
         raise ToolError("initial_quantity and location_id must be given together.")
     minimum = None if min_stock is None else parse_qty(min_stock, unit, "min_stock")
+    size = None
+    if container_size is not None:
+        size = parse_qty(container_size, unit, "container_size")
+        if size == 0:
+            raise ToolError("container_size must be greater than zero.")
     location = amount = None
     if location_id is not None:
         location = get_row(Location, location_id, "location")
@@ -340,6 +352,8 @@ def add_part(
             min_stock=minimum,
             is_tool=is_tool,
             tracked_individually=tracked_individually,
+            container=container.strip(),
+            container_size=size,
         )
         if location is not None:
             stock.receive(part, location, amount)
@@ -384,11 +398,14 @@ def adjust_stock(
     location_id: Id | None = None,
     stock_item_id: Id | None = None,
     reason: Reason = "",
+    containers: Annotated[int, Field(strict=True, ge=1, le=stock.MAX_CONTAINERS)]
+    | None = None,
 ) -> dict:
     """Change on-hand stock of a part: receive, remove or recount. Writes data.
 
-    Give exactly one of `delta` (signed amount: "5" receives, "-2" removes) or `set_to`
-    (recount the row to this total). Quantities are decimal text in the part's unit, or
+    Give exactly one of `delta` (signed amount: "5" receives, "-2" removes), `set_to`
+    (recount the row to this total) or `containers` (receive that many full containers
+    of a part with a container size into `location_id`). Quantities are decimal text in the part's unit, or
     with another unit of the same kind ("6 in"), which is converted.
     Say where with `location_id` (the lot there; created when receiving) or
     `stock_item_id` (one row, needed for tracked items such as spools); either may be
@@ -398,11 +415,20 @@ def adjust_stock(
     reserve_for_project instead to hold stock without changing on-hand.
     """
     part = get_row(PartType, part_id, "part")
-    if (delta is None) == (set_to is None):
-        raise ToolError("Give exactly one of delta or set_to.")
+    if sum(v is not None for v in (delta, set_to, containers)) != 1:
+        raise ToolError("Give exactly one of delta, set_to or containers.")
     location = (
         None if location_id is None else get_row(Location, location_id, "location")
     )
+    if containers is not None:
+        if location is None or stock_item_id is not None:
+            raise ToolError("containers needs location_id and no stock_item_id.")
+        with transaction.atomic(), audit_action("stock.receive") as a:
+            a.require_write()
+            stock.receive_containers(part, location, containers)
+            if reason:
+                a.summary = f"{a.summary}: {reason}"
+        return _part_result(part.pk)
     item = _stock_target(part, location, stock_item_id)
     current = None if item is None else item.quantity
     amount = (

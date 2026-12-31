@@ -529,6 +529,18 @@ def test_adjust_stock_tracked_part_uses_instances() -> None:
     assert spool.quantity == 0
 
 
+def test_adjust_stock_containers_receives_that_many_as_one_event() -> None:
+    part = make_part(tracked_individually=True, unit="ml", container_size=500_000_000)
+    events = AuditEvent.objects.count()
+
+    result = call(
+        "adjust_stock", part_id=part.pk, containers=2, location_id=make_location().pk
+    )
+
+    assert [row["quantity"]["amount"] for row in result["stock"]] == ["500", "500"]
+    assert AuditEvent.objects.count() == events + 1
+
+
 def test_adjust_stock_refuses_ambiguous_or_missing_targets() -> None:
     part = make_part()
     first, second = make_location(), make_location()

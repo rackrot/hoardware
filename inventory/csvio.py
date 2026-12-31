@@ -64,6 +64,8 @@ PARTS_COLUMNS = (
     "min_stock",
     "supplier_url",
     "price",
+    "container",
+    "container_size",
     "notes",
 )
 STOCK_COLUMNS = (
@@ -74,6 +76,7 @@ STOCK_COLUMNS = (
     "label",
     "code",
     "unit",  # what the amounts are written in; blank means the part's unit
+    "full_amount",  # a tracked row's amount when full; blank means none
 )
 REQUIRED = {
     "parts": ("category", "name", "unit"),
@@ -131,6 +134,9 @@ class StockOp:
     item_id: int | None  # a known code: set this row to `quantity`
     location: list[str]
     label: str
+    # A new row's full amount; None with `default_full` takes the part's container size.
+    full_amount: int | None = None
+    default_full: bool = True
 
 
 @dataclass
@@ -240,6 +246,10 @@ def export_parts() -> Iterator[list[str]]:
             else format_quantity(part.min_stock, part.unit),
             _escape(part.supplier_url or ""),
             "" if part.price_micros is None else format_price(part.price_micros),
+            _escape(part.container),
+            ""
+            if part.container_size is None
+            else format_quantity(part.container_size, part.unit),
             _escape(part.notes),
             *(_attribute_cell(defs.get(k), part.attributes.get(k)) for k in keys),
         ]
@@ -275,6 +285,9 @@ def export_stock() -> Iterator[list[str]]:
             _escape(item.label),
             item.code,
             part.unit,
+            ""
+            if item.initial_quantity is None
+            else format_quantity(item.initial_quantity, part.unit),
         ]
 
 
@@ -462,6 +475,12 @@ def _flag(text: str) -> bool:
     raise ValueError("must be true or false")
 
 
+def _container_size(text: str, unit: str, current: int | None) -> int:
+    if not (size := parse_quantity(text, unit, current=current)):
+        raise ValueError("must be greater than zero")
+    return size
+
+
 def _mark(text: str) -> str:
     if (mark := text.lower()) and mark not in PartType.Mark.values:
         raise ValueError(f"must be one of {', '.join(PartType.Mark.values)}")
@@ -500,6 +519,7 @@ def _plan_part(
     part = db.find_part(category_name, name)
     # The stored minimum a converted amount may be restating.
     minimum = part.min_stock if part is not None and part.unit == unit else None
+    size = part.container_size if part is not None and part.unit == unit else None
     stated: dict[str, object] = {"unit": unit}
     for column, parse in (
         ("tracked_individually", _flag),
@@ -507,6 +527,11 @@ def _plan_part(
         (
             "min_stock",
             lambda t: parse_quantity(t, unit, current=minimum) if t else None,
+        ),
+        ("container", str),
+        (
+            "container_size",
+            lambda t: _container_size(t, unit, size) if t else None,
         ),
         ("supplier_url", lambda t: t or None),
         ("price", lambda t: parse_price(t) if t else None),
@@ -521,11 +546,11 @@ def _plan_part(
             stated[field_name] = parse(text)
         except ValueError as exc:
             problems.append(f"{column}: {exc}")
-    if row.get("supplier_url") and (
-        message := _field_error(PartType, "supplier_url", row.get("supplier_url"))
-    ):
-        problems.append(message)
-
+    for column in ("supplier_url", "container"):
+        if row.get(column) and (
+            message := _field_error(PartType, column, row.get(column))
+        ):
+            problems.append(message)
     category = db.categories.get(_ci(category_name))
     defs = {d.key: d for d in category.attribute_definitions.all()} if category else {}
     cells = row.attributes()
@@ -568,23 +593,31 @@ def _plan_part(
                 catalog.check_unit_unused(part)
             except catalog.CatalogError as exc:
                 raise ValueError(str(exc)) from None
-    if stated.get("is_tool", part is not None and part.is_tool):
-        tracked = stated.get(
-            "tracked_individually", part is not None and part.tracked_individually
-        )
-        try:  # the service's rules, so the preview refuses what the import would
+    is_tool = stated.get("is_tool", part is not None and part.is_tool)
+    tracked = stated.get(
+        "tracked_individually", part is not None and part.tracked_individually
+    )
+    try:  # the service's rules, so the preview refuses what the import would
+        if is_tool:
             catalog.check_tool(
                 part or PartType(), unit=unit, tracked_individually=tracked
             )
-        except catalog.CatalogError as exc:
-            raise ValueError(str(exc)) from None
-    elif part is not None:
-        try:
+        elif part is not None:
             catalog.check_no_jobs(part)
             catalog.check_nothing_out(part)
             catalog.check_no_kit(part)
-        except catalog.CatalogError as exc:
-            raise ValueError(str(exc)) from None
+        catalog.check_container(
+            PartType(
+                pk=part.pk if part else None,
+                is_tool=is_tool,
+                tracked_individually=tracked,
+                container_size=stated.get(
+                    "container_size", part.container_size if part else None
+                ),
+            )
+        )
+    except catalog.CatalogError as exc:
+        raise ValueError(str(exc)) from None
     if part is not None:
         set_attributes = bool(new_keys) or cleaned != _visible_attributes(part, defs)
         if not changes and not set_attributes:
@@ -674,22 +707,31 @@ def _plan_stock(
     problems: list[str] = []
     code = row.get("code") or ""
     item = state.items.get(code)
+    full_text = row.get("full_amount")  # None: no column; "": no full amount
     typed = None
-    # A unit written after the number wins, so the column is then not read at all.
-    if (text := row.get("unit")) and not split_suffix(row.get("quantity"))[1]:
+    # A unit written after a number wins, so the column is read only if one has none.
+    if (text := row.get("unit")) and any(
+        t and not split_suffix(t)[1] for t in (row.get("quantity"), full_text)
+    ):
         typed = UNIT_ALIASES.get(text.lower())
         if typed is None:
             problems.append(f"unit must be one of {', '.join(UNITS)}")
-    try:
-        quantity = parse_quantity(
-            row.get("quantity"),
-            part.unit,
-            typed_unit=typed,
-            current=item.quantity if item else None,
-        )
-    except ValueError as exc:
-        quantity = 0
-        problems.append(f"quantity: {exc}")
+    amounts: dict[str, int] = {}
+    for column, current in (
+        ("quantity", item.quantity if item else None),
+        ("full_amount", item.initial_quantity if item else None),
+    ):
+        if not row.get(column):
+            continue
+        try:
+            amounts[column] = parse_quantity(
+                row.get(column), part.unit, typed_unit=typed, current=current
+            )
+        except ValueError as exc:
+            problems.append(f"{column}: {exc}")
+    quantity, full = amounts.get("quantity", 0), amounts.get("full_amount")
+    if full_text and not part.tracked_individually:
+        problems.append("full_amount only applies to tracked parts")
     try:
         path = _split_path(row.get("location_path"))
     except ValueError as exc:
@@ -722,9 +764,25 @@ def _plan_stock(
                 )
             state.lots.add(lot)
         state.check_depth(path)
+        size = part.container_size
+        holds = size if full_text is None else full
+        if size is not None and holds is not None and quantity > holds:
+            raise ValueError(
+                f"{format_amount(quantity, part.unit)} is more than a full one holds "
+                f"({format_amount(holds, part.unit)})"
+            )
         state.on_hand[part.pk] += quantity
         plan.ops.append(
-            StockOp(line, part.pk, quantity, None, path, row.get("label") or "")
+            StockOp(
+                line,
+                part.pk,
+                quantity,
+                None,
+                path,
+                row.get("label") or "",
+                full,
+                full_text is None,
+            )
         )
         note = " (code not found: a new code is assigned)" if code else ""
         return "create", f"Add {format_amount(quantity, part.unit)}{note}"
@@ -732,15 +790,18 @@ def _plan_stock(
         raise ValueError(f"code {code} belongs to a different part")
     if [_ci(n) for n in state.names_of(item.location)] != [_ci(n) for n in path]:
         raise ValueError(f"code {code} is stored in a different location")
+    if full is not None and full != item.initial_quantity:
+        raise ValueError(f"code {code}: full_amount differs from the stored one")
     if item.quantity == quantity:
         return "unchanged", f"{format_quantity(quantity, part.unit)} already recorded"
     if part.is_tool and part.tracked_individually and quantity > 1:
         raise ValueError("each individually tracked tool is its own row of 1")
-    if quantity < item.quantity:
-        try:
+    try:
+        stock.check_not_overfull(part, item, quantity)
+        if quantity < item.quantity:
             stock.check_not_out(item, quantity)
-        except stock.StockError as exc:
-            raise ValueError(str(exc)) from None
+    except stock.StockError as exc:
+        raise ValueError(str(exc)) from None
     remaining = state.on_hand[part.pk] - item.quantity + quantity
     if quantity < item.quantity and remaining < part.reserved:
         raise ValueError(
@@ -824,6 +885,8 @@ def _apply_part(op: PartOp) -> None:
             tracked_individually=op.fields.get("tracked_individually", False),
             is_tool=op.fields.get("is_tool", False),
             min_stock=op.fields.get("min_stock"),
+            container=op.fields.get("container", ""),
+            container_size=op.fields.get("container_size"),
             supplier_url=op.fields.get("supplier_url"),
             price_micros=op.fields.get("price_micros"),
             notes=op.fields.get("notes", ""),
@@ -837,6 +900,7 @@ def _apply_part(op: PartOp) -> None:
     if "unit" in changes:  # an import never converts: what it omits keeps its number
         changes = {
             "min_stock": part.min_stock,
+            "container_size": part.container_size,
             "price_micros": part.price_micros,
         } | changes
     catalog.update_part_type(part, **changes)
@@ -849,7 +913,12 @@ def _apply_stock(op: StockOp) -> None:
         return
     location = locations.ensure_path(op.location)
     stock.receive(
-        PartType.objects.get(pk=op.part_id), location, op.quantity, label=op.label
+        PartType.objects.get(pk=op.part_id),
+        location,
+        op.quantity,
+        label=op.label,
+        initial_quantity=op.full_amount,
+        use_container_size=op.default_full,
     )
 
 
