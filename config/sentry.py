@@ -28,6 +28,8 @@ def init_sentry(
             "cookies": {"mode": "off"},
             "http_headers": {"request": {"mode": "off"}},
             "http_bodies": [],
+            # Query strings of fetched photo URLs can carry access keys.
+            "url_query_params": {"mode": "off"},
             # Frame locals hold passwords, bearer and session tokens and tool arguments; the MCP
             # integration would record every tool's arguments and results in its spans.
             "stack_frame_variables": False,
