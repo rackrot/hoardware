@@ -185,9 +185,10 @@ def receive(
         _check_tool_row(part, quantity)
         if part.tracked_individually:
             size = part.container_size
-            if initial_quantity is None and use_container_size and size is not None:
-                _check_full(part, quantity, size)
+            if initial_quantity is None and use_container_size:
                 initial_quantity = size
+            if size is not None and initial_quantity is not None:
+                _check_full(part, quantity, initial_quantity)
             item = StockItem.objects.create(
                 part_type=part,
                 location_id=location.pk,

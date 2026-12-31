@@ -608,6 +608,7 @@ def _plan_part(
             catalog.check_no_kit(part)
         catalog.check_container(
             PartType(
+                pk=part.pk if part else None,
                 is_tool=is_tool,
                 tracked_individually=tracked,
                 container_size=stated.get(

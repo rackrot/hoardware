@@ -1107,7 +1107,10 @@ def test_an_emptied_bottle_gives_way_to_the_next(client_logged_in: Client) -> No
     ]
     assert response.context["container_count"] == 1
     recount = response.context["set_form"]["item"]
-    assert [str(choice.data["value"]) for choice in recount] == [str(second.pk)]
+    # The emptied one stays correctable, but the form opens on the next.
+    assert [
+        str(choice.data["value"]) for choice in recount if choice.data["selected"]
+    ] == [str(second.pk)]
 
 
 @pytest.mark.django_db

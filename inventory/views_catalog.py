@@ -234,11 +234,8 @@ def _stock_context(
             field.initial = selected.pk if selected else None
             # Display only: a row the form already holds stays listed even if emptied.
             held = str(bound[key]["item"].value())
-            listed = [
-                (item.pk, texts[item.pk])
-                for item in rows
-                if item.quantity or item == selected or str(item.pk) == held
-            ]
+            # Emptied ones too: a wrong count of 0 has to be correctable.
+            listed = [(item.pk, texts[item.pk]) for item in rows]
             # Holding a row that is gone: blank, or the browser takes the first one.
             if held not in {str(pk) for pk, _ in listed}:
                 listed.insert(0, ("", field.empty_label))
@@ -393,7 +390,7 @@ def part_create(request: HttpRequest) -> HttpResponse:
 
 
 def _unit_change_rows(
-    part: PartType, change: catalog.UnitChange
+    part: PartType, change: catalog.UnitChange, container: str
 ) -> list[tuple[str, str, str]]:
     """`(what, now, after)` for every figure a unit change rewrites."""
 
@@ -420,8 +417,8 @@ def _unit_change_rows(
         ]
     if part.min_stock is not None or after["min_stock"] is not None:
         rows.append(row("Minimum stock", part.min_stock, after["min_stock"]))
-    if part.container_size is not None:
-        what = f"Full {part.container_word(1)}"
+    if part.container_size is not None or after["container_size"] is not None:
+        what = f"Full {PartType(container=container).container_word(1)}"
         rows.append(row(what, part.container_size, after["container_size"]))
     for old, new in change.rows:
         match old:
@@ -490,7 +487,7 @@ def part_edit(request: HttpRequest, pk: int) -> HttpResponse:
                         "old": UNIT_LABELS[change.old],
                         "new": UNIT_LABELS[change.new],
                         "decimals": len(str(SCALE[change.new])) - 1,
-                        "rows": _unit_change_rows(part, change),
+                        "rows": _unit_change_rows(part, change, fields["container"]),
                         "posted": [
                             (name, values)
                             for name, values in request.POST.lists()

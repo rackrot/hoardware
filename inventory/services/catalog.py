@@ -11,7 +11,7 @@ from typing import Any
 
 from django.core.exceptions import ValidationError
 from django.db import models, transaction
-from django.db.models import Q
+from django.db.models import F, Q
 
 from audit.recorder import audit_action
 from inventory import attributes as attribute_rules
@@ -379,6 +379,9 @@ def container_problems(part: PartType) -> list[str]:
         problems.append("A part with a container size is tracked individually.")
     if part.is_tool:
         problems.append("A tool has no container size.")
+    over = Q(quantity__gt=F("initial_quantity"))
+    if part.pk and part.stock_items.filter(over).exists():
+        problems.append("A row holds more than a full one.")
     return problems
 
 
