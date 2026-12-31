@@ -2,6 +2,7 @@
 and a real database. Tools run in a worker thread, so these use a transactional test DB."""
 
 import asyncio
+import hashlib
 import io
 import json
 import logging
@@ -800,6 +801,7 @@ def write_calls() -> dict[str, dict]:
     saw = make_part(name="Saw", is_tool=True)
     lent = tools.take_out(stock.receive(saw, place, 1), holder="Alex")
     first, second = make_photo(part), make_photo(part)
+    new_parts = "category,name,unit\nCat,Imported,count\n"
     return {
         "add_photo_from_url": {"part_id": part.pk, "url": PHOTO_URL},
         "photo_upload_link": {"part_id": part.pk},
@@ -809,6 +811,11 @@ def write_calls() -> dict[str, dict]:
             "make_primary": True,
         },
         "reorder_photos": {"part_id": part.pk, "photo_ids": [second.pk, first.pk]},
+        "import_csv": {
+            "kind": "parts",
+            "csv_text": new_parts,
+            "expected_sha256": hashlib.sha256(new_parts.encode()).hexdigest(),
+        },
         "complete_job": {"job_id": job.pk},
         "save_job": {"name": "Tighten", "supplies": [], "part_id": wrench.pk},
         "take_out": {"part_id": wrench.pk, "holder": "Sam"},
@@ -872,6 +879,7 @@ def test_every_write_tool_has_a_guard_case() -> None:
         "update_project",
         "set_project_lines",
         "set_shopping_tick",
+        "import_csv",
     }
 
 
@@ -915,7 +923,7 @@ def test_every_write_tool_records_token_and_user(name, user, token, web) -> None
     assert AuditEvent.objects.count() == before + 1
     event = last_event()
     assert (event.source, event.user_id, event.username) == (
-        "mcp",
+        "import" if name == "import_csv" else "mcp",  # as the web importer records it
         user.pk,
         user.username,
     )
@@ -1009,6 +1017,39 @@ def test_a_caption_and_primary_change_can_be_undone() -> None:
     assert (first.is_primary, second.is_primary, second.caption) == (True, False, "")
 
 
+def test_import_csv_without_a_hash_previews_and_writes_nothing() -> None:
+    text = "category,name,unit\nBolts,M3,count\nBolts,M4,nonsense\n"
+    before = db_state(), AuditEvent.objects.count()
+
+    result = call("import_csv", kind="parts", csv_text=text)
+
+    assert result["applied"] is False
+    assert result["sha256"] == hashlib.sha256(text.encode()).hexdigest()
+    assert (result["counts"]["create"], result["counts"]["error"]) == (1, 1)
+    assert [r["line"] for r in result["rows"]] == [2]
+    assert [r["line"] for r in result["errors"]] == [3]
+    assert (db_state(), AuditEvent.objects.count()) == before
+
+
+def test_import_csv_applies_only_the_previewed_text() -> None:
+    text = "category,name,unit\nBolts,M3,count\n"
+    sha256 = call("import_csv", kind="parts", csv_text=text)["sha256"]
+    changed = text + "Bolts,M4,count\n"
+
+    message = tool_error(
+        "import_csv", kind="parts", csv_text=changed, expected_sha256=sha256
+    )
+
+    assert "changed after the preview" in message
+    assert not PartType.objects.exists() and not AuditEvent.objects.exists()
+
+    result = call("import_csv", kind="parts", csv_text=text, expected_sha256=sha256)
+
+    assert result["applied"] is True
+    assert list(PartType.objects.values_list("name", flat=True)) == ["M3"]
+    assert last_event().action == "import"
+
+
 def test_there_is_no_undo_and_no_tool_takes_file_data() -> None:
     names = {t.name for t in tool_infos()}
     assert not [n for n in names if "undo" in n]
@@ -1085,7 +1126,7 @@ def test_registry_imports_first_in_a_fresh_process() -> None:
         check=False,
     )
     assert done.returncode == 0, done.stderr
-    assert done.stdout.strip() == "40"
+    assert done.stdout.strip() == "41"
 
 
 def test_update_part_changes_only_what_is_sent() -> None:

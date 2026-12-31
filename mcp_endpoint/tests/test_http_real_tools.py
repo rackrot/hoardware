@@ -65,7 +65,7 @@ def test_valid_token_lists_all_tools_and_runs_a_read_end_to_end(http, raw) -> No
     stock.receive(part, make_location(), 40)
 
     listed = rpc(http, "tools/list", bearer=raw).json()["result"]["tools"]
-    assert len(listed) == 40
+    assert len(listed) == 41
     result = call(http, "search_parts", raw, query="screw")
 
     assert result["isError"] is False
@@ -93,6 +93,16 @@ def test_write_end_to_end_is_attributed_to_the_token_and_keeps_stock_clean(
     assert event.token_name == "claude"  # noqa: S105
     assert PartType.objects.get(pk=part.pk).on_hand == 12
     verify_clean()
+
+
+def test_a_csv_near_the_web_size_limit_fits_in_one_request(http, raw) -> None:
+    blank_lines = "\n" * 2_300_000  # over 4 MiB once JSON-escaped, under 5 MiB as CSV
+    csv_text = "category,name,unit\nBolts,M3,count\n" + blank_lines
+
+    result = call(http, "import_csv", raw, kind="parts", csv_text=csv_text)
+
+    assert result["isError"] is False
+    assert json.loads(text(result))["counts"]["create"] == 1
 
 
 def test_read_only_token_reads_but_cannot_write(http, user) -> None:
