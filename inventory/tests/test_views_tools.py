@@ -180,7 +180,7 @@ def test_a_job_supplys_unit_is_locked_also_for_undo(user):
 
     with pytest.raises(catalog.LockedField):
         catalog.update_part_type(part, unit="m")
-    with pytest.raises(UndoConflict, match="unit is locked"):
+    with pytest.raises(UndoConflict, match="unit change cannot be undone"):
         undo(changed)
 
 

@@ -3,6 +3,7 @@ import io
 import pytest
 from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import connection
 from django.test import Client
 from django.urls import reverse
 
@@ -190,6 +191,26 @@ def stored_count():
         len(default_storage.listdir(f"photos/{s}")[1])
         for s in default_storage.listdir("photos")[0]
     )
+
+
+@pytest.mark.django_db(transaction=True)
+def test_upload_processes_the_image_outside_any_transaction(
+    client_logged_in, part, monkeypatch
+):
+    """Else a later failure rolls the row back past the file cleanup, and processing
+    holds the write lock."""
+    inside = []
+    process = service.process
+
+    def spy(data):
+        inside.append(connection.in_atomic_block)
+        return process(data)
+
+    monkeypatch.setattr(service, "process", spy)
+
+    client_logged_in.post(f"/photos/part/{part.pk}/upload/", {"image": png()})
+
+    assert inside == [False]
 
 
 @pytest.mark.parametrize("name", ["x.png", "x.svg"])

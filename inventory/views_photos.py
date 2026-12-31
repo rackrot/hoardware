@@ -11,7 +11,7 @@ from django.core.exceptions import ObjectDoesNotExist, PermissionDenied
 from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import InMemoryUploadedFile
 from django.core.files.uploadhandler import FileUploadHandler, StopUpload
-from django.db import IntegrityError, OperationalError
+from django.db import IntegrityError, OperationalError, transaction
 from django.http import FileResponse, Http404, HttpResponse
 from django.shortcuts import get_object_or_404, render
 from django.utils.cache import patch_vary_headers
@@ -223,6 +223,7 @@ class _CappedMemoryHandler(FileUploadHandler):
 # CsrfViewMiddleware would read request.POST (parsing the whole body) before the view can
 # swap the upload handlers, so `upload` is csrf_exempt and re-applies csrf_protect itself
 # after the cap handler is installed (the pattern from Django's docs).
+@transaction.non_atomic_requests  # processes and saves files before its transaction
 @csrf_exempt
 @require_POST
 def upload(request, part_id: int):

@@ -1,4 +1,5 @@
-"""Stock service: the only code that changes `StockItem.quantity` and `PartType.on_hand`.
+"""Stock service: the only code that changes `StockItem.quantity` and `PartType.on_hand`
+(apart from a unit change, which the catalog service rewrites in the new unit).
 
 Every public function is one short `transaction.atomic()` that takes the database write lock
 at BEGIN (SQLite IMMEDIATE mode or config/postgresql, PLAN 2.4), re-reads the rows it works on, and changes counters

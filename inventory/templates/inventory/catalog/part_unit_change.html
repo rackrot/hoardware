@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% load amounts %}
+{% block title %}Change unit{% endblock %}
+{% block content %}
+<div class="hw-pagehead"><div class="min-w-0"><h1 class="hw-title">Change unit from {{ old }} to {{ new }}?</h1><p class="hw-muted">{{ part.name|nbsp_units }}</p></div></div>
+{% if stale %}<div role="alert" class="hw-notice mb-3" data-status="error" data-testid="unit-change-stale">The figures changed since they were shown. Check them again.</div>{% endif %}
+<p class="hw-notice mb-3" data-status="warn"><svg class="hw-icon" aria-hidden="true"><use href="#i-triangle-alert"/></svg><span><strong>Older changes can no longer be undone.</strong> All numbers are converted and rounded to {{ decimals }} decimals.</span></p>
+{% if rows %}
+<section class="hw-panel">
+  <table role="table" class="hw-table hw-table-cards" data-testid="unit-change-table">
+    <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">What</th><th role="columnheader" scope="col" class="hw-num">Now</th><th role="columnheader" scope="col" class="hw-num">After</th></tr></thead>
+    <tbody role="rowgroup">
+      {% for what, now, after in rows %}
+      <tr role="row"><th role="rowheader" scope="row">{{ what|nbsp_units }}</th><td class="hw-num" data-label="Now">{{ now|nbsp_units }}</td><td class="hw-num" data-label="After"><strong>{{ after|nbsp_units }}</strong></td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+<form method="post" data-testid="unit-change-form" class="hw-actions" style="margin-top:1rem">
+  {% csrf_token %}
+  {% for name, values in posted %}{% for value in values %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}{% endfor %}
+  <input type="hidden" name="seen" value="{{ seen }}">
+  <input type="hidden" name="confirm" value="{{ token }}">
+  {% with label="Change to "|add:new %}{% include "inventory/catalog/_submit.html" with testid="unit-change-confirm" primary=True %}{% endwith %}
+  <a href="{% url 'inventory:part_detail' part.pk %}" class="hw-btn">Cancel</a>
+</form>
+{% endblock %}

@@ -9,6 +9,7 @@ import functools
 import logging
 import re
 import unicodedata
+from contextlib import nullcontext
 from typing import Annotated
 
 from django.core.exceptions import (
@@ -17,7 +18,7 @@ from django.core.exceptions import (
     PermissionDenied,
     ValidationError,
 )
-from django.db import DatabaseError
+from django.db import DatabaseError, transaction
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field, StrictInt, StrictStr
 
@@ -139,13 +140,17 @@ def _reject_unknown_arguments(name: str) -> None:
 
 
 def tool(*, write: bool):
-    """Register a tool: the registry's read-only guard outermost, error mapping inside."""
+    """Register a tool: the registry's read-only guard outermost, error mapping inside.
+
+    A write tool holds the write lock from before it reads, so a typed amount is parsed
+    in the unit it is then stored in."""
 
     def decorate(func):
         @functools.wraps(func)
         def mapped(*args, **kwargs):
             try:
-                return func(*args, **kwargs)
+                with transaction.atomic() if write else nullcontext():
+                    return func(*args, **kwargs)
             except ToolError:
                 raise
             except Exception as exc:  # noqa: BLE001 (every failure is mapped or logged)

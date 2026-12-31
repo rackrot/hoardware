@@ -23,6 +23,7 @@ from django.views.decorators.vary import vary_on_headers
 from django_htmx.http import HttpResponseClientRefresh
 
 from audit.recorder import audit_action
+from inventory.csvio import format_price
 from inventory.filters import PartTypeFilter
 from inventory.forms_catalog import (
     SERVICE_ERRORS,
@@ -44,12 +45,13 @@ from inventory.models import (
     Location,
     PartType,
     StockItem,
+    TaskSupply,
 )
 from inventory.services import catalog, stock
 from inventory.tool_page import tool_context
-from inventory.units import UNITS, format_amount
+from inventory.units import SCALE, UNIT_LABELS, UNITS, format_amount
 from inventory.views_locations import breadcrumb
-from projects.models import ProjectLine
+from projects.models import Consumption, ProjectLine
 
 PAGE_SIZE = 50
 T = "inventory/catalog/"
@@ -342,16 +344,111 @@ def part_create(request: HttpRequest) -> HttpResponse:
     )
 
 
+def _unit_change_rows(
+    part: PartType, change: catalog.UnitChange
+) -> list[tuple[str, str, str]]:
+    """`(what, now, after)` for every figure a unit change rewrites."""
+
+    def amount(base: int | None, unit: str) -> str:
+        return "none" if base is None else format_amount(base, unit)
+
+    def row(what: str, now: int | None, after: int | None) -> tuple[str, str, str]:
+        return what, amount(now, change.old), amount(after, change.new)
+
+    after = change.part
+    items = [r for r, _ in change.rows if isinstance(r, StockItem)]
+    paths = location_paths([item.location for item in items])
+    names = unit_names(items, paths)
+    rows = []
+    if items:
+        rows += [
+            row("On hand", part.on_hand, after["on_hand"]),
+            row("Reserved", part.reserved, after["reserved"]),
+            row(
+                "Available",
+                part.on_hand - part.reserved,
+                after["on_hand"] - after["reserved"],
+            ),
+        ]
+    if part.min_stock is not None or after["min_stock"] is not None:
+        rows.append(row("Minimum stock", part.min_stock, after["min_stock"]))
+    for old, new in change.rows:
+        match old:
+            case Consumption():  # shown as its project's "used"
+                continue
+            case StockItem():
+                where = names.get(old.pk) or paths[old.location_id]
+                if old.quantity:
+                    rows.append(row(where, old.quantity, new["quantity"]))
+                if old.initial_quantity is not None:
+                    rows.append(
+                        row(
+                            f"{where}, full amount",
+                            old.initial_quantity,
+                            new["initial_quantity"],
+                        )
+                    )
+            case ProjectLine():
+                what = f"Project: {old.project.name}"
+                rows.append(row(what, old.quantity, new["quantity"]))
+                for name, label in (("reserved", "reserved"), ("consumed", "used")):
+                    if held := getattr(old, name):
+                        rows.append(row(f"{what}, {label}", held, new[name]))
+            case TaskSupply():
+                tool = old.task.stock_item.part_type.name
+                what = f"Job: {old.task.name} ({tool}), per run"
+                rows.append(row(what, old.quantity, new["quantity"]))
+    if part.price_micros is not None or after["price_micros"] is not None:
+        now, then = (
+            "none" if p is None else f"{format_price(p)} per {UNIT_LABELS[u]}"
+            for p, u in (
+                (part.price_micros, change.old),
+                (after["price_micros"], change.new),
+            )
+        )
+        rows.append(("Price per unit", now, then))
+    return rows
+
+
 @busy_503
 def part_edit(request: HttpRequest, pk: int) -> HttpResponse:
     part = get_object_or_404(PartType.objects.select_related("category"), pk=pk)
-    has_stock = part.stock_items.exists()
-    form = PartTypeForm(
-        part.category, request.POST or None, part=part, lock_unit=has_stock
-    )
+    confirmed = request.POST.get("confirm")
+    seen = part.updated_at.isoformat()
+    if confirmed and request.POST.get("seen") != seen:
+        # Sent twice, or the part was saved since: the posted form would overwrite it.
+        messages.info(
+            request,
+            f"{part.name} changed since that page was shown. This changed nothing.",
+        )
+        return redirect("inventory:part_detail", pk=part.pk)
+    form = PartTypeForm(part.category, request.POST or None, part=part)
     if request.method == "POST" and form.is_valid():
+        fields = form.service_fields()
         try:
-            catalog.update_part_type(part, **form.service_fields())
+            if form.converting():
+                given = {
+                    k: fields[k] for k in ("min_stock", "price_micros") if k in fields
+                }
+                change = catalog.plan_unit_change(part, fields["unit"], **given)
+                if confirmed != change.token:
+                    context = {
+                        "part": part,
+                        "token": change.token,
+                        "seen": seen,
+                        "stale": bool(confirmed),
+                        "old": UNIT_LABELS[change.old],
+                        "new": UNIT_LABELS[change.new],
+                        "decimals": len(str(SCALE[change.new])) - 1,
+                        "rows": _unit_change_rows(part, change),
+                        "posted": [
+                            (name, values)
+                            for name, values in request.POST.lists()
+                            if name not in ("csrfmiddlewaretoken", "confirm", "seen")
+                        ],
+                    }
+                    return render(request, T + "part_unit_change.html", context)
+            catalog.update_part_type(part, **fields)
         except SERVICE_ERRORS as exc:
             form.add_service_error(exc)
         else:

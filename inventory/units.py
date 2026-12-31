@@ -105,6 +105,17 @@ def _too_large(unit: str) -> ValueError:
     )
 
 
+def base_ratio(old: str, new: str) -> Fraction:
+    """Base units of `new` in one base unit of `old`, a unit of the same kind."""
+    ratio = Fraction(UNITS[old].factor) / Fraction(UNITS[new].factor)
+    return ratio * SCALE[new] / SCALE[old]
+
+
+def convert_price(micros: int, old: str, new: str) -> int:
+    """A price per one `old` as the price per one `new`, rounded half up."""
+    return _half_up(micros * Fraction(UNITS[new].factor) / Fraction(UNITS[old].factor))
+
+
 def split_suffix(text: str) -> tuple[str, str | None]:
     """An amount's number and the unit its text ends with, if it names one."""
     match = _SUFFIXED.fullmatch(text.strip())
