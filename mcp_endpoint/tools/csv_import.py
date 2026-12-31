@@ -14,7 +14,9 @@ from mcp_endpoint.tools.common import tool
 CsvText = Annotated[str, Field(max_length=csvio.MAX_BYTES)]
 
 
-@tool(write=True)
+# A preview writes nothing, so it must not hold the write lock; apply_import has its own
+# transaction.
+@tool(write=True, atomic=False)
 def import_csv(
     kind: Literal["parts", "stock"],
     csv_text: CsvText,

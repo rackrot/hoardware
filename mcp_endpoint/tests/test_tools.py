@@ -15,7 +15,7 @@ from datetime import timedelta
 import pytest
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.db import OperationalError
+from django.db import OperationalError, connection
 from django.test import Client
 from django.utils import timezone
 from mcp.server.mcpserver.exceptions import ToolError
@@ -26,6 +26,7 @@ from audit.context import SYSTEM_ACTOR, use_actor
 from audit.models import AuditChange, AuditEvent
 from audit.undo import undo
 from core.views import low_stock_parts
+from inventory import csvio
 from inventory.filters import PartTypeFilter
 from inventory.models import (
     AttributeDefinition,
@@ -1029,6 +1030,20 @@ def test_import_csv_without_a_hash_previews_and_writes_nothing() -> None:
     assert [r["line"] for r in result["rows"]] == [2]
     assert [r["line"] for r in result["errors"]] == [3]
     assert (db_state(), AuditEvent.objects.count()) == before
+
+
+def test_an_import_csv_preview_does_not_hold_the_write_lock(monkeypatch) -> None:
+    locked, plan = [], csvio.plan_import
+
+    def recording(data, kind):
+        locked.append(connection.in_atomic_block)
+        return plan(data, kind)
+
+    monkeypatch.setattr(csvio, "plan_import", recording)
+
+    call("import_csv", kind="parts", csv_text="category,name,unit\nBolts,M3,count\n")
+
+    assert locked == [False]
 
 
 def test_import_csv_applies_only_the_previewed_text() -> None:
