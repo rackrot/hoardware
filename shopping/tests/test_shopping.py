@@ -127,6 +127,41 @@ def test_cost_uses_price_per_display_unit():
 
 
 @pytest.mark.django_db
+def test_containers_are_bought_whole(client_logged_in):
+    ounce = 10**6
+    oil = make_part(
+        unit="fl_oz",
+        tracked_individually=True,
+        container="bottle",
+        container_size=24 * ounce,
+        price_micros=500_000,  # 0.50 per fl oz
+    )
+    planned((oil, 25 * ounce))
+
+    html = client_logged_in.get(reverse("shopping:list")).content.decode()
+    assert "2 bottles (48 fl oz)" in html
+    [row] = services.build()
+    assert row.estimated_cost_display == "24.00"
+    body = client_logged_in.get(reverse("shopping:export")).content.decode("utf-8-sig")
+    exported = list(csv.DictReader(io.StringIO(body)))[0]
+    assert (exported["to_buy"], exported["containers"]) == ("25", "2")
+
+
+@pytest.mark.django_db
+def test_a_new_container_size_clears_the_tick_also_through_undo():
+    part = make_part(tracked_individually=True, unit="ml", container_size=500)
+    planned((part, 900))
+    services.set_tick(part, 900, ticked=True)
+
+    catalog.update_part_type(part, container_size=300)  # 2 to buy becomes 3
+    assert not ShoppingTick.objects.exists()
+
+    services.set_tick(part, 900, ticked=True)
+    undo(AuditEvent.objects.filter(action="part.update").latest("id"))
+    assert not ShoppingTick.objects.exists()
+
+
+@pytest.mark.django_db
 def test_query_count_is_bounded_for_many_parts(django_assert_max_num_queries):
     category = make_category()
     parts = [make_part(category=category, min_stock=3) for _ in range(50)]
@@ -199,9 +234,10 @@ def test_csv_export_guards_formulas_and_keeps_numbers_raw(client_logged_in):
     assert response["Content-Type"].startswith("text/csv")
     rows = list(csv.reader(io.StringIO(response.content.decode("utf-8-sig"))))
     assert rows[0][0] == "category"
-    cat, name, unit, qty, url, cost = rows[1]
+    cat, name, unit, qty, url, cost, containers = rows[1]
     assert (cat, name) == ("'=cmd", "'-evil")
     assert (unit, qty, url, cost) == ("g", "1.5", "https://shop.example/x", "3.00")
+    assert containers == ""
 
 
 @pytest.mark.django_db

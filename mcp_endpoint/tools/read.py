@@ -372,6 +372,7 @@ def _to_buy(row: shopping.ShoppingRow) -> dict:
         "part_id": row.part.pk,
         "part": row.part.name,
         "to_buy": qty(row.to_buy, unit),
+        "containers": row.containers,  # whole ones to buy; None if not sold that way
         "in_stock": qty(row.in_stock, unit),
         "available": qty(row.available, unit),
         "supplier_url": row.supplier_url,
@@ -420,7 +421,8 @@ def check_project_availability(project_id: Id) -> dict:
 def shopping_list(limit: Limit = DEFAULT_LIMIT) -> dict:
     """The computed shopping list: parts to buy to cover open projects' unheld needs plus
     each part's minimum stock, and to have enough for the largest maintenance job that
-    uses the part, with supplier URL and estimated cost.
+    uses the part, with supplier URL and estimated cost. For a part bought in containers
+    (bottles, say), `containers` is how many to buy and the cost is for that many.
 
     Nothing is stored; it reflects current stock and projects. `estimated_cost` totals the
     whole list, not just the `limit` rows returned. Read only.
