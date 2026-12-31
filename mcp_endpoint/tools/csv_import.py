@@ -6,21 +6,28 @@ from typing import Annotated, Literal
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field
 
+from audit.models import AuditEvent
 from inventory import csvio
 from inventory.views_data import PREVIEW_ROWS
-from mcp_endpoint.tools.common import tool
+from mcp_endpoint.tools.common import RequestId, once, tool
 
 # Characters; `csvio` also checks the size in bytes, as for an upload.
 CsvText = Annotated[str, Field(max_length=csvio.MAX_BYTES)]
 
 
+def _imported(event: AuditEvent, arguments: dict) -> dict:
+    return {"applied": True, "sha256": arguments["expected_sha256"]}
+
+
 # A preview writes nothing, so it must not hold the write lock; apply_import has its own
 # transaction.
 @tool(write=True, atomic=False)
+@once(_imported, writes=lambda arguments: arguments["expected_sha256"] is not None)
 def import_csv(
     kind: Literal["parts", "stock"],
     csv_text: CsvText,
     expected_sha256: str | None = None,
+    request_id: RequestId = None,
 ) -> dict:
     """Bulk create or update parts or stock from CSV text. Writes data when confirmed.
 

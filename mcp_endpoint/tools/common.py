@@ -6,10 +6,15 @@ message meant for the caller; anything else is logged here and answered generica
 """
 
 import functools
+import hashlib
+import inspect
+import json
 import logging
 import re
 import unicodedata
+from collections.abc import Callable
 from contextlib import nullcontext
+from dataclasses import replace
 from typing import Annotated
 
 from django.core.exceptions import (
@@ -21,7 +26,10 @@ from django.core.exceptions import (
 from django.db import DatabaseError, transaction
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field, StrictInt, StrictStr
+from pydantic_core import to_jsonable_python
 
+from audit.context import actor, use_actor
+from audit.models import AuditEvent
 from inventory.services.catalog import CatalogError
 from inventory.services.stock import StockError
 from inventory.units import parse_quantity
@@ -38,11 +46,18 @@ Offset = Annotated[int, Field(strict=True, ge=0, le=2**63 - 1)]
 Reason = Annotated[str, Field(max_length=200)]
 # A decimal quantity as text ("12.5") or a whole number; floats and booleans are rejected.
 Quantity = StrictStr | StrictInt
+# Names one intended change, so that a retry of the call applies it once.
+RequestId = Annotated[str, Field(min_length=1, max_length=64)] | None
 
 DEFAULT_LIMIT = 25
 _MAX_QUANTITY_TEXT = 40
 _BUSY = "The database is busy; nothing was changed. Try again."
 _INTERNAL = "Internal error; the details are in the server log."
+_REQUEST_ID_HELP = """
+`request_id` makes a retry safe: give a new unique value (a UUID) for each intended change,
+and reuse it only to retry that same call. A repeat changes nothing and returns the current
+state with `already_applied`, `applied_at` and `undone`.
+"""
 
 
 # A plain decimal, optionally followed by its unit ("6 in").
@@ -130,6 +145,65 @@ def to_tool_error(exc: Exception) -> ToolError:
         return ToolError(_BUSY)
     logger.error("MCP tool failed unexpectedly", exc_info=exc)
     return ToolError(_INTERNAL)
+
+
+def once(
+    current: Callable[[AuditEvent, dict], dict],
+    *,
+    writes: Callable[[dict], bool] = lambda arguments: True,
+):
+    """Apply a write tool's change once per token and `request_id`. Goes under `tool`.
+
+    The call must record exactly one audit event, which stores the id and a hash of the
+    other arguments; a call that changes nothing stores nothing. `current` builds the reply
+    to a repeat from that event and the arguments. `writes` is false for a preview."""
+
+    def decorate(func):
+        signature = inspect.signature(func)
+
+        @functools.wraps(func)
+        def guarded(*args, **kwargs):
+            bound = signature.bind(*args, **kwargs)
+            bound.apply_defaults()
+            arguments = bound.arguments
+            request_id = arguments["request_id"]
+            if request_id is None or not writes(arguments):
+                return func(**arguments)
+            call = {k: v for k, v in arguments.items() if k != "request_id"}
+            text = json.dumps([func.__name__, to_jsonable_python(call)], sort_keys=True)
+            request_hash = hashlib.sha256(text.encode()).hexdigest()
+            # The write lock is held from here, so no other call can take the id between
+            # the lookup and the event.
+            with transaction.atomic():
+                event = AuditEvent.objects.filter(
+                    token_id=actor().token_id, request_id=request_id
+                ).first()
+                if event is None:
+                    ctx = replace(
+                        actor(), request_id=request_id, request_hash=request_hash
+                    )
+                    with use_actor(ctx):
+                        return func(**arguments)
+                if event.request_hash != request_hash:
+                    raise ToolError(
+                        "request_id was already used for a different call; nothing was "
+                        "changed. Give a new one for a new change."
+                    )
+                try:
+                    state = current(event, arguments)
+                except ObjectDoesNotExist:  # deleted or undone since
+                    state = {}
+                return {
+                    **state,
+                    "already_applied": True,
+                    "applied_at": event.at.isoformat(),
+                    "undone": event.undone_at is not None,
+                }
+
+        guarded.__doc__ = f"{inspect.cleandoc(func.__doc__)}\n{_REQUEST_ID_HELP}"
+        return guarded
+
+    return decorate
 
 
 def _reject_unknown_arguments(name: str) -> None:

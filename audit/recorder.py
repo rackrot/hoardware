@@ -150,6 +150,8 @@ class AuditAction:
             token_id=self.ctx.token_id,
             token_name=self.ctx.token_name,
             source=self.ctx.source,
+            request_id=self.ctx.request_id,
+            request_hash=self.ctx.request_hash,
             action=self.action,
             summary=self.summary,
         )

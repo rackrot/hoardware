@@ -6,6 +6,7 @@ from typing import Annotated, Any, Literal
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field
 
+from audit.models import AuditEvent
 from inventory.models import (
     AttributeDefinition,
     Category,
@@ -18,7 +19,16 @@ from inventory.services import catalog, stock, tools
 from inventory.services import locations as location_service
 from inventory.units import UNITS, format_quantity
 from inventory.views_catalog import unit_change_rows
-from mcp_endpoint.tools.common import Id, Quantity, clean_name, get_row, parse_qty, tool
+from mcp_endpoint.tools.common import (
+    Id,
+    Quantity,
+    RequestId,
+    clean_name,
+    get_row,
+    once,
+    parse_qty,
+    tool,
+)
 from mcp_endpoint.tools.read import location_dicts
 from mcp_endpoint.tools.write import (
     ContainerName,
@@ -248,9 +258,25 @@ def save_location(
     return location_dicts([location])[0]
 
 
+def _moved(event: AuditEvent, arguments: dict) -> dict:
+    source = str(arguments["stock_item_id"])
+    item = StockItem.objects.get(pk=source)
+    state = _part_result(int(item.part_type_id))
+    # Undone, perhaps redone since: the part's stock shows where it is, so name no row.
+    if event.undone_at is not None:
+        return state
+    changed = event.changes.filter(model="inventory.StockItem")
+    ids = [c.object_id for c in changed if c.object_id != source]
+    return {"stock_item_id": int(ids[0] if ids else source), **state}
+
+
 @tool(write=True)
+@once(_moved)
 def move_stock(
-    stock_item_id: Id, location_id: Id, quantity: Quantity | None = None
+    stock_item_id: Id,
+    location_id: Id,
+    quantity: Quantity | None = None,
+    request_id: RequestId = None,
 ) -> dict:
     """Move stock to another location. Writes data; on-hand stock is unchanged.
 

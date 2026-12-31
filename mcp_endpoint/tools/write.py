@@ -14,6 +14,7 @@ from django.utils import timezone
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import BaseModel, ConfigDict, Field
 
+from audit.models import AuditEvent
 from audit.recorder import audit_action
 from inventory.csvio import MAX_CELL_CHARS, parse_price
 from inventory.models import (
@@ -38,8 +39,10 @@ from mcp_endpoint.tools.common import (
     Id,
     Quantity,
     Reason,
+    RequestId,
     clean_name,
     get_row,
+    once,
     parse_qty,
     tool,
 )
@@ -193,12 +196,22 @@ def save_job(
     return job_dict(JOBS.get(pk=job.pk))
 
 
+def _job_now(event: AuditEvent, arguments: dict) -> dict:
+    log = event.changes.get(model="inventory.MaintenanceLog")
+    return {
+        "used": log.after["used"],
+        "job": job_dict(JOBS.get(pk=arguments["job_id"])),
+    }
+
+
 @tool(write=True)
+@once(_job_now)
 def complete_job(
     job_id: Id,
     done_on: datetime.date | None = None,
     note: Reason = "",
     amounts: Annotated[list[Supply], Field(max_length=50)] | None = None,
+    request_id: RequestId = None,
 ) -> dict:
     """Record that a maintenance job was done. Writes data and CHANGES STOCK.
 
@@ -224,13 +237,28 @@ def _units(text: str | None, name: str = "quantity") -> int | None:
     return None if text is None else parse_qty(text, "count", name)
 
 
+def _take_out_result(checkout: Checkout) -> dict:
+    broken = checkout.stock_item.condition == StockItem.Condition.BROKEN
+    return {
+        "take_out": checkout_dict(checkout),
+        "warning": "This tool is broken." if broken else None,
+    }
+
+
+def _taken_out(event: AuditEvent, arguments: dict) -> dict:
+    change = event.changes.get(model="inventory.Checkout")
+    return _take_out_result(CHECKOUTS.get(pk=change.object_id))
+
+
 @tool(write=True)
+@once(_taken_out)
 def take_out(
     part_id: Id | None = None,
     stock_item_id: Id | None = None,
     quantity: Quantity = "1",
     project_id: Id | None = None,
     holder: Annotated[str, Field(max_length=200)] = "",
+    request_id: RequestId = None,
 ) -> dict:
     """Record that a tool is taken out, for a project or with a person. Writes data;
     stock, location and availability are unchanged.
@@ -243,15 +271,19 @@ def take_out(
     item = _tool_row(part_id, stock_item_id)
     project = None if project_id is None else get_row(Project, project_id, "project")
     checkout = tools.take_out(item, _units(quantity), project=project, holder=holder)
-    broken = item.condition == StockItem.Condition.BROKEN
-    return {
-        "take_out": checkout_dict(checkout),
-        "warning": "This tool is broken." if broken else None,
-    }
+    return _take_out_result(checkout)
+
+
+def _returned(event: AuditEvent, arguments: dict) -> dict:
+    checkout = CHECKOUTS.get(pk=arguments["checkout_id"])
+    return {"take_out": checkout_dict(checkout)}
 
 
 @tool(write=True)
-def return_tool(checkout_id: Id, quantity: Quantity | None = None) -> dict:
+@once(_returned)
+def return_tool(
+    checkout_id: Id, quantity: Quantity | None = None, request_id: RequestId = None
+) -> dict:
     """Return a tool that was taken out. Writes data; stock is unchanged.
 
     `checkout_id` comes from search_tools or get_project. Without `quantity` everything
@@ -262,13 +294,19 @@ def return_tool(checkout_id: Id, quantity: Quantity | None = None) -> dict:
     return {"take_out": checkout_dict(CHECKOUTS.get(pk=checkout.pk))}
 
 
+def _part_now(event: AuditEvent, arguments: dict) -> dict:
+    return _part_result(int(event.changes.get(model="inventory.PartType").object_id))
+
+
 @tool(write=True)
+@once(_part_now)
 def write_off(
     reason: Annotated[str, Field(min_length=1, max_length=200)],
     part_id: Id | None = None,
     stock_item_id: Id | None = None,
     quantity: Quantity = "1",
     checkout_id: Id | None = None,
+    request_id: RequestId = None,
 ) -> dict:
     """Remove a lost or discarded tool from stock. Writes data and CHANGES STOCK.
 
@@ -448,7 +486,12 @@ def _stock_target(
     return rows[0] if rows else None
 
 
+def _adjusted(event: AuditEvent, arguments: dict) -> dict:
+    return _part_result(arguments["part_id"])
+
+
 @tool(write=True)
+@once(_adjusted)
 def adjust_stock(
     part_id: Id,
     delta: Quantity | None = None,
@@ -460,6 +503,7 @@ def adjust_stock(
     | None = None,
     label: Annotated[str, Field(max_length=200)] = "",
     initial_quantity: Quantity | None = None,
+    request_id: RequestId = None,
 ) -> dict:
     """Change on-hand stock of a part: receive, remove or recount. Writes data.
 
