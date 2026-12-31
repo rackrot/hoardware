@@ -5,6 +5,7 @@ from mcp.server import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 
 from inventory import csvio
+from inventory.views_photos import UPLOAD_OVERHEAD
 from mcp_endpoint.auth import BearerAuth, Verify
 from mcp_endpoint.server import server
 
@@ -35,8 +36,9 @@ def build_app(django_app, verify: Verify, mcp_server: MCPServer = server):
             stateless_http=True,
             json_response=True,
             transport_security=settings_from_django(),
-            # import_csv takes the web importer's largest file; JSON escaping grows it.
-            max_request_body_size=2 * csvio.MAX_BYTES,
+            # import_csv takes the web importer's largest file, and a JSON encoder may
+            # write each of its bytes as a six-byte \uXXXX escape.
+            max_request_body_size=6 * csvio.MAX_BYTES + UPLOAD_OVERHEAD,
         ),
         verify,
     )
