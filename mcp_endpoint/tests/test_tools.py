@@ -290,6 +290,7 @@ def test_projects_availability_and_shopping_list() -> None:
     shopping = call("shopping_list")
     assert [i["part_id"] for i in shopping["items"]] == [part.pk]
     assert shopping["estimated_cost"] == "17.50"
+    assert shopping["items"][0]["containers"] is None
 
 
 def test_recent_changes_filters_by_source_and_drops_photo_storage_names() -> None:

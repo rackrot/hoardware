@@ -471,6 +471,9 @@ def update_part_type(part: PartType, **fields: Any) -> PartType:
             fields |= change.part
         if unit != part.unit:  # a tick is an amount in the old unit
             ShoppingTick.objects.filter(part=part).delete()
+        elif fields.get("container_size", part.container_size) != part.container_size:
+            # "2 bottles" ticked is not "3 bottles" bought.
+            ShoppingTick.objects.filter(part=part).delete()
         if "attributes" in fields:
             visible = {d.key for d in part.category.attribute_definitions.all()}
             hidden = {k: v for k, v in part.attributes.items() if k not in visible}

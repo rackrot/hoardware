@@ -62,11 +62,29 @@ class ShoppingRow:
         return format_quantity(self.to_buy, self.part.unit)
 
     @property
+    def containers(self) -> int | None:
+        """Whole containers that cover `to_buy`; None for a part not bought in them."""
+        size = self.part.container_size
+        return None if size is None else -(-self.to_buy // size)
+
+    @property
+    def containers_display(self) -> str | None:
+        """E.g. "2 bottles (48 fl oz)"."""
+        count = self.containers
+        if count is None:
+            return None
+        total = format_amount(count * self.part.container_size, self.part.unit)
+        return f"{count} {self.part.container_word(count)} ({total})"
+
+    @property
     def estimated_cost_micros(self) -> int | None:
-        """`price_micros` is per display unit, so scale the base-unit amount down."""
+        """`price_micros` is per display unit, so scale the base-unit amount down.
+        Containers are bought whole."""
         if self.part.price_micros is None:
             return None
-        return self.to_buy * self.part.price_micros // SCALE[self.part.unit]
+        size = self.part.container_size
+        amount = self.to_buy if size is None else self.containers * size
+        return amount * self.part.price_micros // SCALE[self.part.unit]
 
     @property
     def estimated_cost_display(self) -> str | None:

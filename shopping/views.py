@@ -14,7 +14,15 @@ from projects.models import Project
 
 from . import services
 
-_CSV_HEADER = ["category", "part", "unit", "to_buy", "supplier_url", "estimated_cost"]
+_CSV_HEADER = [
+    "category",
+    "part",
+    "unit",
+    "to_buy",
+    "supplier_url",
+    "estimated_cost",
+    "containers",
+]
 
 
 def _rows(
@@ -80,6 +88,7 @@ def export(request: HttpRequest) -> HttpResponse:
                 row.to_buy_display,  # numeric text built here, not user input
                 safe_cell(row.supplier_url) if row.supplier_url else "",
                 "" if cost is None else cost,
+                "" if row.containers is None else row.containers,
             ]
         )
     return response

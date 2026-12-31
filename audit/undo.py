@@ -287,6 +287,8 @@ def _apply(a, steps: list[_Step]) -> None:
                     updates = {**step.values}
                     updates.update({n: F(n) + d for n, d in step.deltas.items()})
                     step.model._base_manager.filter(pk=step.obj.pk).update(**updates)
+                    if "container_size" in updates:  # see catalog.update_part_type
+                        ShoppingTick.objects.filter(part_id=step.obj.pk).delete()
                 case "delete":
                     a.deleted(step.obj)
                     step.obj.delete()
