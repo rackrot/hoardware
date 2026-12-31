@@ -47,6 +47,7 @@ from inventory.tests.factories import (
 from inventory.tests.test_photo_processing import image_bytes
 from inventory.views_catalog import part_row
 from mcp_endpoint.server import server
+from mcp_endpoint.tests.conftest import PHOTO_URL
 from projects.models import Project, ProjectLine
 from projects.services import projects as project_service
 from projects.services import reservations
@@ -796,6 +797,7 @@ def write_calls() -> dict[str, dict]:
     lent = tools.take_out(stock.receive(saw, place, 1), holder="Alex")
     first, second = make_photo(part), make_photo(part)
     return {
+        "add_photo_from_url": {"part_id": part.pk, "url": PHOTO_URL},
         "photo_upload_link": {"part_id": part.pk},
         "update_photo": {
             "photo_id": second.pk,
@@ -836,6 +838,7 @@ def write_calls() -> dict[str, dict]:
 def test_every_write_tool_has_a_guard_case() -> None:
     assert set(write_calls()) == write_tool_names()
     assert write_tool_names() == {
+        "add_photo_from_url",
         "add_part",
         "adjust_stock",
         "create_project",
@@ -888,7 +891,7 @@ def test_read_tools_work_for_a_read_only_token(readonly_token) -> None:
 
 # photo_upload_link writes nothing; the upload it allows is audited (see below).
 @pytest.mark.parametrize("name", sorted(write_tool_names() - {"photo_upload_link"}))
-def test_every_write_tool_records_token_and_user(name, user, token) -> None:
+def test_every_write_tool_records_token_and_user(name, user, token, web) -> None:
     arguments = write_calls()[name]
     before = AuditEvent.objects.count()
 
@@ -995,6 +998,7 @@ def test_there_is_no_undo_and_no_tool_takes_file_data() -> None:
     names = {t.name for t in tool_infos()}
     assert not [n for n in names if "undo" in n]
     assert {n for n in names if "upload" in n or "photo" in n} == {
+        "add_photo_from_url",
         "get_photo",
         "photo_upload_link",
         "update_photo",
@@ -1066,7 +1070,7 @@ def test_registry_imports_first_in_a_fresh_process() -> None:
         check=False,
     )
     assert done.returncode == 0, done.stderr
-    assert done.stdout.strip() == "35"
+    assert done.stdout.strip() == "36"
 
 
 def test_update_part_changes_only_what_is_sent() -> None:

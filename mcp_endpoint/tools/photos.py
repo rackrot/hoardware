@@ -1,14 +1,18 @@
 """Photo tools. Image bytes never travel as tool arguments: an upload goes over plain HTTP
 with a short-lived ticket (`inventory.views_photos.ticket_upload`)."""
 
+import io
 import shlex
+import time
 from datetime import timedelta
 from typing import Annotated, Literal
 
+import httpx2
 from django.conf import settings
 from django.core.files.storage import default_storage
 from django.urls import reverse
 from django.utils import timezone
+from httpx_secure import SSRFProtectionError, httpx_ssrf_protection
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.mcpserver.utilities.types import Image
 from pydantic import Field
@@ -16,12 +20,15 @@ from pydantic import Field
 from audit.context import actor
 from audit.recorder import audit_action
 from inventory.models import PartPhoto, PartType
+from inventory.photos import PhotoRejected
 from inventory.services import photos
 from inventory.views_photos import VARIANT_FIELD
 from mcp_endpoint.serializers import photo_dict
 from mcp_endpoint.tools.common import Id, get_row, tool
 
 Caption = Annotated[str, Field(max_length=photos.CAPTION_MAX)]
+# Seconds: for each network operation, and for reading the whole image.
+_FETCH_TIMEOUT = 10
 
 
 def _live(part_id: int):
@@ -86,6 +93,68 @@ def photo_upload_link(part_id: Id) -> dict:
             0, settings.HOARDWARE_PHOTO_MAX_PER_PART - _live(part.pk).count()
         ),
     }
+
+
+def _download(url: str) -> bytes:
+    """The body at `url`, from public addresses only and at most the photo size limit."""
+    limit = settings.HOARDWARE_PHOTO_MAX_BYTES
+    deadline = time.monotonic() + _FETCH_TIMEOUT
+    # No proxies from the environment: they would bypass the address check.
+    with httpx2.Client(
+        trust_env=False,
+        timeout=_FETCH_TIMEOUT,
+        headers={"Accept-Encoding": "identity"},
+    ) as client:
+        httpx_ssrf_protection(client)
+        request = client.build_request("GET", url)
+        # Redirects by hand: the client's own following reads each redirect body whole.
+        for _ in range(client.max_redirects + 1):
+            if time.monotonic() > deadline:  # a chain of slow redirects
+                raise ToolError("The download took too long.")
+            if request.url.scheme not in ("http", "https"):
+                raise ToolError("The address must start with http:// or https://.")
+            response = client.send(request, stream=True)
+            try:
+                if response.next_request is not None:
+                    request = response.next_request
+                    continue
+                if response.status_code != 200:
+                    raise ToolError(f"The server answered {response.status_code}.")
+                data = bytearray()
+                # Raw bytes, so a compressed body cannot expand in memory.
+                for chunk in response.iter_raw():
+                    data += chunk
+                    if len(data) > limit:
+                        raise ToolError(f"The image is larger than {limit} bytes.")
+                    if time.monotonic() > deadline:
+                        raise ToolError("The download took too long.")
+                return bytes(data)
+            finally:
+                response.close()
+        raise ToolError("The address redirects too many times.")
+
+
+@tool(write=True, atomic=False)  # no write lock while downloading
+def add_photo_from_url(part_id: Id, url: str, caption: Caption = "") -> dict:
+    """Add a photo of a part from a public web address. Writes data; stock is unchanged.
+
+    `url` must be the image itself (JPEG, PNG or WebP), not a product page that shows
+    it. Only public internet addresses can be fetched; for a local file or an image on
+    the home network, use photo_upload_link. Returns the new photo. One audit event.
+    """
+    part = get_row(PartType, part_id, "part")
+    # The library errors name the URL or address, so none of their text is passed on.
+    try:
+        data = _download(url)
+    except SSRFProtectionError:
+        raise ToolError("That address is not on the public internet.") from None
+    except httpx2.HTTPError, httpx2.InvalidURL, ValueError:
+        raise ToolError("Could not download from that address.") from None
+    try:
+        photo = photos.add_photo(part, io.BytesIO(data), caption)
+    except PhotoRejected as exc:
+        raise ToolError(str(exc)) from None
+    return photo_dict(photo)
 
 
 @tool(write=True)

@@ -140,17 +140,18 @@ def _reject_unknown_arguments(name: str) -> None:
     arguments.model_rebuild(force=True)
 
 
-def tool(*, write: bool):
+def tool(*, write: bool, atomic: bool = True):
     """Register a tool: the registry's read-only guard outermost, error mapping inside.
 
     A write tool holds the write lock from before it reads, so a typed amount is parsed
-    in the unit it is then stored in."""
+    in the unit it is then stored in. `atomic=False` opts out, for a tool that does slow
+    I/O and leaves its transaction to the service."""
 
     def decorate(func):
         @functools.wraps(func)
         def mapped(*args, **kwargs):
             try:
-                with transaction.atomic() if write else nullcontext():
+                with transaction.atomic() if write and atomic else nullcontext():
                     return func(*args, **kwargs)
             except ToolError:
                 raise
