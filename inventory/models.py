@@ -13,7 +13,7 @@ from django.db.models import F, Q
 from django.db.models.functions import Lower
 from django.utils import timezone
 
-from .units import MAX_QUANTITY, MAX_TOTAL, UNIT_LABELS
+from .units import MAX_QUANTITY, MAX_TOTAL, UNIT_CHOICES, UNIT_LABELS
 
 
 def make_code(prefix: str) -> str:
@@ -96,6 +96,8 @@ class AttributeDefinition(TimeStampedModel):
 
 class PartType(TimeStampedModel):
     class Unit(models.TextChoices):
+        """The units code names; `UNIT_CHOICES` has them all."""
+
         COUNT = "count"
         GRAM = "g"
         METER = "m"
@@ -120,7 +122,7 @@ class PartType(TimeStampedModel):
         Category, on_delete=models.PROTECT, related_name="part_types"
     )
     name = models.CharField(max_length=200)
-    unit = models.CharField(max_length=5, choices=Unit)
+    unit = models.CharField(max_length=5, choices=UNIT_CHOICES)
     mark = models.CharField(max_length=10, choices=Mark, blank=True)
     tracked_individually = models.BooleanField(
         default=False

@@ -36,7 +36,8 @@ from inventory.services import catalog, locations, stock
 from inventory.services.locations import fold as _ci
 from inventory.units import (
     MAX_QUANTITY,
-    SCALE,
+    UNIT_ALIASES,
+    UNITS,
     format_amount,
     format_quantity,
     parse_quantity,
@@ -475,9 +476,9 @@ def _plan_part(
             problems.append(f"{column} is required")
         elif message := _field_error(model, "name", value):
             problems.append(f"{column} {message}")
-    unit = (row.get("unit") or "").lower()
-    if unit not in SCALE:
-        problems.append("unit must be one of count, g, m")
+    unit = UNIT_ALIASES.get((row.get("unit") or "").lower())
+    if unit is None:
+        problems.append(f"unit must be one of {', '.join(UNITS)}")
     if problems:
         raise ValueError("; ".join(problems))
 

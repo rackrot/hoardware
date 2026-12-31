@@ -1,14 +1,67 @@
 """Integer base units for quantities (PLAN 2.3).
 
-Grams are stored as milligrams and meters as millimeters, so SUM() and the
-CHECK constraints stay exact on SQLite. Floats never enter this module.
+A quantity is stored as an integer in its part's own unit times that unit's scale (grams
+as thousandths, fluid ounces as millionths), so SUM() and the CHECK constraints stay
+exact on SQLite. Floats never enter this module.
 """
 
 from decimal import Decimal, InvalidOperation
+from typing import NamedTuple
 
-SCALE = {"count": 1, "g": 1000, "m": 1000}
-# What people read; "count" is what is stored.
-UNIT_LABELS = {"count": "pcs", "g": "g", "m": "m"}
+
+class UnitSpec(NamedTuple):
+    label: str  # what people read after an amount
+    scale: int  # base units per unit; a power of ten, fixed once stored
+    step: str  # one tap on the part page, in this unit
+    name: str = ""  # in the unit dropdown, where it differs from the label
+
+
+_MILLIONTHS = 10**6
+
+# Dropdown group -> stored code -> unit.
+UNIT_GROUPS = {
+    "Count": {
+        "count": UnitSpec("pcs", 1, "1"),
+        "pair": UnitSpec("pair", 1, "1"),
+        "pack": UnitSpec("pack", 1, "1"),
+    },
+    "Length": {
+        "mm": UnitSpec("mm", _MILLIONTHS, "10"),
+        "cm": UnitSpec("cm", _MILLIONTHS, "1"),
+        "m": UnitSpec("m", 1000, "1"),
+        "in": UnitSpec("in", _MILLIONTHS, "1"),
+        "ft": UnitSpec("ft", _MILLIONTHS, "1"),
+        "yd": UnitSpec("yd", _MILLIONTHS, "1"),
+    },
+    "Weight": {
+        "mg": UnitSpec("mg", _MILLIONTHS, "100"),
+        "g": UnitSpec("g", 1000, "10"),
+        "kg": UnitSpec("kg", _MILLIONTHS, "0.1"),
+        "oz": UnitSpec("oz", _MILLIONTHS, "1"),
+        "lb": UnitSpec("lb", _MILLIONTHS, "0.1"),
+    },
+    "Volume": {
+        "ml": UnitSpec("mL", _MILLIONTHS, "10"),
+        "l": UnitSpec("L", _MILLIONTHS, "0.1"),
+        "fl_oz": UnitSpec("fl oz", _MILLIONTHS, "1", "fl oz (US)"),
+        "pt": UnitSpec("pt", _MILLIONTHS, "0.1", "pint"),
+        "qt": UnitSpec("qt", _MILLIONTHS, "0.1", "quart"),
+        "gal": UnitSpec("gal", _MILLIONTHS, "0.1", "gallon (US)"),
+    },
+}
+UNITS = {code: unit for group in UNIT_GROUPS.values() for code, unit in group.items()}
+SCALE = {code: unit.scale for code, unit in UNITS.items()}
+UNIT_LABELS = {code: unit.label for code, unit in UNITS.items()}
+UNIT_CHOICES = [
+    (group, [(code, unit.name or unit.label) for code, unit in units.items()])
+    for group, units in UNIT_GROUPS.items()
+]
+# Lower-cased code, label or dropdown name -> code, for reading CSV files.
+UNIT_ALIASES = {
+    text.lower(): code
+    for code, unit in UNITS.items()
+    for text in (code, unit.label, unit.name or unit.label)
+}
 
 # Largest single quantity (one StockItem) and largest per-part total, in base units.
 # SQLite turns integer overflow past 2**63 into REAL, so the PartType.on_hand CHECK
@@ -17,6 +70,12 @@ MAX_QUANTITY = 10**15
 MAX_TOTAL = 10**17
 
 _MAX_DIGITS = len(str(MAX_QUANTITY))
+
+
+def _too_large(unit: str) -> ValueError:
+    return ValueError(
+        f"quantity exceeds the maximum of {format_amount(MAX_QUANTITY, unit)}"
+    )
 
 
 def parse_quantity(
@@ -52,9 +111,7 @@ def parse_quantity(
     shift = exponent + len(str(SCALE[unit])) - 1  # SCALE values are powers of ten
     if shift >= 0:
         if len(digits) + shift > _MAX_DIGITS:
-            raise ValueError(
-                f"quantity exceeds the maximum of {MAX_QUANTITY} base units"
-            )
+            raise _too_large(unit)
         base = coefficient * 10**shift
     else:
         if -shift > len(
@@ -65,7 +122,7 @@ def parse_quantity(
         if remainder:
             raise ValueError(f"too many decimal places for unit {unit!r}")
     if base > MAX_QUANTITY:
-        raise ValueError(f"quantity exceeds the maximum of {MAX_QUANTITY} base units")
+        raise _too_large(unit)
     return -base if sign else base
 
 

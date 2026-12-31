@@ -2,7 +2,12 @@ from decimal import Decimal
 
 import pytest
 
-from inventory.units import MAX_QUANTITY, format_quantity, parse_quantity
+from inventory.units import (
+    MAX_QUANTITY,
+    format_amount,
+    format_quantity,
+    parse_quantity,
+)
 
 
 @pytest.mark.parametrize(
@@ -58,6 +63,17 @@ def test_parse_quantity_accepts_max_and_rejects_just_above():
     assert parse_quantity("1000000000000", "g") == MAX_QUANTITY
     with pytest.raises(ValueError):  # noqa: PT011
         parse_quantity("1000000000000.001", "g")
+
+
+def test_stored_gram_and_metre_amounts_read_as_before():
+    """Rows written before the other units were added are thousandths, unmigrated."""
+    assert format_amount(750_000, "g") == "750 g"
+    assert format_amount(12_500, "m") == "12.5 m"
+
+
+def test_over_the_maximum_is_refused_in_the_units_own_figures():
+    with pytest.raises(ValueError, match="maximum of 1000000000 fl oz$"):
+        parse_quantity("1000000000.000001", "fl_oz")
 
 
 def test_parse_quantity_negative_only_when_allowed():

@@ -16,6 +16,7 @@ from inventory.models import (
 )
 from inventory.services import catalog, locations, stock
 from inventory.tests.factories import make_part, make_photo
+from inventory.units import UNITS
 from projects.models import Project, ProjectLine
 
 pytestmark = pytest.mark.django_db
@@ -164,6 +165,40 @@ def test_csv_round_trip_keeps_the_tool_flag(db):
     run("parts", data)
 
     assert PartType.objects.get(name="Torque wrench").is_tool
+
+
+def test_csv_round_trip_keeps_every_unit(db):
+    """Each unit's code (and label) must be read back with the same scale."""
+    category = catalog.create_category("Supplies")
+    shelf = locations.ensure_path(["Shop", "Shelf 1"])
+    for code, unit in UNITS.items():
+        smallest_more = 1 if unit.scale > 1 else 0  # the unit's last decimal place
+        part = catalog.create_part_type(
+            category, code, code, {}, min_stock=2 * unit.scale + smallest_more
+        )
+        stock.receive(part, shelf, 12 * unit.scale + smallest_more)
+    parts_csv = exported(csvio.export_parts())
+    stock_csv = exported(csvio.export_stock())
+    before_parts, before_stock = snapshot_parts(), snapshot_stock()
+    labelled = parsed(csvio.export_parts())
+    for row in labelled[1:]:
+        row[2] = UNITS[row[2]].label.upper()
+
+    for data, kind in (
+        (parts_csv, "parts"),
+        (to_bytes(labelled), "parts"),
+        (stock_csv, "stock"),
+    ):
+        plan = csvio.plan_import(data, kind)
+        assert plan.ok and plan.changes == 0, plan.errors
+
+    wipe()
+    run("parts", to_bytes(labelled))
+    run("stock", stock_csv)
+
+    assert snapshot_parts() == before_parts
+    assert snapshot_stock() == before_stock
+    call_command("verify_stock")
 
 
 def test_known_code_sets_quantity_and_unknown_code_adds(shop):

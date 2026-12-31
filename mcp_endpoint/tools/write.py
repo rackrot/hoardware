@@ -23,7 +23,7 @@ from inventory.models import (
     StockItem,
 )
 from inventory.services import catalog, stock, tools
-from inventory.units import format_amount
+from inventory.units import UNITS, format_amount
 from mcp_endpoint.serializers import (
     checkout_dict,
     job_dict,
@@ -283,7 +283,7 @@ def _part_result(part_id: int) -> dict:
 def add_part(
     category: Annotated[str, Field(min_length=1, max_length=100)],
     name: PartName,
-    unit: Literal["count", "g", "m"],
+    unit: Literal[tuple(UNITS)],
     attributes: dict[str, Any] | None = None,
     min_stock: Quantity | None = None,
     initial_quantity: Quantity | None = None,
@@ -295,7 +295,9 @@ def add_part(
 
     Use only after search_parts shows the part does not exist yet. `category` is an
     existing category name (see list_categories, which also lists the attribute keys that
-    `attributes` may use). `unit` is count, g or m and cannot be changed once stock exists.
+    `attributes` may use). `unit` is a count (count, pair, pack), length (mm, cm, m, in, ft,
+    yd), weight (mg, g, kg, oz, lb) or US volume (ml, l, fl_oz, pt, qt, gal) and cannot be
+    changed once stock exists.
     `min_stock` is the low-stock threshold in that unit (low when on hand
     minus reserved is below it). Giving `initial_quantity` AND
     `location_id` also receives that much stock into the location, which changes on-hand

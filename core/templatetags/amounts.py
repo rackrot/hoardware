@@ -4,9 +4,11 @@ from django import template
 
 register = template.Library()
 
-# A space between a number and its unit, or around the "x" of a size.
+# A space between a number and its unit, inside "fl oz", or around the "x" of a size.
 _GAP = re.compile(
-    r"(?<=\d) (?=(?:pcs|[µmck]?m|[mk]?g|[mk]?[WVA]|m?Ah|[kM]?Ω|[pnµu]F|[kM]?Hz)\b)"
+    r"(?<=\d) (?=(?:pcs|pairs?|packs?|[µmck]?m|in|ft|yd|[mk]?g|oz|lb|m?L|fl oz|pt|qt|gal"
+    r"|[mk]?[WVA]|m?Ah|[kM]?Ω|[pnµu]F|[kM]?Hz)\b)"
+    r"|(?<=\d fl) (?=oz\b)"
     r"|(?<=\d) (?=[x×] ?\d)|(?<=\d[x×]) (?=\d)|(?<=\d [x×]) (?=\d)"
 )
 
