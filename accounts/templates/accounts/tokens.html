@@ -59,7 +59,7 @@
   <section class="hw-panel" aria-labelledby="connect-h">
     <div class="hw-panel-head"><h2 class="hw-holder" id="connect-h">Connect an AI assistant</h2></div>
     <div class="hw-panel-body grid gap-4">
-      <p>Hoardware has an MCP server. With a token, an assistant can search stock and check projects. A read-write token also lets it change parts, stock and projects; every change is listed under <a href="{% url 'audit:list' %}">Audit</a>, where you can undo it.</p>
+      <p>Hoardware has an MCP server. With a token, an assistant can search stock and check projects. A read-write token also lets it change parts, categories, locations, photos, stock and projects; every change is listed under <a href="{% url 'audit:list' %}">Audit</a>, where you can undo it.</p>
       <div>
         <p>Claude Code: run this{% if not new_secret %}, with <code class="hw-data">YOUR_TOKEN</code> replaced by a token{% endif %}.</p>
         <code class="hw-secret" data-testid="mcp-command">claude mcp add --transport http hoardware {{ mcp_url }} --header "Authorization: Bearer {{ new_secret|default:"YOUR_TOKEN" }}"</code>

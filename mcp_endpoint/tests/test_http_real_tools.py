@@ -1,5 +1,7 @@
 """The real ASGI app with the real tools and real bearer tokens, over plain HTTP JSON-RPC."""
 
+import base64
+import io
 import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
@@ -10,11 +12,13 @@ from django.utils import timezone
 from starlette.responses import PlainTextResponse
 from starlette.testclient import TestClient
 
-from accounts.tokens import create_token, revoke
+from accounts.tokens import create_token, revoke, verify
+from audit.context import use_actor
 from audit.models import AuditEvent
 from inventory.models import PartType
-from inventory.services import stock
+from inventory.services import photos, stock
 from inventory.tests.factories import make_location, make_part
+from inventory.tests.test_photo_processing import image_bytes
 from mcp_endpoint.asgi import build_app
 from mcp_endpoint.tests.conftest import rpc
 from projects.tests.helpers import verify_clean
@@ -61,7 +65,7 @@ def test_valid_token_lists_all_tools_and_runs_a_read_end_to_end(http, raw) -> No
     stock.receive(part, make_location(), 40)
 
     listed = rpc(http, "tools/list", bearer=raw).json()["result"]["tools"]
-    assert len(listed) == 31
+    assert len(listed) == 35
     result = call(http, "search_parts", raw, query="screw")
 
     assert result["isError"] is False
@@ -162,6 +166,23 @@ def test_bad_arguments_and_internal_failures_return_tool_errors_not_tracebacks(
     failed = call(http, "adjust_stock", raw, part_id=part.pk, delta="1")
     assert failed["isError"] is True
     assert "secret" not in text(failed) and "Traceback" not in text(failed)
+
+
+def test_get_photo_returns_the_image_and_refuses_a_removed_one(http, user, raw) -> None:
+    with use_actor(verify(raw)):
+        photo = photos.add_photo(make_part(), io.BytesIO(image_bytes()))
+
+    result = call(http, "get_photo", raw, photo_id=photo.pk, size="full")
+
+    assert result["isError"] is False
+    (content,) = result["content"]
+    assert (content["type"], content["mimeType"]) == ("image", "image/webp")
+    with photo.file.open("rb") as stored:
+        assert base64.b64decode(content["data"]) == stored.read()
+
+    with use_actor(verify(raw)):
+        photos.remove_photo(photo)
+    assert call(http, "get_photo", raw, photo_id=photo.pk)["isError"] is True
 
 
 def test_other_paths_still_reach_django(http) -> None:

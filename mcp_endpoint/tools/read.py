@@ -181,7 +181,7 @@ def list_jobs(
 def get_part(part_id: Id) -> dict:
     """Full detail for one part type: attributes, notes, supplier, stock per location (and
     per tracked instance such as a spool), the projects holding some of it, and photo
-    metadata (id, caption, size and a web path; never image data).
+    metadata (id, caption, size and a web path; see get_photo for the image).
 
     Use after search_parts when you need where the stock is or who has reserved it, for
     example to pick a location_id or stock_item_id for adjust_stock. Read only.

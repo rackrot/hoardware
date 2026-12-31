@@ -2,19 +2,25 @@
 and a real database. Tools run in a worker thread, so these use a transactional test DB."""
 
 import asyncio
+import io
 import json
 import logging
 import os
 import subprocess
 import sys
+import time
 from datetime import timedelta
 
 import pytest
+from django.contrib.auth import get_user_model
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import OperationalError
+from django.test import Client
 from django.utils import timezone
 from mcp.server.mcpserver.exceptions import ToolError
 
-from accounts.tokens import create_token, verify
+from accounts.models import ApiToken
+from accounts.tokens import create_token, revoke, verify
 from audit.context import SYSTEM_ACTOR, use_actor
 from audit.models import AuditChange, AuditEvent
 from audit.undo import undo
@@ -31,12 +37,14 @@ from inventory.models import (
     StockItem,
 )
 from inventory.services import catalog, stock, tools
+from inventory.services import photos as photo_service
 from inventory.tests.factories import (
     make_category,
     make_location,
     make_part,
     make_photo,
 )
+from inventory.tests.test_photo_processing import image_bytes
 from inventory.views_catalog import part_row
 from mcp_endpoint.server import server
 from projects.models import Project, ProjectLine
@@ -786,7 +794,15 @@ def write_calls() -> dict[str, dict]:
     job = MaintenanceTask.objects.create(stock_item=item, name="Lubricate")
     saw = make_part(name="Saw", is_tool=True)
     lent = tools.take_out(stock.receive(saw, place, 1), holder="Alex")
+    first, second = make_photo(part), make_photo(part)
     return {
+        "photo_upload_link": {"part_id": part.pk},
+        "update_photo": {
+            "photo_id": second.pk,
+            "caption": "Front",
+            "make_primary": True,
+        },
+        "reorder_photos": {"part_id": part.pk, "photo_ids": [second.pk, first.pk]},
         "complete_job": {"job_id": job.pk},
         "save_job": {"name": "Tighten", "supplies": [], "part_id": wrench.pk},
         "take_out": {"part_id": wrench.pk, "holder": "Sam"},
@@ -839,6 +855,9 @@ def test_every_write_tool_has_a_guard_case() -> None:
         "save_location",
         "move_stock",
         "delete",
+        "photo_upload_link",
+        "update_photo",
+        "reorder_photos",
     }
 
 
@@ -867,7 +886,8 @@ def test_read_tools_work_for_a_read_only_token(readonly_token) -> None:
         assert call("low_stock")["parts"] == []
 
 
-@pytest.mark.parametrize("name", sorted(write_tool_names()))
+# photo_upload_link writes nothing; the upload it allows is audited (see below).
+@pytest.mark.parametrize("name", sorted(write_tool_names() - {"photo_upload_link"}))
 def test_every_write_tool_records_token_and_user(name, user, token) -> None:
     arguments = write_calls()[name]
     before = AuditEvent.objects.count()
@@ -885,9 +905,101 @@ def test_every_write_tool_records_token_and_user(name, user, token) -> None:
     verify_clean()
 
 
-def test_there_is_no_undo_and_no_upload_tool() -> None:
+def upload(ticket: str):
+    """Post a photo as an MCP client does: no session, CSRF enforced."""
+    image = SimpleUploadedFile("x.png", image_bytes("PNG"), content_type="image/png")
+    with use_actor(SYSTEM_ACTOR):  # the request binds its own actor, not this test's
+        return Client(enforce_csrf_checks=True).post(
+            "/photos/upload/", {"image": image}, headers={"X-Upload-Ticket": ticket}
+        )
+
+
+def test_an_upload_link_adds_a_photo_audited_to_its_token(
+    settings, user, token
+) -> None:
+    settings.HOARDWARE_BASE_URL = "https://hoardware.test/"
+    part = make_part()
+    link = call("photo_upload_link", part_id=part.pk)
+    assert link["url"] == "https://hoardware.test/photos/upload/"
+
+    response = upload(link["headers"]["X-Upload-Ticket"])
+
+    assert response.status_code == 201
+    assert PartPhoto.objects.get(part_type=part).pk == response.json()["id"]
+    event = last_event()
+    assert (event.action, event.source, event.user_id, event.token_id) == (
+        "photo.add",
+        "mcp",
+        user.pk,
+        token[0].pk,
+    )
+
+
+@pytest.mark.parametrize(
+    ("case", "status"),
+    [
+        ("expired", 401),
+        ("tampered", 401),
+        ("revoked", 401),
+        ("token_expired", 401),
+        ("inactive_user", 401),
+        ("read_only", 403),
+    ],
+)
+def test_upload_refuses_a_bad_ticket_or_token(
+    case, status, monkeypatch, user, token
+) -> None:
+    part = make_part()
+    row = token[0]
+    with monkeypatch.context() as m:
+        if case == "expired":
+            past = time.time() - photo_service.UPLOAD_TICKET_MAX_AGE - 5
+            m.setattr("django.core.signing.time.time", lambda: past)
+        ticket = photo_service.upload_ticket(part.pk, row.pk)
+    match case:
+        case "tampered":  # another part id under the old signature
+            other = photo_service.upload_ticket(make_part().pk, row.pk)
+            ticket = other.split(":", 1)[0] + ":" + ticket.split(":", 1)[1]
+        case "revoked":
+            revoke(row)
+        case "token_expired":
+            ApiToken.objects.filter(pk=row.pk).update(expires_at=timezone.now())
+        case "inactive_user":
+            get_user_model().objects.filter(pk=user.pk).update(is_active=False)
+        case "read_only":
+            ApiToken.objects.filter(pk=row.pk).update(read_only=True)
+
+    response = upload(ticket)
+
+    assert response.status_code == status
+    assert "error" in response.json()
+    assert not PartPhoto.objects.exists()
+
+
+def test_a_caption_and_primary_change_can_be_undone() -> None:
+    part = make_part()
+    first, second = (
+        photo_service.add_photo(part, io.BytesIO(image_bytes(color=color)))
+        for color in ((1, 2, 3), (4, 5, 6))
+    )
+    call("update_photo", photo_id=second.pk, caption="Front", make_primary=True)
+
+    undo(last_event())
+
+    first.refresh_from_db()
+    second.refresh_from_db()
+    assert (first.is_primary, second.is_primary, second.caption) == (True, False, "")
+
+
+def test_there_is_no_undo_and_no_tool_takes_file_data() -> None:
     names = {t.name for t in tool_infos()}
-    assert not [n for n in names if "undo" in n or "upload" in n or "photo" in n]
+    assert not [n for n in names if "undo" in n]
+    assert {n for n in names if "upload" in n or "photo" in n} == {
+        "get_photo",
+        "photo_upload_link",
+        "update_photo",
+        "reorder_photos",
+    }
     for info in tool_infos():
         arguments = set(info.input_schema.get("properties", {}))
         assert not arguments & {"file", "data", "bytes", "image", "upload"}
@@ -954,7 +1066,7 @@ def test_registry_imports_first_in_a_fresh_process() -> None:
         check=False,
     )
     assert done.returncode == 0, done.stderr
-    assert done.stdout.strip() == "31"
+    assert done.stdout.strip() == "35"
 
 
 def test_update_part_changes_only_what_is_sent() -> None:
