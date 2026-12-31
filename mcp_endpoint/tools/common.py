@@ -170,7 +170,8 @@ def once(
             if request_id is None or not writes(arguments):
                 return func(**arguments)
             call = {k: v for k, v in arguments.items() if k != "request_id"}
-            text = json.dumps([func.__name__, to_jsonable_python(call)], sort_keys=True)
+            values = to_jsonable_python(call, fallback=str)
+            text = json.dumps([func.__name__, values], sort_keys=True)
             request_hash = hashlib.sha256(text.encode()).hexdigest()
             # The write lock is held from here, so no other call can take the id between
             # the lookup and the event.
