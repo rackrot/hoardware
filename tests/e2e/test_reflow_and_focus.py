@@ -205,8 +205,17 @@ def test_swapped_in_buttons_are_already_htmx_ones(
     # Use the new button at the first moment the browser could deliver input to it.
     # Before htmx has bound it, that submits the form natively and reloads the page.
     page.evaluate(
-        """(button) => document.addEventListener('htmx:afterSwap',
-            () => setTimeout(() => document.querySelector(button).click()), {once: true})""",
+        """(selector) => {
+            const old = document.querySelector(selector);
+            // Other parts of the page swap too: wait for the one that redraws this button.
+            const onSwap = () => {
+                const button = document.querySelector(selector);
+                if (button === old) return;
+                document.removeEventListener('htmx:afterSwap', onSwap);
+                setTimeout(() => button.click());
+            };
+            document.addEventListener('htmx:afterSwap', onSwap);
+        }""",
         remove,
     )
     row.get_by_test_id("line-save").press("Enter")
