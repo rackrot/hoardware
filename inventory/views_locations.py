@@ -17,6 +17,7 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.http import HttpRequest, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.views.decorators.http import require_POST
 
 from audit.recorder import audit_action
@@ -45,6 +46,7 @@ class MoveForm(forms.Form):
 class MoveStockForm(forms.Form):
     item = forms.ModelChoiceField(StockItem.objects.all())
     quantity = forms.CharField(required=False)
+    quantity_unit = forms.CharField(required=False)
     q = forms.CharField(required=False)
 
 
@@ -146,7 +148,15 @@ def _detail_page(
             : MOVE_CANDIDATE_LIMIT + 1
         ]
     )
+    # The row the move form shows as chosen, for its unit dropdown.
+    move_form = bound.get("move_stock")
+    item_id = move_form["item"].value() if move_form else None
+    chosen = next(
+        (c for c in found if str(c.pk) == item_id), found[0] if found else None
+    )
     context = {
+        "move_unit": chosen.part_type.unit if chosen else None,
+        "unit_swap_url": f"{reverse('inventory:unit_select')}?name=quantity_unit",
         "loc": loc,
         "breadcrumb": breadcrumb(loc),
         "breadcrumb_path": labels[loc.pk],
@@ -290,7 +300,14 @@ def location_move_stock(request: HttpRequest, pk: int) -> HttpResponse:
             return
         text = form.cleaned_data["quantity"].strip()
         try:
-            quantity = parse_quantity(text, item.part_type.unit) if text else None
+            quantity = None
+            if text:
+                quantity = parse_quantity(
+                    text,
+                    item.part_type.unit,
+                    typed_unit=form.cleaned_data["quantity_unit"],
+                    current=item.quantity,
+                )
         except ValueError as exc:
             raise ValidationError(str(exc)) from exc
         with transaction.atomic(), audit_action("stock.move") as a:

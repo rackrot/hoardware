@@ -18,7 +18,7 @@ from django.db.models.functions import Lower
 from django.http import HttpRequest, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_GET, require_POST
 from django.views.decorators.vary import vary_on_headers
 from django_htmx.http import HttpResponseClientRefresh
 
@@ -33,6 +33,8 @@ from inventory.forms_catalog import (
     QuickStockForm,
     ReceiveForm,
     SetQuantityForm,
+    chosen_row,
+    kept_unit,
 )
 from inventory.jobs_page import maintenance
 from inventory.labels import location_paths, unit_names
@@ -136,7 +138,13 @@ def _posted(prefix: str, posted: Any) -> dict[str, str]:
     if posted is None:
         return {}
     start = prefix + "-"
-    return {k.removeprefix(start): v for k, v in posted.items() if k.startswith(start)}
+    values = {
+        k.removeprefix(start): v for k, v in posted.items() if k.startswith(start)
+    }
+    # An AmountInput takes its unit as part of its value.
+    for name in [n for n in values if f"{n}_unit" in values and prefix != "quick"]:
+        values[name] = (values[name], values[f"{name}_unit"])
+    return values
 
 
 def _stock_context(
@@ -412,6 +420,12 @@ def _stock_write(
                         event_id=a.event_id,
                         before=before,
                         chosen=request.POST.get("quick-item"),
+                        # The amount is cleared; the unit it was typed in stays.
+                        posted={
+                            k: v
+                            for k, v in request.POST.items()
+                            if k == "quick-amount_unit"
+                        },
                     )
                 messages.success(request, notice, extra_tags=str(a.event_id or "toast"))
                 if request.htmx:  # a tool's Maintenance section changes with its stock
@@ -475,6 +489,26 @@ def part_stock_quick(request: HttpRequest, pk: int) -> HttpResponse:
 @require_POST
 def part_stock_set(request: HttpRequest, pk: int) -> HttpResponse:
     return _stock_write(request, pk, "set", _set)
+
+
+@require_GET
+def unit_select(request: HttpRequest) -> HttpResponse:
+    """The unit dropdown for an amount field whose part, stock row or unit was just chosen
+    in the same form (htmx). The choice arrives under its field's name, maybe prefixed."""
+    chosen = {key.rsplit("-", 1)[-1]: value for key, value in request.GET.items()}
+    unit = chosen.get("unit")
+    if part := chosen_row(PartType.objects, chosen.get("part")):
+        unit = part.unit
+    elif item := chosen_row(StockItem.objects, chosen.get("item")):
+        unit = item.part_type.unit
+    name = chosen.get("name", "")
+    context = {
+        "unit": unit,
+        "name": name,
+        "id": f"id_{name}",
+        "selected": kept_unit(request.GET, name, unit),
+    }
+    return render(request, "inventory/_unit_select.html", context)
 
 
 # --- categories and attribute definitions -------------------------------------------

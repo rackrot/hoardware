@@ -41,6 +41,7 @@ from inventory.units import (
     format_amount,
     format_quantity,
     parse_quantity,
+    split_suffix,
 )
 from projects.models import ProjectLine
 
@@ -65,7 +66,15 @@ PARTS_COLUMNS = (
     "price",
     "notes",
 )
-STOCK_COLUMNS = ("category", "part", "location_path", "quantity", "label", "code")
+STOCK_COLUMNS = (
+    "category",
+    "part",
+    "location_path",
+    "quantity",
+    "label",
+    "code",
+    "unit",  # what the amounts are written in; blank means the part's unit
+)
 REQUIRED = {
     "parts": ("category", "name", "unit"),
     "stock": ("category", "part", "location_path", "quantity"),
@@ -265,6 +274,7 @@ def export_stock() -> Iterator[list[str]]:
             format_quantity(item.quantity, part.unit),
             _escape(item.label),
             item.code,
+            part.unit,
         ]
 
 
@@ -487,11 +497,17 @@ def _plan_part(
         raise ValueError(f"duplicate of line {seen[key]} (same category and name)")
     seen[key] = line
 
+    part = db.find_part(category_name, name)
+    # The stored minimum a converted amount may be restating.
+    minimum = part.min_stock if part is not None and part.unit == unit else None
     stated: dict[str, object] = {"unit": unit}
     for column, parse in (
         ("tracked_individually", _flag),
         ("is_tool", _flag),
-        ("min_stock", lambda t: parse_quantity(t, unit) if t else None),
+        (
+            "min_stock",
+            lambda t: parse_quantity(t, unit, current=minimum) if t else None,
+        ),
         ("supplier_url", lambda t: t or None),
         ("price", lambda t: parse_price(t) if t else None),
         ("notes", str),
@@ -511,7 +527,6 @@ def _plan_part(
         problems.append(message)
 
     category = db.categories.get(_ci(category_name))
-    part = db.find_part(category_name, name)
     defs = {d.key: d for d in category.attribute_definitions.all()} if category else {}
     cells = row.attributes()
     known = {k: v for k, v in cells.items() if k in defs}
@@ -657,8 +672,21 @@ def _plan_stock(
             "(import parts first)"
         )
     problems: list[str] = []
+    code = row.get("code") or ""
+    item = state.items.get(code)
+    typed = None
+    # A unit written after the number wins, so the column is then not read at all.
+    if (text := row.get("unit")) and not split_suffix(row.get("quantity"))[1]:
+        typed = UNIT_ALIASES.get(text.lower())
+        if typed is None:
+            problems.append(f"unit must be one of {', '.join(UNITS)}")
     try:
-        quantity = parse_quantity(row.get("quantity"), part.unit)
+        quantity = parse_quantity(
+            row.get("quantity"),
+            part.unit,
+            typed_unit=typed,
+            current=item.quantity if item else None,
+        )
     except ValueError as exc:
         quantity = 0
         problems.append(f"quantity: {exc}")
@@ -667,7 +695,6 @@ def _plan_stock(
     except ValueError as exc:
         path = []
         problems.append(str(exc))
-    code = row.get("code") or ""
     if len(code) > 20:
         problems.append("code is too long")
     if code:
@@ -679,7 +706,6 @@ def _plan_stock(
     if problems:
         raise ValueError("; ".join(problems))
 
-    item = state.items.get(code)
     if item is None:
         if quantity == 0:
             return "skip", "Quantity 0 and no existing row: nothing to add"

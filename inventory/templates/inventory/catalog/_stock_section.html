@@ -49,7 +49,7 @@
       <div class="flex flex-wrap items-center gap-3">
         <div class="hw-input-unit basis-full sm:flex-1 sm:basis-40">
           <input class="hw-input hw-input-bench hw-data" id="quick-amount" name="quick-amount" form="quick-form" inputmode="decimal" autocomplete="off" value="{{ quick_form.amount.value|default_if_none:'' }}">
-          <span class="hw-unit whitespace-nowrap">{{ part.unit_label }}</span>
+          {% include "inventory/_unit_select.html" with unit=part.unit name="quick-amount_unit" form="quick-form" selected=quick_form.amount_unit.value fallback=part.unit_label label="Unit of another amount" css="hw-input-bench" %}
         </div>
         {% if not part.is_tool %}
         <button type="submit" id="quick-use-amount" name="quick-do" value="use" form="quick-form" class="hw-btn hw-btn-primary hw-btn-bench hw-btn-wait flex-1 sm:flex-none" data-testid="quick-use-amount" data-quick data-take{% if not can_take %} disabled{% endif %}

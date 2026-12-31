@@ -34,13 +34,16 @@
   <input type="hidden" name="q" value="{{ q }}">
   <div class="hw-field">
     <label for="move-stock-item" class="hw-label">Stock to move</label>
-    <select id="move-stock-item" name="item" required{% if forms.move_stock.errors %} aria-invalid="true" aria-describedby="move-stock-errors"{% endif %} class="hw-input">
+    <select id="move-stock-item" name="item" required hx-get="{{ unit_swap_url }}" hx-target="#move-stock-unit" hx-swap="innerHTML" hx-include="#move-stock-qty, #move-stock-unit [name=quantity_unit]" hx-sync="this:replace"{% if forms.move_stock.errors %} aria-invalid="true" aria-describedby="move-stock-errors"{% endif %} class="hw-input">
       {% for c in candidates %}<option value="{{ c.item.pk }}"{% if c.item.pk|stringformat:"s" == forms.move_stock.item.value|stringformat:"s" %} selected{% endif %}>{{ c.item.part_type.name|nbsp_units }}: {{ c.quantity }} {{ c.item.part_type.unit_label }} in {{ c.where }}{% if c.item.label %} ({{ c.item.label }}){% endif %}</option>{% endfor %}
     </select>
   </div>
   <div class="hw-field">
     <label for="move-stock-qty" class="hw-label">Quantity (empty moves it all; tracked items always move whole)</label>
-    <input id="move-stock-qty" name="quantity" inputmode="decimal" value="{{ forms.move_stock.quantity.value|default:'' }}"{% if forms.move_stock.errors %} aria-invalid="true" aria-describedby="move-stock-errors"{% endif %} class="hw-input hw-data">
+    <div class="hw-input-unit">
+      <input id="move-stock-qty" name="quantity" inputmode="decimal" value="{{ forms.move_stock.quantity.value|default:'' }}"{% if forms.move_stock.errors %} aria-invalid="true" aria-describedby="move-stock-errors"{% endif %} class="hw-input hw-data min-w-0 flex-1">
+      <span class="contents" id="move-stock-unit">{% include "inventory/_unit_select.html" with unit=move_unit name="quantity_unit" selected=forms.move_stock.quantity_unit.value %}</span>
+    </div>
   </div>
   <button id="move-stock-submit" type="submit" class="hw-btn hw-btn-primary hw-btn-wait"><span>Move here</span>{% include "core/_saving.html" %}</button>
   {% include "inventory/locations/_errors.html" with form=forms.move_stock testid="move-stock-errors" %}

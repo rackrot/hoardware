@@ -2,6 +2,8 @@ import re
 
 from django import template
 
+from inventory import units
+
 register = template.Library()
 
 # A space between a number and its unit, inside "fl oz", or around the "x" of a size.
@@ -11,6 +13,9 @@ _GAP = re.compile(
     r"|(?<=\d fl) (?=oz\b)"
     r"|(?<=\d) (?=[x×] ?\d)|(?<=\d[x×]) (?=\d)|(?<=\d [x×]) (?=\d)"
 )
+
+
+register.filter("unit_choices", units.unit_choices)
 
 
 @register.filter

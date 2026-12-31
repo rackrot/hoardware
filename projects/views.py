@@ -16,6 +16,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
 from audit.recorder import audit_action
+from inventory.forms_catalog import kept_unit
 from inventory.labels import location_paths, unit_codes
 from inventory.models import PartType
 from inventory.services.stock import InsufficientStock
@@ -246,13 +247,20 @@ def part_search(request: HttpRequest) -> HttpResponse:
     parts = PartType.objects.filter(is_tool=False).order_by("name", "id")
     if query:
         parts = parts.filter(name__icontains=query)
-    return render(request, "projects/_part_options.html", {"parts": parts[:25]})
+    parts = list(parts[:25])
+    unit = parts[0].unit if parts else None
+    context = {
+        "parts": parts,
+        "unit": unit,
+        "selected": kept_unit(request.GET, "quantity_unit", unit),
+    }
+    return render(request, "projects/_part_options.html", context)
 
 
 @require_POST
 def line_set(request: HttpRequest, pk: int) -> HttpResponse:
     project = get_object_or_404(Project, pk=pk)
-    form = LineForm(request.POST)
+    form = LineForm(project, request.POST)
     if not form.is_valid():
         errors = "; ".join(f"{k}: {' '.join(v)}" for k, v in form.errors.items())
         return _after_action(request, project, errors, "error")
