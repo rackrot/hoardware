@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.9.1] - 2026-12-31
+
+### Bug fixes
+
+- *(mcp)* Record CSV imports as mcp
+- *(mcp)* Don't block writes during a CSV preview
+- *(mcp)* Apply a retried stock change only once
+
+### Refactor
+
+- *(mcp)* Give the request hash serialiser a fallback
 ## [0.9.0] - 2026-12-31
 
 ### Features
