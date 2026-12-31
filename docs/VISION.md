@@ -29,7 +29,7 @@ One shared workshop with a few logins (a person, a household or a small makerspa
 
 ## MCP endpoint
 
-Read and write. An AI client can search stock, check a project's availability, add, edit and delete parts, categories and locations, view, upload (from a file or a public image address) and manage part photos, adjust and move stock, create, rename and re-plan projects, create or release reservations, tick the shopping list and look up label codes. This requires authentication tokens and an audit trail of changes.
+Read and write. An AI client can search stock, check a project's availability, add, edit and delete parts, categories and locations, view, upload (from a file or a public image address) and manage part photos, adjust and move stock, bulk import parts and stock from CSV, create, rename and re-plan projects, create or release reservations, tick the shopping list and look up label codes. This requires authentication tokens and an audit trail of changes.
 
 ## Project lifecycle
 

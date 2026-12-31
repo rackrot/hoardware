@@ -20,7 +20,7 @@ from inventory.services import photos, stock
 from inventory.tests.factories import make_location, make_part
 from inventory.tests.test_photo_processing import image_bytes
 from mcp_endpoint.asgi import build_app
-from mcp_endpoint.tests.conftest import rpc
+from mcp_endpoint.tests.conftest import HEADERS, rpc
 from projects.tests.helpers import verify_clean
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -65,7 +65,7 @@ def test_valid_token_lists_all_tools_and_runs_a_read_end_to_end(http, raw) -> No
     stock.receive(part, make_location(), 40)
 
     listed = rpc(http, "tools/list", bearer=raw).json()["result"]["tools"]
-    assert len(listed) == 40
+    assert len(listed) == 41
     result = call(http, "search_parts", raw, query="screw")
 
     assert result["isError"] is False
@@ -93,6 +93,30 @@ def test_write_end_to_end_is_attributed_to_the_token_and_keeps_stock_clean(
     assert event.token_name == "claude"  # noqa: S105
     assert PartType.objects.get(pk=part.pk).on_hand == 12
     verify_clean()
+
+
+def test_a_csv_near_the_web_size_limit_fits_in_one_request(http, raw) -> None:
+    rows = "".join(f"Bolts,M{i},count,{'é' * 4000}\n" for i in range(600))
+    csv_text = "category,name,unit,notes\n" + rows  # 4.8 MB of the 5 MiB cap
+    params = {
+        "name": "import_csv",
+        "arguments": {"kind": "parts", "csv_text": csv_text},
+    }
+    # json.dumps writes each "é" as \u00e9, three times its size in the CSV.
+    body = json.dumps(
+        {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params}
+    )
+
+    response = http.post(
+        "/mcp",
+        content=body,
+        headers={**HEADERS, "Authorization": f"Bearer {raw}"},
+    )
+
+    assert response.status_code == 200
+    result = response.json()["result"]
+    assert result["isError"] is False
+    assert json.loads(text(result))["counts"]["create"] == 600
 
 
 def test_read_only_token_reads_but_cannot_write(http, user) -> None:
